@@ -16,7 +16,12 @@ The iPhone's icons are the falcon with its sky filling the whole square, opaque:
 corners itself and refuses icons with transparency, so the rounded square with its margin would show
 a white rim (2026-11-18: until then the phone still had Eudora's icon). Each file there is redrawn at
 its own size.
-Run: python scripts/make_icons.py   (needs Pillow; --ios-only redraws only the iPhone's)
+Android's (gen/android/app/src/main/res): an adaptive icon (mipmap-anydpi-v26: the falcon and
+letter as its foreground, the blue sky as its background, so each phone's launcher shapes it), the
+plain and round icons for older phones, and a white silhouette for the status bar (drawable-*dpi/
+ic_notification.png: Android shows only a small icon's shape, and an adaptive icon there crashes
+Android 8.0's system UI). Until 2026-11-18 Android had Tauri's placeholder icon.
+Run: python scripts/make_icons.py   (needs Pillow; --ios-only / --android-only redraw only the phone's)
 """
 import os
 import shutil
@@ -31,6 +36,8 @@ from PIL import Image
 
 HERE = Path(__file__).resolve().parent.parent / "crates" / "eleonora-app" / "icons"
 IOS_ICONS = HERE.parent / "gen" / "apple" / "Assets.xcassets" / "AppIcon.appiconset"
+ANDROID_RES = HERE.parent / "gen" / "android" / "app" / "src" / "main" / "res"
+SKY = '<rect x="8" y="8" width="496" height="496" rx="112" fill="url(#sky)"/>'
 
 
 def browser() -> Path:
@@ -96,17 +103,90 @@ def render(svg: Path, size: int, work: Path) -> Image.Image:
     return Image.open(out).convert("RGBA").crop((0, 0, size, size))
 
 
-def ios_icons(work: Path) -> None:
-    """The iPhone's app icons: the falcon full-bleed (its sky to the edges, square corners), opaque."""
-    source = (HERE / "eleonora.svg").read_text(encoding="utf-8")
-    sky = '<rect x="8" y="8" width="496" height="496" rx="112" fill="url(#sky)"/>'
-    if sky not in source:
-        sys.exit("eleonora.svg's sky isn't the rounded square this expects: update ios_icons()")
-    full = work / "eleonora-ios.svg"
-    full.write_text(source.replace(sky, '<rect x="0" y="0" width="512" height="512" fill="url(#sky)"/>'), encoding="utf-8")
-    big = render(full, 1024, work)
+def variant(name: str, sky: str, work: Path, source: str = "eleonora.svg") -> Path:
+    """eleonora.svg (or another) with its rounded sky swapped for `sky` ('' leaves it out)."""
+    text = (HERE / source).read_text(encoding="utf-8")
+    if SKY not in text:
+        sys.exit(f"{source}'s sky isn't the rounded square this expects: update make_icons.py")
+    out = work / f"{name}.svg"
+    out.write_text(text.replace(SKY, sky), encoding="utf-8")
+    return out
+
+
+def full_bleed(work: Path) -> Image.Image:
+    """The falcon with its sky filling the whole square, opaque, 1024 px."""
+    big = render(variant("eleonora-full", '<rect x="0" y="0" width="512" height="512" fill="url(#sky)"/>', work), 1024, work)
     flat = Image.new("RGB", big.size, (10, 95, 216))
     flat.paste(big, mask=big.getchannel("A"))
+    return flat
+
+
+def sky_only(work: Path) -> Path:
+    """Only the sky, filling the square (the adaptive icon's background)."""
+    text = (HERE / "eleonora.svg").read_text(encoding="utf-8")
+    defs = text[text.index("<defs>"):text.index("</defs>") + len("</defs>")]
+    out = work / "eleonora-sky.svg"
+    out.write_text('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">' + defs
+                   + '<rect x="0" y="0" width="512" height="512" fill="url(#sky)"/></svg>', encoding="utf-8")
+    return out
+
+
+def android_icons(work: Path) -> None:
+    """Android's launcher icons (adaptive, plain, round) and the status bar's silhouette."""
+    rounded = render(HERE / "eleonora.svg", 1024, work)
+    full = full_bleed(work)
+    # adaptive: 108 dp layers, of which launchers show about the middle 72 dp
+    front = render(variant("eleonora-front", "", work), 1024, work)
+    back = render(sky_only(work), 1024, work)
+    circle = Image.new("L", (1024, 1024), 0)
+    from PIL import ImageDraw
+    ImageDraw.Draw(circle).ellipse((0, 0, 1023, 1023), fill=255)
+    round_icon = Image.new("RGBA", (1024, 1024), (0, 0, 0, 0))
+    round_icon.paste(full, mask=circle)
+    # the status bar: the small drawing's shapes in white, nothing else
+    small = render(variant("eleonora-small-front", "", work, "eleonora-small.svg"), 1024, work)
+    alpha = small.getchannel("A").point(lambda v: 255 if v > 96 else 0)  # (no soft shadow: a status-bar icon is one shape)
+    alpha = alpha.crop(alpha.getbbox())
+    side = max(alpha.size) * 24 // 22  # (Android's 24 dp with 1 dp of space around)
+    white = Image.new("RGBA", (side, side), (255, 255, 255, 0))
+    shape = Image.new("L", (side, side), 0)
+    shape.paste(alpha, ((side - alpha.width) // 2, (side - alpha.height) // 2))
+    white.putalpha(shape)
+    densities = {"mdpi": 1, "hdpi": 1.5, "xhdpi": 2, "xxhdpi": 3, "xxxhdpi": 4}
+    n = 0
+    for name, scale in densities.items():
+        folder = ANDROID_RES / f"mipmap-{name}"
+        folder.mkdir(parents=True, exist_ok=True)
+        icon = round(48 * scale)
+        layer = round(108 * scale)
+        rounded.resize((icon, icon), Image.LANCZOS).save(folder / "ic_launcher.png")
+        round_icon.resize((icon, icon), Image.LANCZOS).save(folder / "ic_launcher_round.png")
+        inner = round(72 * scale)
+        fg = Image.new("RGBA", (layer, layer), (0, 0, 0, 0))
+        fg.paste(front.resize((inner, inner), Image.LANCZOS), ((layer - inner) // 2,) * 2)
+        fg.save(folder / "ic_launcher_foreground.png")
+        back.convert("RGB").resize((layer, layer), Image.LANCZOS).save(folder / "ic_launcher_background.png")
+        drawable = ANDROID_RES / f"drawable-{name}"
+        drawable.mkdir(parents=True, exist_ok=True)
+        white.resize((round(24 * scale),) * 2, Image.LANCZOS).save(drawable / "ic_notification.png")
+        n += 1
+        print(f"Android icons for {name}: {n} of {len(densities)}")
+    adaptive = ANDROID_RES / "mipmap-anydpi-v26"
+    adaptive.mkdir(exist_ok=True)
+    for name in ("ic_launcher", "ic_launcher_round"):
+        (adaptive / f"{name}.xml").write_text(
+            '<?xml version="1.0" encoding="utf-8"?>\n'
+            '<!-- Eleonora\'s adaptive icon, made by scripts/make_icons.py: the falcon and letter in front of the sky. -->\n'
+            '<adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android">\n'
+            '    <background android:drawable="@mipmap/ic_launcher_background"/>\n'
+            '    <foreground android:drawable="@mipmap/ic_launcher_foreground"/>\n'
+            '    <monochrome android:drawable="@mipmap/ic_launcher_foreground"/>\n'
+            '</adaptive-icon>\n', encoding="utf-8")
+
+
+def ios_icons(work: Path) -> None:
+    """The iPhone's app icons: the falcon full-bleed (its sky to the edges, square corners), opaque."""
+    flat = full_bleed(work)
     files = sorted(IOS_ICONS.glob("*.png"))
     for n, png in enumerate(files, 1):
         size = Image.open(png).size
@@ -117,8 +197,11 @@ def ios_icons(work: Path) -> None:
 def main() -> None:
     with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
         work = Path(tmp)
-        ios_icons(work)
-        if "--ios-only" in sys.argv:
+        if "--android-only" not in sys.argv:
+            ios_icons(work)
+        if "--ios-only" not in sys.argv:
+            android_icons(work)
+        if "--ios-only" in sys.argv or "--android-only" in sys.argv:
             return
         big = render(HERE / "eleonora.svg", 1024, work)
         small = render(HERE / "eleonora-small.svg", 256, work)

@@ -882,6 +882,13 @@ async fn shared_remove(app: tauri::State<'_, App>, address: String) -> Reply<u64
     app.with_free(|l| l.remove_shared_mailbox(&address))
 }
 
+/// Takes any account out of Eleonora (its server settings, password, or sign-in forgotten on
+/// this computer); the download removes its copies in the background. Nothing on the server.
+#[tauri::command]
+async fn account_remove(app: tauri::State<'_, App>, account: i64) -> Reply<u64> {
+    app.with_free(|l| l.remove_account(account))
+}
+
 /// The user has seen these offered (once per mailbox, whatever they answered).
 #[tauri::command]
 async fn shared_offered(app: tauri::State<'_, App>, addresses: Vec<String>) -> Reply<()> {
@@ -978,9 +985,16 @@ async fn send_message(handle: tauri::AppHandle, _app: tauri::State<'_, App>, dra
         match app.with(|l| l.queue_message(&draft, eleonora_core::library::now())) {
             Ok(_) => {
                 send_now();
-                // the autosaved copy goes only once the message is safely in Out
+                // the autosaved copy goes only once the message is safely in Out, and its copy in
+                // Drafts on the server with it
+                let mut copy = draft.server_copy.clone();
                 if let Some(id) = draft_id {
-                    let _ = app.with(|l| l.delete_draft(id));
+                    if let Ok(Some(c)) = app.with(|l| l.delete_draft(id)) {
+                        copy = Some(c);
+                    }
+                }
+                if let Some(copy) = copy {
+                    remove_draft_copy(handle.clone(), copy);
                 }
             }
             Err(e) => {
@@ -999,10 +1013,87 @@ fn send_now() {
     SEND_NOW.1.notify_all();
 }
 
+/// Saves a draft here; with `server` (Save Draft, not autosave) also in its account's Drafts
+/// folder on the server, behind the window (`put_draft_copy`).
 #[tauri::command]
-async fn save_draft(app: tauri::State<'_, App>, id: Option<i64>, draft: eleonora_core::compose::Draft) -> Reply<i64> {
+async fn save_draft(handle: tauri::AppHandle, app: tauri::State<'_, App>, id: Option<i64>, draft: eleonora_core::compose::Draft, server: Option<bool>) -> Reply<i64> {
     let json = serde_json::to_string(&draft).map_err(text)?;
-    app.with(|l| l.save_draft(id, &json))
+    let id = app.with(|l| l.save_draft(id, &json))?;
+    if server == Some(true) {
+        put_draft_copy(handle, id);
+    }
+    Ok(id)
+}
+
+/// Drafts waiting for their server copy, and one copy at a time (a second Save while one is on
+/// its way waits, then replaces it with the newest).
+static DRAFTS_WAITING: std::sync::LazyLock<std::sync::Mutex<std::collections::HashSet<i64>>> = std::sync::LazyLock::new(Default::default);
+static DRAFT_COPYING: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+/// Puts a saved draft's copy in its account's Drafts folder on the server (the old copy
+/// replaced), on a thread of its own; how it went is said in the message window
+/// ("draft-copy") and, when it fails, in the main window's status bar.
+fn put_draft_copy(handle: tauri::AppHandle, id: i64) {
+    if !DRAFTS_WAITING.lock().unwrap().insert(id) {
+        return;
+    }
+    std::thread::spawn(move || {
+        use tauri::{Emitter, Manager};
+        let _one = DRAFT_COPYING.lock().unwrap_or_else(|e| e.into_inner());
+        DRAFTS_WAITING.lock().unwrap().remove(&id);
+        let app = handle.state::<App>();
+        if app.path.as_deref().is_some_and(eleonora_core::graph_sync::is_offline) {
+            let _ = handle.emit("draft-copy", serde_json::json!({ "draft": id, "ok": false, "text": "working offline: it's saved on this computer, and goes to the server the next time you save it" }));
+            return;
+        }
+        let job = match app.with(|l| l.draft_copy_job(id)) {
+            Ok(Some(job)) => job,
+            Ok(None) => return, // (a POP3 account, or the draft is gone: nothing on a server)
+            Err(e) => {
+                let _ = handle.emit("draft-copy", serde_json::json!({ "draft": id, "ok": false, "text": e.to_string() }));
+                return;
+            }
+        };
+        match job.put() {
+            Ok((copy, old_error)) => {
+                let recorded = app.with(|l| l.set_draft_server_copy(id, &copy)).unwrap_or(false);
+                if !recorded {
+                    // (sent or thrown away meanwhile: the copy just made goes too)
+                    if let Ok(removal) = app.with(|l| l.draft_removal(copy.clone())) {
+                        let _ = removal.run();
+                    }
+                    return;
+                }
+                let place = match copy.mailbox.as_deref() {
+                    Some(m) => format!("{m}'s Drafts folder"),
+                    None => format!("Drafts on {}", copy.account),
+                };
+                let text = match old_error {
+                    Some(e) => format!("also in {place} (the older copy there couldn't be deleted: {e})"),
+                    None => format!("also in {place}"),
+                };
+                let _ = handle.emit("draft-copy", serde_json::json!({ "draft": id, "ok": true, "text": text }));
+            }
+            Err(e) => {
+                let why = format!("it's saved on this computer, but not in Drafts on the server: {e}");
+                let _ = handle.emit("draft-copy", serde_json::json!({ "draft": id, "ok": false, "text": why }));
+                let _ = handle.emit_to("main", "outbox", vec![format!("A draft couldn't be saved in Drafts on the server: {e}. It's saved on this computer; saving it again tries again.")]);
+            }
+        }
+    });
+}
+
+/// Deletes a draft's copy from its server, behind the window.
+fn remove_draft_copy(handle: tauri::AppHandle, copy: eleonora_core::draft_copies::ServerCopy) {
+    std::thread::spawn(move || {
+        use tauri::{Emitter, Manager};
+        let _one = DRAFT_COPYING.lock().unwrap_or_else(|e| e.into_inner());
+        let app = handle.state::<App>();
+        let done = app.with(|l| l.draft_removal(copy)).and_then(|r| r.run().map_err(text));
+        if let Err(e) = done {
+            let _ = handle.emit_to("main", "outbox", vec![format!("A draft's copy in Drafts on the server couldn't be deleted: {e}. Delete it there if it's still listed.")]);
+        }
+    });
 }
 
 #[derive(Serialize)]
@@ -1019,8 +1110,23 @@ async fn drafts(app: tauri::State<'_, App>) -> Reply<Vec<DraftRow>> {
 }
 
 #[tauri::command]
-async fn delete_draft(app: tauri::State<'_, App>, id: i64) -> Reply<()> {
-    app.with(|l| l.delete_draft(id))
+async fn delete_draft(handle: tauri::AppHandle, app: tauri::State<'_, App>, id: i64, keep_server: Option<bool>) -> Reply<()> {
+    // (its copy in Drafts on the server goes too, unless the window keeps it: a draft opened
+    // from the server's Drafts and closed without saving)
+    if let Some(copy) = app.with(|l| l.delete_draft(id))? {
+        if keep_server != Some(true) {
+            remove_draft_copy(handle, copy);
+        }
+    }
+    Ok(())
+}
+
+/// Deletes a draft's copy on the server that no saved draft holds (Continue Writing, then Send
+/// Later without saving).
+#[tauri::command]
+async fn draft_copy_remove(handle: tauri::AppHandle, copy: eleonora_core::draft_copies::ServerCopy) -> Reply<()> {
+    remove_draft_copy(handle, copy);
+    Ok(())
 }
 
 /// Opens a message window: `mode` new / reply / replyAll / forward / draft.
@@ -1058,7 +1164,7 @@ pub(crate) fn compose_window(handle: &tauri::AppHandle, mode: &str, id: Option<i
         "reply" | "replyAll" => "Reply",
         "forward" | "forwardMany" => "Forward",
         "redirect" => "Redirect",
-        "again" => "Send Again",
+        "again" | "againNew" => "Send Again",
         _ => "New Message",
     };
     tauri::WebviewWindowBuilder::new(handle, format!("compose-{n}"), tauri::WebviewUrl::App(url.into()))
@@ -1535,10 +1641,21 @@ async fn signatures_set(app: tauri::State<'_, App>, signatures: eleonora_core::s
     app.with(|l| l.set_signatures(&signatures))
 }
 
-/// Check Spelling: the misspellings in each piece of text (the system's spell checker).
+/// Check Spelling: the misspellings in each piece of text (the system's spell checker), in the
+/// language chosen (one installed; none = the system's default).
 #[tauri::command]
-async fn spell_check(texts: Vec<String>) -> Reply<Vec<Vec<eleonora_core::spell::Misspelling>>> {
-    tauri::async_runtime::spawn_blocking(move || eleonora_core::spell::check(&texts)).await.map_err(|e| e.to_string())?.map_err(text)
+async fn spell_check(texts: Vec<String>, language: Option<String>) -> Reply<Vec<Vec<eleonora_core::spell::Misspelling>>> {
+    tauri::async_runtime::spawn_blocking(move || eleonora_core::spell::check_in(&texts, language.as_deref()))
+        .await
+        .map_err(|e| e.to_string())?
+        .map_err(text)
+}
+
+/// The spell checker's default language and the installed ones (Settings ▸ Mail, the
+/// Check Spelling window).
+#[tauri::command]
+async fn spell_languages() -> Reply<eleonora_core::spell::Languages> {
+    tauri::async_runtime::spawn_blocking(eleonora_core::spell::languages).await.map_err(|e| e.to_string())?.map_err(text)
 }
 
 /// The 🎤 button: the system's voice typing, into the text that has the keyboard.
@@ -1580,24 +1697,8 @@ async fn empty_trash(app: tauri::State<'_, App>, accounts: Vec<i64>) -> Reply<u6
 
 // ------------------------------------------------------------------ address completion
 
-/// Which people completion offers (Settings; setting "completion").
-#[derive(Serialize, serde::Deserialize)]
-#[serde(default)]
-struct Completion {
-    /// People the user wrote to.
-    sent: bool,
-    /// People who wrote to the user.
-    received: bool,
-}
-
-impl Default for Completion {
-    fn default() -> Self {
-        Completion { sent: true, received: true }
-    }
-}
-
-fn completion_of(l: &Library) -> eleonora_core::Result<Completion> {
-    Ok(l.setting("completion")?.and_then(|j| serde_json::from_str(&j).ok()).unwrap_or_default())
+fn completion_of(l: &Library) -> eleonora_core::Result<eleonora_core::completion::CompletionSettings> {
+    l.completion_settings()
 }
 
 #[derive(Serialize)]
@@ -1610,7 +1711,9 @@ struct Suggestion {
 /// Address Book found too few: asked in the background, the window adds what comes back. One
 /// connection kept, answers kept for the session.
 #[tauri::command]
-async fn complete_directory(typed: String) -> Reply<Vec<Suggestion>> {
+async fn complete_directory(app: tauri::State<'_, App>, typed: String) -> Reply<Vec<Suggestion>> {
+    // (addresses taken out of the suggestions stay out, the directory's too)
+    let banned = app.with(|l| l.completion_banned()).unwrap_or_default();
     static CLIENT: Mutex<Option<eleonora_core::graph::GraphClient>> = Mutex::new(None);
     static SEEN: Mutex<Option<HashMap<String, Vec<(String, String)>>>> = Mutex::new(None);
     let key = typed.trim().to_lowercase();
@@ -1631,7 +1734,44 @@ async fn complete_directory(typed: String) -> Reply<Vec<Suggestion>> {
     })
     .await
     .map_err(text)??;
-    Ok(found.into_iter().map(|(name, address)| Suggestion { name, address }).collect())
+    Ok(found.into_iter().filter(|(_, a)| !banned.contains(&a.to_lowercase())).map(|(name, address)| Suggestion { name, address }).collect())
+}
+
+/// The people address completion suggests, for its editor: {people, total}.
+#[tauri::command]
+async fn completion_list(app: tauri::State<'_, App>, query: String, limit: Option<usize>) -> Reply<serde_json::Value> {
+    app.with(|l| {
+        let (people, total) = l.completion_list(&query, limit.unwrap_or(500).clamp(1, 5000))?;
+        Ok(serde_json::json!({ "people": people, "total": total }))
+    })
+}
+
+/// Adds someone to the suggestions, or changes the name suggested for them.
+#[tauri::command]
+async fn completion_set(app: tauri::State<'_, App>, address: String, name: String) -> Reply<()> {
+    app.with(|l| l.set_listed_person(&address, &name))
+}
+
+/// Takes an address out of the suggestions for good (the × beside a suggestion).
+#[tauri::command]
+async fn completion_ban(app: tauri::State<'_, App>, address: String) -> Reply<()> {
+    app.with(|l| l.ban_completion(&address))
+}
+
+#[tauri::command]
+async fn completion_unban(app: tauri::State<'_, App>, address: String) -> Reply<()> {
+    app.with(|l| l.unban_completion(&address))
+}
+
+#[tauri::command]
+async fn completion_banned(app: tauri::State<'_, App>) -> Reply<Vec<String>> {
+    app.with(|l| Ok(l.completion_banned()?.into_iter().collect()))
+}
+
+/// The full names known for addresses typed bare: [[address, name]..].
+#[tauri::command]
+async fn full_names(app: tauri::State<'_, App>, addresses: Vec<String>) -> Reply<Vec<(String, String)>> {
+    app.with(|l| l.full_names(&addresses))
 }
 
 /// People matching what's typed in an address field.
@@ -1992,7 +2132,105 @@ async fn rules_set(app: tauri::State<'_, App>, rules: Vec<eleonora_core::rules::
 #[tauri::command]
 async fn rules_import_classic(path: String, account: String) -> Reply<Vec<eleonora_core::rules::Rule>> {
     let bytes = std::fs::read(&path).map_err(|e| format!("{path}: {e}"))?;
-    eleonora_core::rules::import_classic(&eleonora_core::parse::decode_8bit(&bytes), &account).map_err(text)
+    // (no account: each message's own account's mailboxes)
+    let account = Some(account.trim()).filter(|a| !a.is_empty());
+    eleonora_core::rules::import_classic_with(&eleonora_core::parse::decode_8bit(&bytes), account, &Default::default()).map_err(text)
+}
+
+/// A classic Eudora folder's settings (personalities, filters, nicknames), without its mail.
+#[tauri::command]
+async fn classic_settings_read(app: tauri::State<'_, App>, path: String) -> Reply<eleonora_core::classic_settings::ClassicSettings> {
+    app.with(|l| l.classic_settings(std::path::Path::new(&path)))
+}
+
+/// Brings in what's chosen of a classic Eudora folder's settings.
+#[tauri::command]
+async fn classic_settings_apply(app: tauri::State<'_, App>, path: String, choice: eleonora_core::classic_settings::ClassicChoice) -> Reply<eleonora_core::classic_settings::ClassicApplied> {
+    app.with(|l| l.apply_classic_settings(std::path::Path::new(&path), &choice))
+}
+
+/// Everything chosen of a classic Eudora folder (settings, mail, marks, attachments), as a job;
+/// the window's download is held while it runs.
+#[tauri::command]
+async fn classic_import(
+    app: tauri::State<'_, App>,
+    bg: tauri::State<'_, background::Background>,
+    path: String,
+    choice: eleonora_core::classic_settings::ClassicChoice,
+) -> Reply<()> {
+    let root = app.path.clone().ok_or("no library")?;
+    let path = PathBuf::from(path.trim());
+    if !path.exists() {
+        return Err(format!("{} isn't there.", path.display()));
+    }
+    bg.hold(true);
+    let held = bg.inner().clone();
+    start_job("import", move || {
+        let mut tries = 0;
+        let opened = loop {
+            match eleonora_core::Library::open(&root, Access::Write, &JobProgress) {
+                Err(eleonora_core::Error::Locked(_)) if tries < 60 => {
+                    tries += 1;
+                    std::thread::sleep(std::time::Duration::from_millis(500));
+                }
+                other => break other,
+            }
+        };
+        let result = opened.and_then(|mut l| {
+            let r = eleonora_core::classic_settings::import_all(&mut l, &path, &choice, &JobProgress);
+            l.close(&JobProgress)?;
+            r
+        });
+        held.hold(false);
+        let r = result.map_err(text)?;
+        let a = &r.settings;
+        let mut said = Vec::new();
+        if !a.accounts.is_empty() {
+            said.push(format!("{} accounts added ({})", a.accounts.len(), a.accounts.join(", ")));
+        }
+        if !a.accounts_kept.is_empty() {
+            said.push(format!("{} already here, left as they were", a.accounts_kept.len()));
+        }
+        if let Some(mail) = &r.mail {
+            said.push(mail.clone());
+        }
+        if r.marked > 0 {
+            said.push(format!("{} messages given their classic status, priority, or label", r.marked));
+        }
+        if let Some(att) = &r.attachments {
+            said.push(format!("attachments: {att}"));
+        }
+        if choice.filters {
+            said.push(format!("{} filters as rules", a.rules));
+        }
+        if choice.nicknames {
+            said.push(format!("{} contacts{}", a.contacts, if a.contacts_skipped > 0 { format!(" ({} already there left out)", a.contacts_skipped) } else { String::new() }));
+        }
+        if a.signatures > 0 {
+            said.push(format!("{} signatures", a.signatures));
+        }
+        if a.labels > 0 {
+            said.push(format!("{} labels", a.labels));
+        }
+        let notes = if a.notes.is_empty() { String::new() } else { format!(" {}", a.notes.join(" ")) };
+        // (the window sees "already has an account" and asks, then imports only the mail)
+        let waiting = match &r.account_exists {
+            Some(why) => format!(" The mail waits for your answer: {why}"),
+            None => String::new(),
+        };
+        Ok(format!("From classic Eudora: {}.{notes}{waiting}", if said.is_empty() { "nothing chosen".to_string() } else { said.join("; ") }))
+    })
+}
+
+/// Whether the rules make a mailbox they name that isn't there.
+#[tauri::command]
+async fn rules_make_mailboxes(app: tauri::State<'_, App>) -> Reply<bool> {
+    app.with(|l| l.rules_make_mailboxes())
+}
+
+#[tauri::command]
+async fn rules_make_mailboxes_set(app: tauri::State<'_, App>, on: bool) -> Reply<()> {
+    app.with(|l| l.set_rules_make_mailboxes(on))
 }
 
 /// Runs the rules (those for running by hand) on a folder, or on the given messages in it.
@@ -2951,6 +3189,7 @@ async fn backup_start(
         passwords,
         agreed,
         part_size: part_gb.filter(|g| *g > 0.0).map(|g| (g * 1e9) as u64),
+        have: Default::default(),
     };
     if let Some(dir) = options.dest.parent() {
         std::fs::create_dir_all(dir).map_err(|e| format!("Can't make {}: {e}", dir.display()))?;
@@ -3086,6 +3325,11 @@ async fn pick_paths(window: tauri::Window, what: String, title: String, kind: Op
     };
     let filters: &'static [(&'static str, &'static str)] = match kind.as_deref() {
         Some("mail") => &[("Mail (mailboxes, messages)", "*.mbx;*.mbox;*.eml;*.txt"), ("Every file", "*.*")],
+        Some("open") => &[
+            ("Messages, mailboxes, calendar and contact files", "*.eml;*.msg;*.mbx;*.mbox;*.txt;*.ics;*.cal;*.ical;*.vcf;*.vcard"),
+            ("Calendar files", "*.ics;*.cal;*.ical"),
+            ("Every file", "*.*"),
+        ],
         Some("backup") => &[("Eleonora and Eleonora backups", "*.eleonora-backup;*.eudora-backup"), ("Every file", "*.*")],
         Some("sound") => &[("Sounds", "*.wav;*.mp3;*.ogg;*.m4a;*.aac;*.flac;*.opus"), ("Every file", "*.*")],
         Some("list") => &[("Lists (text, CSV)", "*.txt;*.csv"), ("Every file", "*.*")],
@@ -3249,6 +3493,38 @@ async fn classic_mirror_set(app: tauri::State<'_, App>, on: bool, folder: String
             l.set_classic_mirror(None)?;
         }
         l.classic_mirror_saved()
+    })
+}
+
+/// Message ▸ Edit Subject…: a subject of the user's own (in Eleonora only); none = the one it
+/// came with again. Returns the subject it has now.
+#[tauri::command]
+async fn change_subject(app: tauri::State<'_, App>, id: i64, subject: Option<String>) -> Reply<String> {
+    app.with(|l| l.change_subject(id, subject.as_deref()))
+}
+
+/// Settings ▸ Library ▸ Keep attachments as files: the options and the job's progress.
+#[tauri::command]
+async fn attachment_files(app: tauri::State<'_, App>) -> Reply<eleonora_core::detach::Status> {
+    app.with(|l| l.attachment_files_status())
+}
+
+/// Saves Keep attachments as files' options (new mail from then on).
+#[tauri::command]
+async fn attachment_files_set(app: tauri::State<'_, App>, options: eleonora_core::detach::Options) -> Reply<eleonora_core::detach::Status> {
+    app.with(|l| {
+        l.set_attachment_file_options(&options)?;
+        l.attachment_files_status()
+    })
+}
+
+/// Moves older mail's attachments out (out), puts them all back (back), or stops: the download
+/// does it, a batch each round.
+#[tauri::command]
+async fn attachment_files_run(app: tauri::State<'_, App>, kind: String) -> Reply<eleonora_core::detach::Status> {
+    app.with(|l| {
+        l.request_attachment_files(&kind)?;
+        l.attachment_files_status()
     })
 }
 
@@ -3550,47 +3826,31 @@ fn picked_backup_folder(app: &tauri::AppHandle) -> Reply<PathBuf> {
 }
 
 /// Android: a backup picked with Android's file picker (from Downloads, Drive, Files…; every part
-/// of one in parts) is copied into the app's cache, as a job (counted, can be stopped) whose
-/// result is the copy's path (its first part), for Restore. False when the person canceled.
-/// (iOS shows Eleonora's folder in the Files app instead; computers pick by path.)
+/// of one in parts), opened where it is (no copy) and its header read. What it holds, or None when
+/// the person canceled. Restore with `restore_picked`. (iOS shows Eleonora's folder in the Files
+/// app instead; computers pick by path.)
 #[tauri::command]
-async fn backup_pick(app: tauri::AppHandle) -> Reply<bool> {
+async fn backup_pick() -> Reply<Option<BackupDescription>> {
     #[cfg(target_os = "android")]
     {
         let picked = tauri::async_runtime::spawn_blocking(android::pick_backups).await.map_err(text)??;
         if picked.is_empty() {
-            return Ok(false);
+            return Ok(None);
         }
-        let folder = picked_backup_folder(&app)?;
-        let _ = std::fs::remove_dir_all(&folder);
-        std::fs::create_dir_all(&folder).map_err(text)?;
-        start_job("copy", move || {
-            let total: u64 = picked.iter().filter_map(|p| p.size).sum();
-            let (count, mut before, mut first) = (picked.len(), 0u64, None);
-            for (i, mut p) in picked.into_iter().enumerate() {
-                // (only the file's own name: never a path out of the folder)
-                let name = std::path::Path::new(&p.name).file_name().map(|n| n.to_string_lossy().to_string()).filter(|n| !n.starts_with('.')).unwrap_or_else(|| format!("backup-{}", i + 1));
-                let path = folder.join(&name);
-                let what = if count > 1 { format!("Copying the backup (file {} of {count})", i + 1) } else { "Copying the backup".to_string() };
-                before += copy_counted(&mut p.file, &mut std::fs::File::create(&path).map_err(text)?, before, total, &what)?;
-                if first.is_none() || name.contains(".part001.") {
-                    first = Some(path);
-                }
-            }
-            Ok(first.map(|p| p.display().to_string()).unwrap_or_default())
-        })?;
-        Ok(true)
+        let files = picked.into_iter().map(|p| (p.name, p.file)).collect();
+        tauri::async_runtime::spawn_blocking(move || keep_picked(files)).await.map_err(text)?.map(Some)
     }
     #[cfg(not(target_os = "android"))]
     {
-        let _ = app;
         Err("Picking a backup this way is only on Android.".into())
     }
 }
 
-/// Android: the copy `backup_pick` made, deleted once it's restored (or not wanted).
+/// Android: lets go of the backup `backup_pick` opened (not restored after all), and deletes a
+/// copy an earlier Eleonora made of a picked backup.
 #[tauri::command]
 async fn backup_picked_clear(app: tauri::AppHandle) -> Reply<()> {
+    *PICKED.lock().map_err(text)? = None;
     let _ = std::fs::remove_dir_all(picked_backup_folder(&app)?);
     Ok(())
 }
@@ -3715,26 +3975,200 @@ async fn restore_start(state: tauri::State<'_, App>, path: String, dest: String,
     }
     let open = state.path.clone();
     start_job("restore", move || {
-        match eleonora_core::library::restore_as_library(&backup, Some(&dest), password.as_deref().filter(|p| !p.is_empty()), replace == Some(true), &JobProgress) {
-            Ok((dest, r)) => {
-                // a phone: the library this replaces goes once the restored one opens
-                if cfg!(mobile) {
-                    if let (Some(dir), Some(old)) = (eleonora_core::library::app_data_dir(), &open) {
-                        let _ = std::fs::write(dir.join(RETIRED_LIBRARY), old.display().to_string());
-                    }
+        restored(eleonora_core::library::restore_as_library(&backup, Some(&dest), password.as_deref().filter(|p| !p.is_empty()), replace == Some(true), &JobProgress), open)
+    })
+}
+
+/// What a restore says when it ends; on a phone, the library it replaces is noted to go once the
+/// restored one opens.
+fn restored(outcome: eleonora_core::Result<(PathBuf, eleonora_core::backup::RestoreReport)>, open: Option<PathBuf>) -> Result<String, String> {
+    match outcome {
+        Ok((dest, r)) => {
+            if cfg!(mobile) {
+                if let (Some(dir), Some(old)) = (eleonora_core::library::app_data_dir(), &open) {
+                    let _ = std::fs::write(dir.join(RETIRED_LIBRARY), old.display().to_string());
                 }
-                Ok(format!(
-                    "Restored {} files ({:.1} GB){} into {}: Eleonora's library from now on. Microsoft 365 accounts sign in again there (Settings ▸ Accounts).",
-                    r.files,
-                    r.bytes as f64 / 1e9,
-                    if r.secrets > 0 { format!(" and {} passwords", r.secrets) } else { String::new() },
-                    dest.display()
-                ))
             }
-            Err(eleonora_core::Error::Canceled) => Err("The restore was stopped; the folder holds an incomplete library (restoring there again replaces it).".into()),
-            Err(e) => Err(format!("The restore didn't finish: {e}")),
+            Ok(format!(
+                "Restored {} files ({:.1} GB){} into {}: Eleonora's library from now on. Microsoft 365 accounts sign in again there (Settings ▸ Accounts).",
+                r.files,
+                r.bytes as f64 / 1e9,
+                if r.secrets > 0 { format!(" and {} passwords", r.secrets) } else { String::new() },
+                dest.display()
+            ))
+        }
+        Err(eleonora_core::Error::Canceled) => Err("The restore was stopped; the folder holds an incomplete library (restoring there again replaces it).".into()),
+        Err(e) => Err(format!("The restore didn't finish: {e}")),
+    }
+}
+
+/// Whether a password opens a backup (`path`, or "picked": the one picked on Android), asked
+/// before the restore starts so a wrong one is said at once (about a second: Argon2id).
+#[tauri::command]
+async fn restore_check_password(path: String, password: String) -> Reply<()> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let header = if path == PICKED_PATH {
+            PICKED.lock().map_err(text)?.as_ref().map(|p| p.header.clone()).ok_or("The backup picked is gone: choose it again.")?
+        } else {
+            eleonora_core::backup::describe(std::path::Path::new(path.trim())).map_err(text)?.0
+        };
+        eleonora_core::backup::check_password(&header, Some(&password)).map_err(text)
+    })
+    .await
+    .map_err(text)?
+}
+
+// ------------------------------------------------------------------ a backup picked on Android, read where it is
+
+/// What the "path" of the backup picked on Android is called between the window and here.
+const PICKED_PATH: &str = "picked";
+
+/// The backup picked on Android, open where it is (Downloads, Drive, a USB stick: no copy made),
+/// its header read; the restore reads on from there.
+struct PickedBackup {
+    header: eleonora_core::backup::Header,
+    rest: Box<dyn std::io::Read + Send>,
+}
+
+static PICKED: Mutex<Option<PickedBackup>> = Mutex::new(None);
+
+/// Files read one after another as one stream (a backup's parts, in order).
+struct Chained(std::collections::VecDeque<std::fs::File>);
+
+impl std::io::Read for Chained {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        while let Some(f) = self.0.front_mut() {
+            let n = f.read(buf)?;
+            if n > 0 {
+                return Ok(n);
+            }
+            self.0.pop_front();
+        }
+        Ok(0)
+    }
+}
+
+/// Picked files (name, file) as one backup: the parts put in order by their number, the header
+/// read, and kept for `restore_picked`. What it holds, for the window.
+#[cfg_attr(not(target_os = "android"), allow(dead_code))]
+fn keep_picked(mut files: Vec<(String, std::fs::File)>) -> Reply<BackupDescription> {
+    files.sort_by(|a, b| a.0.cmp(&b.0));
+    let parts = files.len();
+    if parts > 1 && !files.iter().enumerate().all(|(i, (n, _))| n.contains(&format!(".part{:03}.", i + 1))) {
+        return Err("Those files aren't every part of one backup (part001, part002…): choose all of its parts, and only those.".into());
+    }
+    let mut rest = Chained(files.into_iter().map(|(_, f)| f).collect());
+    let header = eleonora_core::backup::read_header(&mut rest).map_err(text)?;
+    let h = header.clone();
+    *PICKED.lock().map_err(text)? = Some(PickedBackup { header, rest: Box::new(rest) });
+    Ok(BackupDescription { created: h.created, encrypted: h.encrypted, indexes: h.indexes, passwords: h.passwords, sizes: h.sizes, parts, device: h.device, limit: h.limit })
+}
+
+/// Restores the backup picked on Android straight from where it is, into the phone's usual place
+/// for a restore (beside its library; swapped in at the next start).
+#[tauri::command]
+async fn restore_picked(state: tauri::State<'_, App>, password: Option<String>) -> Reply<()> {
+    let picked = PICKED.lock().map_err(text)?.take().ok_or("The backup picked is gone: choose it again.")?;
+    let dest = eleonora_core::library::restore_target().ok_or("This phone has no place for Eleonora's library.")?;
+    let open = state.path.clone();
+    start_job("restore", move || {
+        let PickedBackup { header, rest } = picked;
+        let outcome = eleonora_core::library::restore_as_library_with(Some(&dest), false, &JobProgress, |dest| {
+            eleonora_core::backup::restore_rest(rest, &header, dest, password.as_deref(), &JobProgress)
+        });
+        restored(outcome, open)
+    })
+}
+
+// ------------------------------------------------------------------ Copy to a Phone
+
+#[derive(Serialize)]
+struct PhoneOffer {
+    /// The QR code (SVG, made here).
+    qr: String,
+    address: String,
+    code: String,
+}
+
+/// The computer: listens on the network for the phone and shows the QR code; the sending runs
+/// as a job (Stop: `job_cancel`), the download held only while the backup is read.
+#[tauri::command]
+async fn phone_send_start(app: tauri::State<'_, App>, bg: tauri::State<'_, background::Background>, indexes: bool, address: Option<String>) -> Reply<PhoneOffer> {
+    let root = app.path.clone().ok_or("no library")?;
+    let only = match address.filter(|a| !a.is_empty()) {
+        Some(a) => Some(a.parse::<std::net::IpAddr>().map_err(|_| format!("{a} isn't an address of this computer."))?),
+        None => None,
+    };
+    let sender = eleonora_core::phone_sync::offer_to_phone(only).map_err(text)?;
+    let offer = PhoneOffer { qr: sender.qr_svg().map_err(text)?, address: sender.offer.shown_address(), code: sender.offer.shown_code() };
+    let held = bg.inner().clone();
+    start_job("send", move || match {
+        let served = sender.serve(&root, indexes, &|on| held.hold(on), &JobProgress);
+        // (the firewall opened for this copy closes again, however it ended)
+        firewall::phone_close();
+        served
+    } {
+        Ok(r) => Ok(format!(
+            "Sent {} files ({:.1} GB){} to the phone. It finishes there: open Eleonora on the phone again when it says so.",
+            r.files,
+            r.bytes as f64 / 1e9,
+            if r.secrets > 0 { format!(" and {} passwords", r.secrets) } else { String::new() }
+        )),
+        Err(eleonora_core::Error::Canceled) => Err("Stopped: the code no longer works.".into()),
+        Err(e) => Err(format!("Not sent: {e}")),
+    })?;
+    Ok(offer)
+}
+
+/// The phone: the computer named by a QR code's text (`qr`), or by an address and code typed.
+fn phone_offer(qr: Option<String>, address: Option<String>, code: Option<String>) -> Reply<eleonora_core::phone_sync::Offer> {
+    match (qr.filter(|t| !t.trim().is_empty()), address, code) {
+        (Some(t), _, _) => eleonora_core::phone_sync::Offer::parse(&t).map_err(text),
+        (None, Some(a), Some(c)) => eleonora_core::phone_sync::Offer::typed(&a, &c).map_err(text),
+        _ => Err("Scan the code on the computer, or type its address and code.".into()),
+    }
+}
+
+/// This computer's networks, for choosing which one the phone reaches it on.
+#[tauri::command]
+async fn phone_networks() -> Reply<Vec<eleonora_core::phone_sync::Network>> {
+    tauri::async_runtime::spawn_blocking(eleonora_core::phone_sync::networks).await.map_err(text)
+}
+
+/// The phone: what the computer will send (asked before the restore starts).
+#[tauri::command]
+async fn phone_sync_about(qr: Option<String>, address: Option<String>, code: Option<String>) -> Reply<eleonora_core::phone_sync::About> {
+    let offer = phone_offer(qr, address, code)?;
+    tauri::async_runtime::spawn_blocking(move || eleonora_core::phone_sync::about(&offer)).await.map_err(text)?.map_err(text)
+}
+
+/// The phone: fetches the computer's backup and restores it as it arrives (no copy of it kept),
+/// beside the phone's library; it takes its place when Eleonora is opened again.
+#[tauri::command]
+async fn phone_sync_receive(state: tauri::State<'_, App>, qr: Option<String>, address: Option<String>, code: Option<String>) -> Reply<()> {
+    let offer = phone_offer(qr, address, code)?;
+    let open = state.path.clone();
+    start_job("restore", move || {
+        // (an unfinished copy of the same library goes on where it stopped)
+        let about = eleonora_core::phone_sync::about(&offer).map_err(|e| format!("The copy didn't start: {e}"))?;
+        let dest = eleonora_core::phone_sync::destination(&about).ok_or("This phone has no place for Eleonora's library.")?;
+        match eleonora_core::library::restore_as_library_with(Some(&dest), false, &JobProgress, |dest| eleonora_core::phone_sync::receive(&offer, dest, &JobProgress)) {
+            Err(eleonora_core::Error::Canceled) => Err("The copy was stopped. What came already is kept: start Copy to a Phone again with the same computer and it goes on from there.".into()),
+            Err(e) => Err(format!("The copy didn't finish: {e}. What came already is kept: start Copy to a Phone again with the same computer and it goes on from there.")),
+            ok => restored(ok, open),
         }
     })
+}
+
+/// The phone: a QR code in a camera picture (grayscale, one byte a pixel, base64), its text.
+#[tauri::command]
+async fn qr_read(width: usize, height: usize, gray: String) -> Reply<Option<String>> {
+    use base64::Engine;
+    let bytes = base64::engine::general_purpose::STANDARD.decode(gray).map_err(text)?;
+    if width.saturating_mul(height) > 4_000_000 {
+        return Err("That picture is too big.".into());
+    }
+    tauri::async_runtime::spawn_blocking(move || eleonora_core::phone_sync::read_qr(width, height, &bytes)).await.map_err(text)
 }
 
 /// Restore over the library this window has open: into the folder beside it
@@ -3855,6 +4289,19 @@ async fn get_pause(app: tauri::State<'_, App>) -> Reply<eleonora_core::graph_syn
 #[tauri::command]
 async fn firewall_status() -> Reply<firewall::FirewallStatus> {
     tauri::async_runtime::spawn_blocking(firewall::status).await.map_err(text)?
+}
+
+/// Copy to a Phone: whether a phone could reach Eleonora through this computer's firewall ("off",
+/// "allowed", "blocked", "closed", "unsupported").
+#[tauri::command]
+async fn phone_firewall() -> Reply<String> {
+    tauri::async_runtime::spawn_blocking(firewall::phone_state).await.map_err(text)
+}
+
+/// Copy to a Phone: opens the firewall for Eleonora until the copy ends (Windows asks the user).
+#[tauri::command]
+async fn phone_firewall_open() -> Reply<()> {
+    tauri::async_runtime::spawn_blocking(firewall::phone_open).await.map_err(text)?
 }
 
 /// Opens (or closes) eleonora-web's port for this local network (Windows asks the user).
@@ -4322,9 +4769,11 @@ fn menu_bar(app: &tauri::AppHandle) -> tauri::Result<tauri::menu::Menu<tauri::Wr
         .separator()
         .item(&item("print", "Print…", Some("CmdOrCtrl+P"))?)
         .item(&item("import", "Import…", None)?)
+        .item(&item("import-classic", "Import from Classic Eudora…", None)?)
         .item(&SubmenuBuilder::new(app, "E&xport").item(&item("save-files", "Messages as .eml or .msg Files…", None)?).item(&item("export-classic", "Classic Eudora…", None)?).build()?)
         .item(&item("backup", "Back Up Eleonora…", None)?)
         .item(&item("restore", "Restore Eleonora…", None)?)
+        .item(&item("phone-send", "Copy to a Phone…", None)?)
         .separator();
     // (Modern: Settings and Accounts in the File menu, where people look for them today; Classic
     // keeps them in Tools as Options and Personalities)
@@ -4368,6 +4817,9 @@ fn menu_bar(app: &tauri::AppHandle) -> tauri::Result<tauri::menu::Menu<tauri::Wr
             .item(&item("mailbox-trash", "Trash", None)?)
             .separator()
             .item(&item("new-mailbox", "New…", None)?)
+            .item(&item("rename-mailbox", "Rename…", None)?)
+            .item(&item("delete-mailbox", "Delete…", None)?)
+            .item(&item("remove-account", "Remove Account…", None)?)
             .item(&item("all-mail", "All Mail", None)?)
             .item(&item("open-mailbox", "Open Mailbox…", Some("CmdOrCtrl+Shift+M"))?)
             .separator()
@@ -4383,6 +4835,9 @@ fn menu_bar(app: &tauri::AppHandle) -> tauri::Result<tauri::menu::Menu<tauri::Wr
             .item(&item("open-mailbox", "Open Mailbox…", Some("CmdOrCtrl+Shift+M"))?)
             .item(&item("outbox", "Out", Some("CmdOrCtrl+0"))?)
             .item(&item("new-mailbox", "New Mailbox…", None)?)
+            .item(&item("rename-mailbox", "Rename Mailbox…", None)?)
+            .item(&item("delete-mailbox", "Delete Mailbox…", None)?)
+            .item(&item("remove-account", "Remove Account…", None)?)
             .separator()
             .item(&item("hide-sent", "Hide Mail I Sent in All Mail (on / off)", None)?)
             .item(&item("columns", "Columns…", None)?)
@@ -4427,6 +4882,7 @@ fn menu_bar(app: &tauri::AppHandle) -> tauri::Result<tauri::menu::Menu<tauri::Wr
                 .item(&status)
                 .item(&priority)
                 .item(&item("change-label", "&Label…", None)?)
+                .item(&item("edit-subject", "&Subject…", None)?)
                 .build()?,
         )
     } else {
@@ -4436,6 +4892,7 @@ fn menu_bar(app: &tauri::AppHandle) -> tauri::Result<tauri::menu::Menu<tauri::Wr
             .item(&status)
             .item(&priority)
             .item(&item("change-label", "Change &Label…", None)?)
+            .item(&item("edit-subject", "Edit &Subject…", None)?)
     };
     let message = message
         .item(&item("flag-todo", "Flag as To Do", Some("CmdOrCtrl+Shift+G"))?)
@@ -4626,7 +5083,7 @@ fn look_menus(look: &str) -> Option<Vec<(&'static str, Vec<Entry>)>> {
                     Sub("Account Settings", vec![Do("add-account", "Add Account…", None), Do("accounts", "Account Settings…", None), Do("forget-sign-ins", "Forget Sign-ins…", None)]),
                     Do("options", "Options", None),
                     Line,
-                    Sub("Open && Export", vec![Do("import", "Import…", None), Do("backup", "Back Up (Export)…", None), Do("save-files", "Export Messages as .eml or .msg Files…", None), Do("export-classic", "Export to Classic Eudora…", None), Do("restore", "Restore…", None), Do("old-attachments", "Find Old Attachments…", None)]),
+                    Sub("Open && Export", vec![Do("import", "Import…", None), Do("import-classic", "Import from Classic Eudora…", None), Do("backup", "Back Up (Export)…", None), Do("phone-send", "Copy to a Phone…", None), Do("save-files", "Export Messages as .eml or .msg Files…", None), Do("export-classic", "Export to Classic Eudora…", None), Do("restore", "Restore…", None), Do("old-attachments", "Find Old Attachments…", None)]),
                     Do("print", "Print…", Some("CmdOrCtrl+P")),
                     Do("read-aloud", "Read Aloud", Some("CmdOrCtrl+Alt+Space")),
                     Line,
@@ -4665,6 +5122,7 @@ fn look_menus(look: &str) -> Option<Vec<(&'static str, Vec<Entry>)>> {
                     Do("status-read", "Mark as Read", Some("CmdOrCtrl+Q")),
                     Do("status-unread", "Mark as Unread", Some("CmdOrCtrl+U")),
                     Do("change-label", "Categorize…", None),
+                    Do("edit-subject", "Edit Subject…", None),
                     Do("flag-todo", "Follow Up (Flag)", Some("CmdOrCtrl+Shift+G")),
                     Sub("Importance", vec![Do("priority-2", "High Importance", None), Do("priority-3", "Normal", None), Do("priority-4", "Low Importance", None)]),
                     Line,
@@ -4695,6 +5153,9 @@ fn look_menus(look: &str) -> Option<Vec<(&'static str, Vec<Entry>)>> {
                 "F&older",
                 vec![
                     Do("new-mailbox", "New Folder…", Some("CmdOrCtrl+Shift+E")),
+                    Do("rename-mailbox", "Rename Folder…", None),
+                    Do("delete-mailbox", "Delete Folder…", None),
+                    Do("remove-account", "Remove Account…", None),
                     Do("open-mailbox", "Go to Folder…", Some("CmdOrCtrl+Y")),
                     Line,
                     Do("mailbox-in", "Inbox", None),
@@ -4745,6 +5206,10 @@ fn look_menus(look: &str) -> Option<Vec<(&'static str, Vec<Entry>)>> {
                     Do("send-queued", "Send Unsent Messages", None),
                     Do("work-offline", "Work Offline", None),
                     Line,
+                    Do("rename-mailbox", "Rename Folder…", None),
+                    Do("delete-mailbox", "Delete Folder…", None),
+                    Do("remove-account", "Remove Account…", None),
+                    Line,
                     Do("empty-trash", "Empty Trash…", None),
                     Do("optimize", "Compact Folders…", None),
                     Line,
@@ -4791,6 +5256,7 @@ fn look_menus(look: &str) -> Option<Vec<(&'static str, Vec<Entry>)>> {
                     Do("send-again", "Edit as New Message…", Some("CmdOrCtrl+E")),
                     Line,
                     Do("change-label", "Tag…", None),
+                    Do("edit-subject", "Edit Subject…", None),
                     Sub(
                         "Mark",
                         vec![
@@ -4827,7 +5293,9 @@ fn look_menus(look: &str) -> Option<Vec<(&'static str, Vec<Entry>)>> {
                     Line,
                     Do("plugins", "Add-ons…", None),
                     Do("import", "Import…", None),
+                    Do("import-classic", "Import from Classic Eudora…", None),
                     Do("backup", "Export (Back Up)…", None),
+                    Do("phone-send", "Copy to a Phone…", None),
                     Do("save-files", "Export Messages as .eml or .msg Files…", None),
                     Do("export-classic", "Export to Classic Eudora…", None),
                     Do("restore", "Restore…", None),
@@ -4850,6 +5318,8 @@ fn look_menus(look: &str) -> Option<Vec<(&'static str, Vec<Entry>)>> {
                         Do("reply", "Reply", Some("CmdOrCtrl+R")),
                         Do("reply-all", "Reply all", Some("CmdOrCtrl+Shift+R")),
                         Do("forward", "Forward", Some("CmdOrCtrl+Shift+F")),
+                        Do("send-again", "Send again", None),
+                        Do("edit-subject", "Edit subject", None),
                         Line,
                         Do("delete", "Delete", Some("CmdOrCtrl+D")),
                         Do("mark-spam", if gmail { "Report spam" } else { "Spam" }, Some("CmdOrCtrl+Shift+J")),
@@ -4891,6 +5361,9 @@ fn look_menus(look: &str) -> Option<Vec<(&'static str, Vec<Entry>)>> {
                         Do("transfer", "Move to…", Some("CmdOrCtrl+Shift+V")),
                         Do("copy-to", "Copy to…", None),
                         Do("new-mailbox", if gmail { "Create new label…" } else { "New folder…" }, None),
+                        Do("rename-mailbox", if gmail { "Rename label…" } else { "Rename folder…" }, None),
+                        Do("delete-mailbox", if gmail { "Remove label…" } else { "Delete folder…" }, None),
+                        Do("remove-account", "Remove account…", None),
                         Do("open-mailbox", if gmail { "Go to label…" } else { "Go to folder…" }, Some("CmdOrCtrl+Y")),
                         Line,
                         Do("empty-trash", "Empty Trash…", None),
@@ -4921,7 +5394,9 @@ fn look_menus(look: &str) -> Option<Vec<(&'static str, Vec<Entry>)>> {
                         Do("work-offline", "Offline", None),
                         Do("activity", "Activity", None),
                         Do("import", "Import mail…", None),
+                        Do("import-classic", "Import from classic Eudora…", None),
                         Do("backup", "Back up…", None),
+                        Do("phone-send", "Copy to a phone…", None),
                         Do("save-files", "Export messages as .eml or .msg files…", None),
                         Do("export-classic", "Export to classic Eudora…", None),
                         Do("restore", "Restore…", None),
@@ -5193,6 +5668,8 @@ pub fn run() {
             check_mail,
             firewall_status,
             firewall_set,
+            phone_firewall,
+            phone_firewall_open,
             platform,
             set_pause,
             get_pause,
@@ -5202,6 +5679,8 @@ pub fn run() {
             shared_check,
             shared_show,
             shared_remove,
+            account_remove,
+            draft_copy_remove,
             shared_offered,
             imap_test,
             imap_save,
@@ -5315,6 +5794,11 @@ pub fn run() {
             rules_get,
             rules_set,
             rules_import_classic,
+            classic_settings_read,
+            classic_settings_apply,
+            classic_import,
+            rules_make_mailboxes,
+            rules_make_mailboxes_set,
             rules_run,
             rules_run_items,
             sort_preview,
@@ -5402,7 +5886,9 @@ pub fn run() {
             signatures,
             signatures_set,
             spell_check,
+            spell_languages,
             opening::ics_file,
+            opening::open_paths,
             opening::ics_add,
             opening::vcf_file,
             opening::vcf_save,
@@ -5417,6 +5903,10 @@ pub fn run() {
             export_classic,
             classic_mirror,
             classic_mirror_set,
+            change_subject,
+            attachment_files,
+            attachment_files_set,
+            attachment_files_run,
             activity,
             api_overview,
             api_waiting,
@@ -5440,6 +5930,12 @@ pub fn run() {
             like_preview,
             like_add,
             complete_address,
+            completion_list,
+            completion_set,
+            completion_ban,
+            completion_unban,
+            completion_banned,
+            full_names,
             rebuild_contacts,
             background_state,
             background_set,
@@ -5462,7 +5958,14 @@ pub fn run() {
             backup_pick,
             backup_picked_clear,
             backup_save_copy,
-            attachment_share
+            attachment_share,
+            restore_check_password,
+            restore_picked,
+            phone_send_start,
+            phone_networks,
+            phone_sync_about,
+            phone_sync_receive,
+            qr_read
         ])
         .build(context)
         .expect("error while starting Eleonora")
@@ -5548,6 +6051,7 @@ mod tests {
         ("shared_check", "v1.accounts.shared_check"),
         ("shared_show", "v1.accounts.shared_show"),
         ("shared_remove", "v1.accounts.shared_remove"),
+        ("account_remove", "v1.accounts.remove"),
         ("imap_test", "v1.accounts.imap_test"),
         ("imap_save", "v1.accounts.imap_save"),
         ("dav_accounts", "v1.accounts.dav_list"),
@@ -5621,6 +6125,11 @@ mod tests {
         ("rules_get", "v1.rules.list"),
         ("rules_set", "v1.rules.set"),
         ("rules_import_classic", "v1.rules.import_classic"),
+        ("classic_settings_read", "v1.accounts.classic_settings"),
+        ("classic_settings_apply", "v1.accounts.classic_settings_apply"),
+        ("classic_import", "v1.accounts.classic_import"),
+        ("rules_make_mailboxes", "v1.rules.make_mailboxes"),
+        ("rules_make_mailboxes_set", "v1.rules.make_mailboxes_set"),
         ("rules_run", "v1.rules.run"),
         ("rules_run_items", "v1.rules.run_items"),
         ("sort_preview", "v1.spam.preview"),
@@ -5684,6 +6193,7 @@ mod tests {
         ("signatures", "v1.signatures.get"),
         ("signatures_set", "v1.signatures.set"),
         ("spell_check", "v1.compose.spell"),
+        ("spell_languages", "v1.compose.spell_languages"),
         ("spell_add", "v1.compose.spell_add"),
         ("optimize_library", "v1.library.optimize"),
         ("sign_ins", "v1.accounts.sign_ins"),
@@ -5693,12 +6203,22 @@ mod tests {
         ("export_classic", "v1.library.export_classic"),
         ("classic_mirror", "v1.library.classic_mirror"),
         ("classic_mirror_set", "v1.library.classic_mirror_set"),
+        ("change_subject", "v1.mail.subject"),
+        ("attachment_files", "v1.library.attachment_files"),
+        ("attachment_files_set", "v1.library.attachment_files_set"),
+        ("attachment_files_run", "v1.library.attachment_files_run"),
         ("plugins_list", "v1.plugins.list"),
         ("plugin_install", "v1.plugins.install"),
         ("plugin_enable", "v1.plugins.enable"),
         ("plugin_remove", "v1.plugins.remove"),
         ("plugin_run", "v1.plugins.run"),
         ("complete_address", "v1.compose.complete"),
+        ("completion_list", "v1.compose.completion_list"),
+        ("completion_set", "v1.compose.completion_set"),
+        ("completion_ban", "v1.compose.completion_ban"),
+        ("completion_unban", "v1.compose.completion_unban"),
+        ("completion_banned", "v1.compose.completion_banned"),
+        ("full_names", "v1.compose.full_names"),
         ("complete_directory", "v1.compose.directory"),
         ("rebuild_contacts", "v1.compose.rebuild_contacts"),
         ("background_state", "v1.library.background"),
@@ -5727,6 +6247,7 @@ mod tests {
         ("restart_eudora", "the window restarting itself"),
         ("pick_paths", "the window's Open dialog (programs pass paths themselves)"),
         ("open_compose", "opens a window"),
+        ("draft_copy_remove", "deletes a draft's server copy for a message window (v1.drafts.delete deletes a saved draft with its copy)"),
         ("attachment_drag", "the system's drag of a file out of the window"),
         ("messages_write", "files for the window's own drag of messages out (programs: v1.mail.save_as)"),
         ("messages_export", "the window's Save as Files (a folder the user picked; programs: v1.mail.save_as)"),
@@ -5762,13 +6283,23 @@ mod tests {
         ("attachment_share", "the phone's share sheet (the API has attachment_save)"),
         ("phone_backups", "lists the phone's Files folder for Restore (a picker's job on a computer)"),
         ("backup_pick", "Android's file picker (programs pass a backup's path to v1.library.restore)"),
-        ("backup_picked_clear", "deletes the copy Android's file picker made"),
+        ("backup_picked_clear", "lets go of the backup Android's file picker opened"),
+        ("restore_check_password", "checks the password before the window's restore starts (v1.library.restore says a wrong one too)"),
+        ("restore_picked", "restores the backup Android's file picker opened (programs pass a path to v1.library.restore)"),
+        ("phone_send_start", "shows a QR code for a phone to scan (eleonora-cli phone-send does the same in a terminal)"),
+        ("phone_networks", "lists networks for the Copy to a Phone window (eleonora-cli phone-send --networks)"),
+        ("phone_firewall", "whether the window's own program may accept a phone's connection (the firewall is the window's)"),
+        ("phone_firewall_open", "opens the firewall for the window's own program during a copy (Windows asks the user)"),
+        ("phone_sync_about", "the phone asking the computer showing a code what it will send (eleonora-cli phone-sync receive)"),
+        ("phone_sync_receive", "the phone receiving a computer's backup (eleonora-cli phone-sync receive)"),
+        ("qr_read", "reads a QR code in the phone camera's picture"),
         ("backup_save_copy", "Android's picker for where to save (programs pass a path to v1.library.backup)"),
         ("restore_suggested", "the window's suggested folder (v1.library.restore picks the same when dest is left out)"),
         ("theme_set", "the windows' own light or dark look"),
         ("dictate", "presses the system's voice-typing keys in the window in front"),
         ("invitation_answer", "sends an email: programs send through v1.mail.send, which the user confirms"),
         ("opening::ics_file", "a calendar file opened in the window (kept in its memory)"),
+        ("opening::open_paths", "File ▸ Open File: files the user chose in the Open dialog, shown in windows"),
         ("opening::ics_add", "adds an event from a calendar file opened in the window (v1.calendar.create adds one from anywhere)"),
         ("opening::vcf_file", "a contact file opened in the window (kept in its memory)"),
         ("opening::vcf_save", "adds or updates a contact from a contact file opened in the window (v1.contacts.create / update do it from anywhere)"),

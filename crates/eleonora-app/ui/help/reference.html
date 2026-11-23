@@ -5,19 +5,21 @@
 
 <h2>File</h2>
 <table>
-<tr><td>Open File…</td><td><kbd>Ctrl</kbd>+<kbd>O</kbd></td><td>Open an .eml or .ics file, or mailbox files to import (a double-clicked .eml or .msg opens in the message viewer). <a href="#open-files">More</a></td></tr>
+<tr><td>Open File…</td><td><kbd>Ctrl</kbd>+<kbd>O</kbd></td><td>Open an .eml, .msg, calendar (.ics, .cal), or contact (.vcf) file, or mailbox files to import (a double-clicked .eml or .msg opens in the message viewer). <a href="#open-files">More</a></td></tr>
 <tr><td>Close</td><td><kbd>Ctrl</kbd>+<kbd>W</kbd></td><td>Close the window in front.</td></tr>
-<tr><td>Save Draft (Classic: Save)</td><td><kbd>Ctrl</kbd>+<kbd>S</kbd></td><td>Save the message being written to Drafts.</td></tr>
+<tr><td>Save Draft (Classic: Save)</td><td><kbd>Ctrl</kbd>+<kbd>S</kbd></td><td>Save the message being written to Drafts, here and in the account's Drafts folder on its server. <a href="#drafts">More</a></td></tr>
 <tr><td>Drafts…</td><td></td><td>List your drafts.</td></tr>
 <tr><td>Send Queued Messages</td><td><kbd>Ctrl</kbd>+<kbd>T</kbd></td><td>Send everything waiting in Out. <a href="#send-later">More</a></td></tr>
 <tr><td>Check Mail</td><td><kbd>Ctrl</kbd>+<kbd>M</kbd></td><td>Check every account now. <a href="#checking">More</a></td></tr>
 <tr><td>Work Offline</td><td></td><td>Stay off the network. <a href="#pause">More</a></td></tr>
 <tr><td>Print…</td><td><kbd>Ctrl</kbd>+<kbd>P</kbd></td><td>Print the message. <a href="#printing">More</a></td></tr>
 <tr><td>Import…</td><td></td><td>Bring in old mail. <a href="#import">More</a></td></tr>
+<tr><td>Import from Classic Eudora…</td><td></td><td>Choose exactly what comes in from classic Eudora's folder: mailboxes, personalities, filters, nicknames, signatures, labels. <a href="#classic-settings">More</a></td></tr>
 <tr><td>Export ▸ Messages as .eml or .msg Files…</td><td></td><td>Export the chosen messages, or every message a search found, into a folder as .eml or .msg files. <a href="#save-as-files">More</a></td></tr>
 <tr><td>Export ▸ Classic Eudora…</td><td></td><td>Write your mail, rules, and address book as files classic Eudora 7 opens. <a href="#classic-export">More</a></td></tr>
 <tr><td>Back Up Eleonora…</td><td></td><td><a href="#backup">More</a></td></tr>
 <tr><td>Restore Eleonora…</td><td></td><td><a href="#restore">More</a></td></tr>
+<tr><td>Copy to a Phone…</td><td></td><td>A QR code for Eleonora on a phone, then this library sent to it over the Wi-Fi. <a href="#copy-to-phone">More</a></td></tr>
 <tr><td>Accounts… (Modern)</td><td></td><td>Settings, at its Accounts page. <a href="#ref-options">More</a></td></tr>
 <tr><td>Settings… (Modern)</td><td><kbd>Ctrl</kbd>+<kbd>,</kbd></td><td>Every setting, in one window. <a href="#ref-options">More</a></td></tr>
 <tr><td>Exit</td><td><kbd>Ctrl</kbd>+<kbd>Q</kbd></td><td>Close Eleonora without asking.</td></tr>
@@ -25,7 +27,7 @@
 
 <h2>Edit</h2>
 <table>
-<tr><td>Undo</td><td><kbd>Ctrl</kbd>+<kbd>Z</kbd></td><td>Where the cursor is in text (a message being written, a box): undo the typing, pasting, or formatting, step by step. Elsewhere: undo the last move or delete (the last 10 can be undone one after another).</td></tr>
+<tr><td>Undo</td><td><kbd>Ctrl</kbd>+<kbd>Z</kbd></td><td>Where the cursor is in text (a message being written, a box): undo the typing, pasting, or formatting, step by step. In a message being written: a word at a time, and a step before every deletion of a selection, cut, paste, or change Eleonora made; <kbd>Ctrl</kbd>+<kbd>Y</kbd> or <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>Z</kbd> redoes. Elsewhere: undo the last move or delete (the last 10 can be undone one after another).</td></tr>
 <tr><td>Redo</td><td><kbd>Ctrl</kbd>+<kbd>Y</kbd> (the Outlook, Gmail, and Yahoo looks: <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>Z</kbd>)</td><td>Does again what Undo took back.</td></tr>
 <tr><td>Cut, Copy, Paste</td><td><kbd>Ctrl</kbd>+<kbd>X</kbd> / <kbd>C</kbd> / <kbd>V</kbd></td><td></td></tr>
 <tr><td>Select All</td><td><kbd>Ctrl</kbd>+<kbd>A</kbd></td><td>All the text in the field or message you're in; else every message in the list.</td></tr>
@@ -45,6 +47,8 @@
 <tr><td>Junk, Trash</td><td></td><td>Classic mode only.</td></tr>
 <tr><td>Open Mailbox…</td><td><kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>M</kbd></td><td>Type part of a folder's name to open it.</td></tr>
 <tr><td>New Mailbox… (Classic: New…)</td><td></td><td><a href="#mailboxes">More</a></td></tr>
+<tr><td>Rename Mailbox… / Delete Mailbox… (Classic: Rename… / Delete…)</td><td></td><td>The mailbox open in the list. <a href="#mailboxes">More</a></td></tr>
+<tr><td>Remove Account…</td><td></td><td>The account whose mail is open; with none open, Settings ▸ Accounts. <a href="#remove-account">More</a></td></tr>
 <tr><td>Hide Mail I Sent in All Mail</td><td></td><td>On or off.</td></tr>
 <tr><td>Columns…</td><td></td><td><a href="#message-list">More</a></td></tr>
 <tr><td>Subscriptions (unsubscribe)…</td><td></td><td><a href="#subscriptions">More</a></td></tr>
@@ -60,6 +64,7 @@
 <tr><td>Send Immediately</td><td><kbd>Ctrl</kbd>+<kbd>E</kbd></td><td></td></tr>
 <tr><td>Send Later… (Classic: Change ▸ Queuing…)</td><td></td><td><a href="#send-later">More</a></td></tr>
 <tr><td>Change Status, Change Priority, Change Label… (Classic: Change ▸ Status, Priority, Label…)</td><td></td><td><a href="#marks">More</a></td></tr>
+<tr><td>Edit Subject… (Classic: Change ▸ Subject…)</td><td></td><td><a href="#edit-subject">More</a></td></tr>
 <tr><td>Flag as To Do</td><td><kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>G</kbd></td><td><a href="#todo">More</a></td></tr>
 <tr><td>Show All Headers (Classic: Blah Blah Blah)</td><td><kbd>F7</kbd></td><td></td></tr>
 <tr><td>Read Aloud (<a href="#access-speech">more</a>)</td><td><kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>Space</kbd></td><td></td></tr>
@@ -177,13 +182,13 @@
 <p>Every setting is in one window. Open it with <span class="ui">File ▸ Settings…</span> (<kbd>Ctrl</kbd>+<kbd>,</kbd>) in Eleonora, <span class="ui">Tools ▸ Options…</span> in Classic Eudora, <span class="ui">File ▸ Options</span> in the Lookout looks, <span class="ui">Tools ▸ Settings</span> in Thunderbird-style, <span class="ui">Settings ▸ See all settings</span> (Gmail-style) or <span class="ui">Settings ▸ More Settings</span> (Yahoo-style), or the gear on the toolbar. Its pages are listed down the left, and it opens on the page you used last. <b>Save</b> keeps what you changed; <b>Cancel</b> leaves it.</p>
 <p>The older commands open the matching page: Personalities and Account Settings open <b>Accounts</b>; Signatures, Filters, and Mail Filter Rules open <b>Mail</b> with their editor over it; Plugins opens <b>Programs and plugins</b>.</p>
 <table>
-<tr><th>Accounts</th><td>Add Microsoft, Google, and other accounts; contacts and calendars from CardDAV / CalDAV servers (<a href="#add-dav">how</a>); names; Change… for server settings; Check every; Changes on the server… (keep an account's mail, calendar, or contacts on this computer only: <a href="#local-only">how</a>); Shared mailboxes (tick the ones to show, Active, Find a mailbox, Check Now: <a href="#shared-mailboxes">how</a>); Sign in to Microsoft 365 again. <a href="#add-microsoft">More</a></td></tr>
+<tr><th>Accounts</th><td>Add Microsoft, Google, and other accounts; contacts and calendars from CardDAV / CalDAV servers (<a href="#add-dav">how</a>); names; Change… for server settings (IMAP and POP3 switch there); Remove… (<a href="#remove-account">what it does</a>); Check every; Changes on the server… (keep an account's mail, calendar, or contacts on this computer only: <a href="#local-only">how</a>); Shared mailboxes (tick the ones to show, Active, Find a mailbox, Check Now: <a href="#shared-mailboxes">how</a>); Sign in to Microsoft 365 again. <a href="#add-microsoft">More</a></td></tr>
 <tr><th>General</th><td>The look; Map Ctrl+R to Reply to All; Ctrl+J for Junk (Classic); organize mail by folders or labels; how many hours Other Recent Mail shows (and on Mondays); the new-mail sound (<a href="#access-sound">more</a>); speech: its engine, voice, and speed (<a href="#access-speech">more</a>); address completion. <a href="#looks">More</a></td></tr>
-<tr><th>Mail</th><td>How replies quote the original (above it, or classic Eudora's "&gt;" lines written below; <a href="#reply-forward">more</a>); labels and their colors; pictures from the web (fetch every time or keep, and the senders whose pictures always show); buttons for Signatures…, Rules (filters)…, Spam filter (Mail Filter Rules)…, Subscriptions…, and Columns…. <a href="#marks">More</a></td></tr>
+<tr><th>Mail</th><td>How replies quote the original (above it, or classic Eudora's "&gt;" lines written below; <a href="#reply-forward">more</a>); Subjects: Let me edit the subjects of messages (off at first; <a href="#edit-subject">more</a>); Spelling: the language spelling is checked in (the computer's own at first; this computer only; <a href="#spelling">more</a>); labels and their colors; pictures from the web (fetch every time or keep, and the senders whose pictures always show); buttons for Signatures…, Rules (filters)…, Spam filter (Mail Filter Rules)…, Subscriptions…, and Columns…. <a href="#marks">More</a></td></tr>
 <tr><th>Calendar</th><td>First day of the week; business day; Google Maps key for places; Zoom room and Zoom app. <a href="#appointments">More</a></td></tr>
 <tr><th>To Do</th><td>Your Twos user id and token. <a href="#todo">More</a></td></tr>
 <tr><th>Downloading and sync</th><td>Download while Eleonora is open; include the Online Archive; download all of the shared mailboxes; how often Gmail is checked while nobody uses Eleonora here (2 hours at first; <a href="#gmail-limits">More</a>); sync between your computers (set up, join, sync now, where settings travel). <a href="#checking">More</a></td></tr>
-<tr><th>Library</th><td>Buttons for Back Up Eleonora…, Restore Eleonora…, Import…, Find Old Attachments…, Export to Classic Eudora…, Optimize Library…, and Forget Sign-ins…; <b>Keep a classic Eudora copy current in this folder</b> (off at first, one way; <a href="#classic-copy">More</a>); <b>Keep original messages exactly, for archive and legal purposes</b> (on at first; <a href="#keep-originals">More</a>); <b>Mail kept on this computer</b>: a slider or any number of days, weeks, months, or years, Keep Only This Period…, Keep Everything (everything at first; <a href="#keep-period">More</a>). <a href="#backup">More</a></td></tr>
+<tr><th>Library</th><td>Buttons for Back Up Eleonora…, Restore Eleonora…, Import…, Find Old Attachments…, Export to Classic Eudora…, Optimize Library…, and Forget Sign-ins…; <b>Keep a classic Eudora copy current in this folder</b> (off at first, one way; <a href="#classic-copy">More</a>); <b>Keep original messages exactly, for archive and legal purposes</b> (on at first; <a href="#keep-originals">More</a>); <b>Attachments as files</b>: keep attachments as files, the folder inside the library (with variables such as %year% and %account%), the smallest size, pictures shown in messages, programs and scripts, Move Attachments Out of Older Mail…, Put Attachments Back…, Stop (off at first; <a href="#attachment-files">More</a>); <b>Mail kept on this computer</b>: a slider or any number of days, weeks, months, or years, Keep Only This Period…, Keep Everything (everything at first; <a href="#keep-period">More</a>). <a href="#backup">More</a></td></tr>
 <tr><th>Speed and maintenance</th><td>Memory for speed; when maintenance runs; Run Maintenance Now. <a href="#maintenance">More</a></td></tr>
 <tr><th>Programs and plugins</th><td>Whether programs may ask to use Eleonora, every program's permissions and log, and Plugins…. <a href="#api">More</a></td></tr>
 <tr><th>Updates</th><td>Check when Eleonora starts, and how often. <a href="#updates">More</a></td></tr>
@@ -234,7 +239,7 @@
 <h2>A message (or several)</h2>
 <p>Reply, Reply to All, Forward, Flag as To Do, Add to Trips; Transfer To…, Copy To…, Delete; Spam, Not Spam, Sort with the Spam Filter…, Run My Rules, Why? (Spam Filter), Why in these Views?; Export as .eml or .msg Files…, View Source; and any commands your plugins add. Right-clicking a message that's part of a selection keeps the selection.</p>
 <h2>A folder, account, or tree</h2>
-<p>Mark All as Read; New Mailbox… / New Mailbox Inside…; Rename…; Delete…; for shared mailboxes Make it active / Make it inactive / Remove from Eleonora….</p>
+<p>Mark All as Read; New Mailbox… / New Mailbox Inside…; Rename…; Delete…; on an account Account Settings… (IMAP, POP3) and Remove Account…; for shared mailboxes Make it active / Make it inactive / Remove from Eleonora….</p>
 <h2>A calendar event</h2>
 <p>See <a href="#calendar">The calendar</a>.</p>
 <h2>The column headings</h2>

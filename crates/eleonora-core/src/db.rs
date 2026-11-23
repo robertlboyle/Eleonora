@@ -4,7 +4,7 @@ use rusqlite::{Connection, OptionalExtension, params};
 
 use crate::error::Result;
 
-pub const SCHEMA_VERSION: i64 = 27;
+pub const SCHEMA_VERSION: i64 = 29;
 
 /// Version 21: folders listed in full with nothing missing, at the server's count then
 /// (`listed_folders`). Folders whose count includes items Eleonora leaves on the server (calendar
@@ -138,7 +138,42 @@ const RESERVATION_EVENTS: &str = "ALTER TABLE reservations ADD COLUMN event INTE
 /// current whichever program writes (a message filed, removed or moved, read or unread);
 /// maintenance checks it against a recount now and then. Counting from scratch took ~3 s on
 /// 2.4 million messages. What each background job did to each message (`job_log`): Activity's
-/// Details, 30 days.
+/// Details, 30 days. Added in version 28: attachments kept as files (`detach`): each file
+/// once per content, and the messages whose records hold them cut out.
+const DETACHED: &str = r#"
+CREATE TABLE IF NOT EXISTS detached_files (
+    hash BLOB PRIMARY KEY,           -- BLAKE3 of the file
+    path TEXT NOT NULL,              -- relative to the library, with '/'
+    size INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS detached_messages (message INTEGER PRIMARY KEY);
+"#;
+
+/// Added in version 29: a Spam / Junk message's attachment files go under a Spam or Junk
+/// folder, and move when the message does (`detach::Library::recheck_places`): where each file
+/// is (`place`: '' normal, 'Spam', 'Junk'), which messages use it, and the messages whose
+/// mailboxes changed since (filled by triggers, so every way mail moves is noticed).
+const DETACHED_PLACES: &str = r#"
+ALTER TABLE detached_files ADD COLUMN place TEXT NOT NULL DEFAULT '';
+CREATE TABLE IF NOT EXISTS detached_uses (
+    hash BLOB NOT NULL,
+    message INTEGER NOT NULL,
+    PRIMARY KEY (hash, message)
+) WITHOUT ROWID;
+CREATE INDEX IF NOT EXISTS detached_uses_message ON detached_uses (message);
+CREATE TABLE IF NOT EXISTS detached_recheck (message INTEGER PRIMARY KEY);
+INSERT OR IGNORE INTO detached_recheck (message) SELECT message FROM detached_messages;
+CREATE TRIGGER IF NOT EXISTS detached_recheck_in AFTER INSERT ON locations
+    WHEN EXISTS (SELECT 1 FROM detached_messages WHERE message = NEW.message)
+BEGIN INSERT OR IGNORE INTO detached_recheck (message) VALUES (NEW.message); END;
+CREATE TRIGGER IF NOT EXISTS detached_recheck_out AFTER DELETE ON locations
+    WHEN EXISTS (SELECT 1 FROM detached_messages WHERE message = OLD.message)
+BEGIN INSERT OR IGNORE INTO detached_recheck (message) VALUES (OLD.message); END;
+CREATE TRIGGER IF NOT EXISTS detached_recheck_moved AFTER UPDATE OF folder ON locations
+    WHEN OLD.folder <> NEW.folder AND EXISTS (SELECT 1 FROM detached_messages WHERE message = NEW.message)
+BEGIN INSERT OR IGNORE INTO detached_recheck (message) VALUES (NEW.message); END;
+"#;
+
 const JOB_LOG: &str = r#"
 CREATE TABLE IF NOT EXISTS job_log (
     id INTEGER PRIMARY KEY,
@@ -760,6 +795,8 @@ pub fn open(path: &std::path::Path, now: i64) -> Result<Connection> {
         conn.execute_batch(RESERVATION_EVENTS)?;
         conn.execute_batch(FOLDER_COUNTS)?;
         conn.execute_batch(JOB_LOG)?;
+        conn.execute_batch(DETACHED)?;
+        conn.execute_batch(DETACHED_PLACES)?;
         let library_id = blake3::hash(format!("{now}-{}-{:?}", std::process::id(), path).as_bytes()).to_hex();
         conn.execute("INSERT INTO meta VALUES ('schema_version', ?1)", params![SCHEMA_VERSION.to_string()])?;
         conn.execute("INSERT INTO meta VALUES ('library_id', ?1)", params![&library_id[..32]])?;
@@ -856,6 +893,12 @@ fn upgrade(conn: &Connection) -> Result<()> {
     }
     if version < 27 {
         conn.execute_batch(JOB_LOG)?;
+    }
+    if version < 28 {
+        conn.execute_batch(DETACHED)?;
+    }
+    if version < 29 {
+        conn.execute_batch(DETACHED_PLACES)?;
     }
     conn.execute("UPDATE meta SET value = ?1 WHERE key = 'schema_version'", params![SCHEMA_VERSION.to_string()])?;
     conn.execute_batch("COMMIT")?;

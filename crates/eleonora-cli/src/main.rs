@@ -285,8 +285,15 @@ enum Command {
         #[arg(long)]
         set: Option<PathBuf>,
     },
-    /// Checks the spelling of some text (the system's spell checker), as JSON.
-    Spell { text: String },
+    /// Checks the spelling of some text (the system's spell checker), as JSON: in the system's
+    /// default language, or --language (an installed one: see spell-languages).
+    Spell {
+        text: String,
+        #[arg(long)]
+        language: Option<String>,
+    },
+    /// The spell checker's default language and the installed ones, as JSON.
+    SpellLanguages,
     /// The labels to choose from (name and color), as JSON; with --set FILE, keeps that list.
     Labels {
         #[arg(long)]
@@ -377,6 +384,35 @@ enum Command {
         /// done): delete everything in it first, then restore. Other files are never deleted.
         #[arg(long)]
         replace: bool,
+    },
+    /// Copy to a Phone: listens on this computer's networks and shows a QR code (and an address
+    /// and code to type) for Eleonora on a phone, then streams the library's backup to it,
+    /// sealed with the code. Waits 30 minutes for the phone (the copy itself has no time limit; a phone cut off may come back and go on); Ctrl+C stops it. The download must not be
+    /// running (Eleonora's window pauses its own).
+    PhoneSend {
+        /// Leave the search indexes out (the phone builds them itself: slow on a big library).
+        #[arg(long)]
+        no_indexes: bool,
+        /// Leave the mail servers' passwords out (they're sealed with the code otherwise).
+        #[arg(long)]
+        no_passwords: bool,
+        /// Offer only this address of this computer (a USB Ethernet cable to the phone, say);
+        /// else every network. `--networks` lists them.
+        #[arg(long)]
+        address: Option<std::net::IpAddr>,
+        /// List this computer's networks and their addresses, and stop.
+        #[arg(long)]
+        networks: bool,
+    },
+    /// Receives the backup a computer's Copy to a Phone (or `phone-send`) offers and restores it
+    /// as it arrives into a new library folder (--library; else the usual place, or beside it),
+    /// which becomes the library Eleonora opens. No copy of the backup is kept.
+    PhoneReceive {
+        /// The QR code's text (ELEONORA-SYNC/1/…), or the code shown, with --address.
+        code: String,
+        /// The address shown on the computer (192.168.1.20:47893), when typing the code.
+        #[arg(long)]
+        address: Option<String>,
     },
     /// Writes a synthetic test corpus (mailboxes + manifest.json).
     GenCorpus {
@@ -1294,7 +1330,7 @@ fn run(cli: &Cli, console: &Console) -> Result<()> {
             let root = library_path(&cli)?;
             let part_size = part_size.as_deref().map(parse_size).transpose()?;
             let password = password_env.as_deref().map(|v| std::env::var(v).with_context(|| format!("the environment variable {v} isn't set"))).transpose()?;
-            let options = eleonora_core::backup::BackupOptions { dest: dest.clone(), password, indexes: *indexes, passwords: *passwords, agreed: agree.clone(), part_size };
+            let options = eleonora_core::backup::BackupOptions { dest: dest.clone(), password, indexes: *indexes, passwords: *passwords, agreed: agree.clone(), part_size, have: Default::default() };
             let r = eleonora_core::backup::back_up(&root, &options, console)?;
             console.done();
             println!("Backed up {} files ({:.1} GB){} into:", thousands(r.files), r.bytes as f64 / 1e9, if r.secrets > 0 { format!(" and {} passwords", r.secrets) } else { String::new() });
@@ -1325,6 +1361,39 @@ fn run(cli: &Cli, console: &Console) -> Result<()> {
             }
             println!("It's now the library Eleonora opens (the Start Menu shortcut and `eleonora-cli` without --library).");
             println!("Microsoft 365 accounts sign in again on this computer: eleonora-cli graph login --archive");
+        }
+        Command::PhoneSend { no_indexes, no_passwords, address, networks } => {
+            if *networks {
+                for n in eleonora_core::phone_sync::networks() {
+                    let device = if n.device.is_empty() || n.device == n.name { String::new() } else { format!(" ({})", n.device) };
+                    let note = if n.phone { "  (the phone's USB tethering)" } else if n.usual { "  (usual)" } else if n.direct { "  (cable straight to a device, no router)" } else { "" };
+                    println!("{:<16} {}{}{}", n.ip, n.name, device, note);
+                }
+                return Ok(());
+            }
+            let root = library_path(&cli)?;
+            let mut sender = eleonora_core::phone_sync::offer_to_phone(*address)?;
+            if *no_passwords {
+                sender = sender.without_passwords();
+            }
+            println!("{}", eleonora_core::phone_sync::qr_text(&sender.offer.text())?);
+            println!("On the phone: Eleonora ▸ More ▸ Back Up & Restore ▸ Copy from a Computer, then scan this code,");
+            println!("or type the address {} and the code {}", sender.offer.shown_address(), sender.offer.shown_code());
+            let r = sender.serve(&root, !*no_indexes, &|_| {}, console)?;
+            console.done();
+            println!("Sent {} files ({:.1} GB){}.", thousands(r.files), r.bytes as f64 / 1e9, if r.secrets > 0 { format!(" and {} passwords", r.secrets) } else { String::new() });
+        }
+        Command::PhoneReceive { code, address } => {
+            let offer = match address {
+                Some(a) => eleonora_core::phone_sync::Offer::typed(a, code)?,
+                None => eleonora_core::phone_sync::Offer::parse(code)?,
+            };
+            let about = eleonora_core::phone_sync::about(&offer)?;
+            println!("{} offers {:.1} GB{}.", about.app, about.total() as f64 / 1e9, if about.indexes { " (search indexes included)" } else { "" });
+            let (dest, r) = eleonora_core::library::restore_as_library_with(cli.library.clone().or_else(|| eleonora_core::phone_sync::destination(&about)).as_deref(), false, console, |dest| eleonora_core::phone_sync::receive(&offer, dest, console))?;
+            console.done();
+            let kept = if r.kept > 0 { format!(" ({} files, {:.1} GB, were here already from the copy that was cut off)", thousands(r.kept), r.kept_bytes as f64 / 1e9) } else { String::new() };
+            println!("Restored {} files ({:.1} GB){}{kept} into {}: the library Eleonora opens from now on.", thousands(r.files), r.bytes as f64 / 1e9, if r.secrets > 0 { format!(" and {} passwords", r.secrets) } else { String::new() }, dest.display());
         }
         Command::ExportClassic { dest, accounts, no_rules, no_contacts, json } => {
             let library = Library::open(&library_path(&cli)?, Access::Read, console)?;
@@ -1671,8 +1740,11 @@ fn run(cli: &Cli, console: &Console) -> Result<()> {
             }
             println!("{}", serde_json::to_string_pretty(&library.signatures()?)?);
         }
-        Command::Spell { text } => {
-            println!("{}", serde_json::to_string_pretty(&eleonora_core::spell::check(std::slice::from_ref(text))?)?);
+        Command::Spell { text, language } => {
+            println!("{}", serde_json::to_string_pretty(&eleonora_core::spell::check_in(std::slice::from_ref(text), language.as_deref())?)?);
+        }
+        Command::SpellLanguages => {
+            println!("{}", serde_json::to_string_pretty(&eleonora_core::spell::languages()?)?);
         }
         Command::Labels { set } => {
             let library = Library::open(&library_path(&cli)?, Access::Read, console)?;

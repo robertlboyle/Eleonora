@@ -432,6 +432,19 @@ impl GoogleClient {
         Ok(v["id"].as_str().unwrap_or_default().to_string())
     }
 
+    /// Keeps a draft in Gmail's Drafts. Returns (the draft's id, its message's id).
+    pub fn create_draft(&mut self, mime: &[u8]) -> Result<(String, String)> {
+        use base64::Engine;
+        let body = serde_json::json!({ "message": { "raw": base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(mime) } }).to_string();
+        let v = self.call("POST", &format!("{GMAIL}/drafts"), Some(("application/json", body.into_bytes())))?;
+        Ok((v["id"].as_str().unwrap_or_default().to_string(), v["message"]["id"].as_str().unwrap_or_default().to_string()))
+    }
+
+    /// Deletes a draft from Gmail's Drafts (for good: it's replaced or was sent).
+    pub fn delete_draft(&mut self, id: &str) -> Result<()> {
+        self.call("DELETE", &format!("{GMAIL}/drafts/{}", urlencode(id)), None).map(|_| ())
+    }
+
     /// Adds and takes off labels (a move between "folders", read / unread, starred…).
     pub fn modify(&mut self, id: &str, add: &[&str], remove: &[&str]) -> Result<()> {
         let body = serde_json::json!({ "addLabelIds": add, "removeLabelIds": remove }).to_string();
@@ -871,6 +884,15 @@ pub fn event_as_graph(e: &Value) -> Value {
         // (the whole text, for editing: Google's description is HTML or plain text)
         "body": { "contentType": "html", "content": description },
     })
+}
+
+/// Forgets a Google account's sign-in on this computer (its account removed from Eleonora).
+pub fn sign_out(address: &str) -> Result<()> {
+    crate::graph::delete_secret(&format!("google:{address}"));
+    crate::graph::delete_secret(&format!("google:{}", address.to_lowercase()));
+    let rest: Vec<String> = signed_in_accounts().into_iter().filter(|a| !a.eq_ignore_ascii_case(address)).collect();
+    keyring_entry(ACCOUNTS)?.set_password(&serde_json::to_string(&rest)?).map_err(|e| Error::Other(format!("credential store: {e}")))?;
+    Ok(())
 }
 
 /// The Google accounts signed in on this computer.

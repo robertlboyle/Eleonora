@@ -863,7 +863,7 @@ function calPrint(v) {
   frame.setAttribute("sandbox", "allow-same-origin allow-modals");
   frame.style.cssText = "position: fixed; width: 0; height: 0; border: 0; left: -9999px";
   const [title, ...rest] = calDetailsText(v).split("\n");
-  frame.srcdoc = `<!doctype html><meta charset="utf-8"><div style="font: 13px 'Segoe UI', sans-serif"><div style="font-size: 18px; font-weight: 600; margin-bottom: 8px">${esc(title)}</div><pre style="white-space: pre-wrap; font: inherit">${esc(rest.join("\n"))}</pre></div>`;
+  frame.srcdoc = `<!doctype html><meta charset="utf-8"><style>body{cursor:${IBEAM}}</style><div style="font: 13px 'Segoe UI', sans-serif"><div style="font-size: 18px; font-weight: 600; margin-bottom: 8px">${esc(title)}</div><pre style="white-space: pre-wrap; font: inherit">${esc(rest.join("\n"))}</pre></div>`;
   frame.addEventListener("load", () => frame.contentWindow.print(), { once: true });
   document.body.append(frame);
 }

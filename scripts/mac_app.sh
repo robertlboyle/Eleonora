@@ -86,7 +86,7 @@ cat > "$dest/Contents/Info.plist" <<EOF
             <key>CFBundleTypeRole</key><string>Viewer</string>
             <key>LSHandlerRank</key><string>Alternate</string>
             <key>LSItemContentTypes</key><array><string>com.apple.ical.ics</string><string>public.calendar-event</string></array>
-            <key>CFBundleTypeExtensions</key><array><string>ics</string></array>
+            <key>CFBundleTypeExtensions</key><array><string>ics</string><string>cal</string><string>ical</string></array>
         </dict>
         <dict>
             <key>CFBundleTypeName</key><string>Contact card</string>

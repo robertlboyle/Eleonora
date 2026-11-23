@@ -78,12 +78,36 @@ async function show() {
     o.value = c.id;
     pick.append(o);
   }
+  // the calendar chosen last time, when it's still there
+  let last = null;
+  try { last = localStorage.getItem("eleonora.icsCalendar"); } catch { last = null; }
+  if (last && calendars.some((c) => String(c.id) === last)) pick.value = last;
+  pick.addEventListener("change", () => { try { localStorage.setItem("eleonora.icsCalendar", pick.value); } catch { /* not kept */ } });
+  $("i-ask").textContent = file.events.length > 1 ? "Add these events to your calendar?" : "Add this event to your calendar?";
+  $("i-ask").hidden = !file.events.length || !calendars.length;
   if (!calendars.length) {
     pick.disabled = true;
     pick.append(el("option", null, "No calendar you can add to: add a Microsoft 365 or Google account first"));
   }
 
   const list = $("i-events");
+  const adders = [];
+  /** Adds event `i` to the calendar chosen; its button says where it went. */
+  async function addOne(button, i) {
+    if (!button.isConnected || button.disabled) return true;
+    button.disabled = true;
+    try {
+      await invoke("ics_add", { file: fileNumber, event: i, calendar: Number(pick.value) });
+      try { localStorage.setItem("eleonora.icsCalendar", pick.value); } catch { /* not kept */ }
+      const chosen = pick.options[pick.selectedIndex]?.textContent || "your calendar";
+      button.replaceWith(el("span", "ics-done", `Added to ${chosen}.`));
+      return true;
+    } catch (err) {
+      button.disabled = false;
+      tell("Adding the event", String(err));
+      return false;
+    }
+  }
   file.events.forEach((e, i) => {
     const box = el("div", "ics-event");
     box.append(el("h2", null, e.summary));
@@ -97,21 +121,26 @@ async function show() {
     const actions = el("div", "ics-actions");
     const add = el("button", "primary", "Add to my calendar");
     add.disabled = !calendars.length;
-    add.addEventListener("click", async () => {
-      add.disabled = true;
-      try {
-        await invoke("ics_add", { file: fileNumber, event: i, calendar: Number(pick.value) });
-        const chosen = pick.options[pick.selectedIndex]?.textContent || "your calendar";
-        add.replaceWith(el("span", "ics-done", `Added to ${chosen}.`));
-      } catch (err) {
-        add.disabled = false;
-        tell("Adding the event", String(err));
-      }
-    });
+    add.addEventListener("click", () => addOne(add, i));
+    adders.push([add, i]);
     actions.append(add);
     box.append(actions);
     list.append(box);
   });
+  const all = $("i-all");
+  all.hidden = adders.length < 2 || !calendars.length;
+  all.addEventListener("click", async () => {
+    all.disabled = true;
+    for (const [button, i] of adders) {
+      if (!(await addOne(button, i))) break;
+    }
+    all.hidden = adders.every(([b]) => !b.isConnected) || false;
+    all.disabled = false;
+  });
+  // one event and one calendar: the question's answer is the event's own button
+  (adders[0]?.[0] || $("i-close")).focus();
 }
+
+$("i-close").addEventListener("click", () => TAURI.window.getCurrentWindow().close());
 
 show();

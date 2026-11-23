@@ -33,6 +33,9 @@ pub const MAX_MESSAGE: u32 = 1 << 30;
 const CODEC_STORED: u8 = 0;
 const CODEC_ZSTD: u8 = 1;
 const CODEC_ZSTD_DICT: u8 = 2;
+/// Set on the codec when the record holds the message with its attachments cut out, kept as
+/// files in the library's Attachments folder (`detach`): reading puts them back, exactly.
+pub const DETACHED: u8 = 0x80;
 
 /// Where a record lives: pack number, byte offset, whole record length.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -105,7 +108,7 @@ impl RecordHeader {
             meta_len: u32_at(49),
         };
         let fits = (header.body_len as usize) >= FIXED_HEADER - 8 + header.meta_len as usize;
-        (header.codec <= CODEC_ZSTD_DICT && header.raw_len <= MAX_MESSAGE && fits).then_some(header)
+        ((header.codec & !DETACHED) <= CODEC_ZSTD_DICT && header.raw_len <= MAX_MESSAGE && fits).then_some(header)
     }
 
     pub fn record_len(&self) -> u64 {
@@ -118,6 +121,8 @@ pub struct RawRecord {
     pub meta: Vec<u8>,
     pub raw: Vec<u8>,
     pub hash: [u8; 32],
+    /// Its attachments are kept as files (put back into `raw` when read).
+    pub detached: bool,
 }
 
 /// A zstd dictionary, prepared once for compression and decompression. The prepared forms
@@ -204,6 +209,29 @@ pub fn encode(raw: &[u8], hash: [u8; 32], meta: Vec<u8>, compression: &Compressi
     Ok(EncodedRecord { codec, dict_id, raw_len, hash, meta, payload })
 }
 
+/// Makes a record of a message whose attachments are kept as files: `body` is
+/// `detach::body` (the cut list and the message without them); `raw_len` and `hash` are the
+/// whole message's, checked when it's read back whole.
+pub fn encode_detached(raw_len: usize, hash: [u8; 32], meta: Vec<u8>, body: &[u8], compression: &Compression) -> Result<EncodedRecord> {
+    let raw_len = u32::try_from(raw_len)
+        .ok()
+        .filter(|n| *n <= MAX_MESSAGE)
+        .ok_or_else(|| Error::Other(format!("message too large ({raw_len} bytes)")))?;
+    if body.len() > raw_len as usize + DETACHED_SLACK {
+        return Err(Error::Other("the message without its attachments came out larger than the message".into()));
+    }
+    let (codec, dict_id, payload) = match &compression.dict {
+        Some(d) => (CODEC_ZSTD_DICT, d.id, zstd_compress(body, compression.level, Some(d.enc))),
+        None => (CODEC_ZSTD, 0, zstd_compress(body, compression.level, None)),
+    };
+    let payload = payload.context(|| "compressing a message".into())?;
+    let (codec, dict_id, payload) = if payload.len() >= body.len() { (CODEC_STORED, 0, body.to_vec()) } else { (codec, dict_id, payload) };
+    Ok(EncodedRecord { codec: codec | DETACHED, dict_id, raw_len, hash, meta, payload })
+}
+
+/// How much bigger than the message a detached record's body may be (its cut list).
+const DETACHED_SLACK: usize = 64 * 1024;
+
 /// Trains a dictionary from sample messages (zstd's recommended ~110 KB).
 pub fn train_dictionary(samples: &[Vec<u8>]) -> Result<Vec<u8>> {
     zstd::dict::from_samples(samples, 112 * 1024).context(|| "training the compression dictionary".into())
@@ -224,6 +252,17 @@ pub struct PackStore {
     writer: Mutex<Option<WriterState>>,
     readers: Mutex<HashMap<u32, Arc<File>>>,
     dicts: RwLock<HashMap<u32, Arc<Dictionary>>>,
+}
+
+/// How much of a detached record `read_as` puts back together.
+#[derive(Clone, Copy)]
+enum Whole {
+    /// The whole message, its files checked (`read`).
+    Exact,
+    /// The whole message, missing files left empty (`read_lenient`).
+    Lenient,
+    /// Only decompressed: the cut list and the message less its files (`copy_record`).
+    Body,
 }
 
 pub fn pack_name(pack: u32) -> String {
@@ -362,7 +401,9 @@ impl PackStore {
     /// Copies a record as it is (checked against its checksum first) to the pack being written
     /// (Optimize Library: moving what's still used out of a pack mostly holding deleted mail).
     pub fn copy_record(&self, from: Location) -> Result<Location> {
-        self.read(from)?; // (the checksum: never copy a damaged record as if it were fine)
+        // (the checksum: never copy a damaged record as if it were fine; a record whose
+        // attachments are files is checked as far as it can be without them)
+        self.read_as(from, Whole::Body)?;
         let file = self.reader(from.pack)?;
         let mut buf = vec![0u8; from.len as usize];
         read_at(&file, &mut buf, from.offset).context(|| format!("reading {}", pack_name(from.pack)))?;
@@ -442,8 +483,31 @@ impl PackStore {
         Error::Corrupt { pack: pack_name(pack), detail: detail.into() }
     }
 
-    /// Reads a record and checks the message against its BLAKE3 hash.
+    /// Reads a record and checks the message against its BLAKE3 hash (attachments kept as
+    /// files put back: a file missing or changed is an `Error::AttachmentFile`).
     pub fn read(&self, location: Location) -> Result<RawRecord> {
+        self.read_as(location, Whole::Exact).map(|(r, _)| r)
+    }
+
+    /// Reads a record as `read` does, but a message whose attachment file is missing or changed
+    /// still comes back: those attachments empty, and their paths listed (the message is then
+    /// not its original, so its checksum isn't checked). For showing it; never for exporting.
+    pub fn read_lenient(&self, location: Location) -> Result<(RawRecord, Vec<String>)> {
+        self.read_as(location, Whole::Lenient)
+    }
+
+    /// Reads a record without putting its attachment files back: a detached record's body (the
+    /// cut list and the message less its files, `detach::split`), else the message.
+    pub fn read_body(&self, location: Location) -> Result<RawRecord> {
+        self.read_as(location, Whole::Body).map(|(r, _)| r)
+    }
+
+    /// The library folder (attachment files' paths are relative to it).
+    pub fn library_root(&self) -> &Path {
+        self.dir.parent().unwrap_or(&self.dir)
+    }
+
+    fn read_as(&self, location: Location, whole: Whole) -> Result<(RawRecord, Vec<String>)> {
         let file = self.reader(location.pack)?;
         let mut buf = vec![0u8; location.len as usize];
         read_at(&file, &mut buf, location.offset).context(|| format!("reading {}", pack_name(location.pack)))?;
@@ -460,15 +524,34 @@ impl PackStore {
         let meta = buf[FIXED_HEADER..meta_end].to_vec();
         let payload = &buf[meta_end..];
         let raw = self.decode(&header, payload, location.pack)?;
-        if *blake3::hash(&raw).as_bytes() != header.hash {
+        let detached = header.codec & DETACHED != 0;
+        let (raw, missing) = if !detached {
+            (raw, Vec::new())
+        } else {
+            match whole {
+                Whole::Body => (raw, Vec::new()),
+                Whole::Exact => (crate::detach::rebuild(&raw, self.library_root(), false).map_err(|e| self.detached_error(e, location))?.0, Vec::new()),
+                Whole::Lenient => crate::detach::rebuild(&raw, self.library_root(), true).map_err(|e| self.detached_error(e, location))?,
+            }
+        };
+        if matches!(whole, Whole::Exact | Whole::Lenient) && missing.is_empty() && *blake3::hash(&raw).as_bytes() != header.hash {
             return Err(Self::corrupt(location.pack, format!("message at offset {} doesn't match its checksum", location.offset)));
         }
-        Ok(RawRecord { meta, raw, hash: header.hash })
+        Ok((RawRecord { meta, raw, hash: header.hash, detached }, missing))
+    }
+
+    fn detached_error(&self, e: Error, location: Location) -> Error {
+        match e {
+            Error::AttachmentFile { .. } => e,
+            other => Self::corrupt(location.pack, format!("record at {}: {other}", location.offset)),
+        }
     }
 
     fn decode(&self, header: &RecordHeader, payload: &[u8], pack: u32) -> Result<Vec<u8>> {
-        let raw_len = header.raw_len as usize;
-        let raw = match header.codec {
+        let detached = header.codec & DETACHED != 0;
+        // (a detached record's body is the message less its attachments, plus the cut list)
+        let raw_len = header.raw_len as usize + if detached { DETACHED_SLACK } else { 0 };
+        let raw = match header.codec & !DETACHED {
             CODEC_STORED => payload.to_vec(),
             CODEC_ZSTD => zstd_decompress(payload, raw_len, None)
                 .map_err(|e| Self::corrupt(pack, format!("can't decompress: {e}")))?,
@@ -480,7 +563,7 @@ impl PackStore {
                     .map_err(|e| Self::corrupt(pack, format!("can't decompress: {e}")))?
             }
         };
-        if raw.len() != raw_len {
+        if !detached && raw.len() != raw_len {
             return Err(Self::corrupt(pack, "message has the wrong length"));
         }
         Ok(raw)

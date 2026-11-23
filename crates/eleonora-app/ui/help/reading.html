@@ -1,4 +1,4 @@
-<section id="sidebar" data-title="The sidebar" data-index="mailboxes; folders; Inbox; unified Inbox; Other Recent Mail; Recent Mail; All Mail - Filtered; All Mail; Accounts; Views; unread count; Mark All as Read; hidden folders; counts">
+<section id="sidebar" data-title="The sidebar" data-index="mailboxes; folders; pin to top; show at the top; up arrow; favorites; favorite folders; quick access; Inbox; unified Inbox; Other Recent Mail; Recent Mail; All Mail - Filtered; All Mail; Accounts; Views; unread count; Mark All as Read; hidden folders; counts">
 <h1>The sidebar</h1>
 <p>From the top:</p>
 <table>
@@ -6,6 +6,7 @@
 <tr><th>Other Recent Mail</th><td>What the spam filter and your rules sorted out of the Inbox lately (marketing, notifications, mailing lists), never spam, so nothing new goes unseen. By default the last 48 hours, and 72 hours on Mondays to take in the weekend. Change the hours in <span class="ui">Settings ▸ General ▸ Other Recent Mail</span>.</td></tr>
 <tr><th>All Mail - Filtered</th><td>Every account's real mail: everything except spam, marketing, notifications, mailing lists, trash, drafts, and what you sent. This is where Eleonora opens the first time.</td></tr>
 <tr><th>All Mail</th><td>Every message in the library, once each. <span class="ui">Mailbox ▸ Hide Mail I Sent in All Mail</span> (on by default) leaves out what you sent.</td></tr>
+<tr><th>Mailboxes shown at the top</th><td>Any folder you choose, just below All Mail, one click away (say your main account's Inbox, Sent Items, and Drafts). Click the <b>up arrow</b> beside a folder in the tree to show it here, and again (here or in the tree) to take it away. The arrow is light gray when off and black when on (in dark mode: dark gray and white). Two with the same name show their account's name too. Your choice travels to your other computers.</td></tr>
 <tr><th>Views</th><td>Messages gathered by what they are, wherever they're filed: Red Alert, Receipts, Invoices, Travel, and more. See <a href="#views">Views</a>.</td></tr>
 <tr><th>Accounts</th><td>Each account with its folder tree. Click the arrow to open or close it.</td></tr>
 <tr><th>Shared Mailboxes</th><td>Microsoft 365 mailboxes shared with you. See <a href="#shared-mailboxes">Shared mailboxes</a>.</td></tr>
@@ -14,9 +15,11 @@
 <h2>Counts</h2>
 <p>Each folder shows how many messages it holds, and in bold how many are unread, for example <b>4,593 (6)</b>. When the sidebar is narrow, big numbers are shortened (2.3M, 4.5K) and then left out, so the names stay readable.</p>
 <h2>Right-click a folder or account</h2>
+<p>On a Mac, Control-click or a two-finger click. Everything here is in the Mailbox menu too, for the mailbox that's open.</p>
 <ul>
 <li><b>Mark All as Read</b>: everything in it and in the folders under it. Over 500 messages, Eleonora asks first. The servers are told too.</li>
 <li><b>New Mailbox…</b>, <b>New Mailbox Inside…</b>, <b>Rename…</b>, <b>Delete…</b>: see <a href="#mailboxes">Making, renaming, and deleting mailboxes</a>.</li>
+<li><b>Account Settings…</b> (IMAP and POP3 accounts) and <b>Remove Account…</b>: see <a href="#remove-account">Removing an account</a>.</li>
 <li><b>Make it active / inactive</b>, <b>Remove from Eleonora…</b> (shared mailboxes).</li>
 </ul>
 <p>Opening a folder fetches its newest 50 messages from the server first, so it's up to date when you look.</p>
@@ -26,7 +29,7 @@
 <h1>The message list</h1>
 <p>Unread messages are bold. Marks beside each row show the status (replied, forwarded), priority, attachments (a paperclip, only for files really attached, not pictures shown in the message), a ⚑ for a message flagged as a To Do, and the message's labels in their colors.</p>
 <h2>Columns</h2>
-<p>Right-click the column headings (or <span class="ui">Mailbox ▸ Columns…</span>) to choose them: Who, From, To, Cc, Date, Added to Eleonora, Size, Number of attachments, Subject, Preview, Folders, Account, Mailing list, Message-ID, Status, Priority, and <b>any header</b> of the message (<span class="ui">Add a header column…</span>). Drag a heading to move it and its right edge to size it. Each look remembers its own columns; <span class="ui">Reset</span> brings back the usual ones.</p>
+<p>Right-click the column headings (or <span class="ui">Mailbox ▸ Columns…</span>) to choose them: Who, From, To, Cc, Date, Added to Eleonora, Size, Number of attachments, Subject, Preview, Folders, <b>Mailbox</b> (the account and folder path of each place the message is in, such as pat@example.com › Clients/Acme; the account is left out when you have only one), Account, Mailing list, Message-ID, Status, Priority, and <b>any header</b> of the message (<span class="ui">Add a header column…</span>). <b>Search results show the Mailbox column by themselves</b>, before the date, so you can see where each message found is (unless you already added it, or Folders, to that look's columns). Drag a heading to move it and its right edge to size it. Each look remembers its own columns; <span class="ui">Reset</span> brings back the usual ones.</p>
 <h2>Sorting</h2>
 <p>Click a column heading to sort by it (▲ / ▼ on the heading); click again for the other way. Dates, sizes, and counts sort newest or biggest first; words sort A to Z. Folders, Account, and header columns don't sort. The first time a very big list is sorted by a column other than Date (All Mail by Who, millions of messages) it can take a minute or more, and the status bar says it's sorting. After that the order is kept: the list opens at once in that order, even after you've looked at other lists, and when new mail arrives Eleonora sorts it again in the background and moves the rows into place when it's done.</p>
 <h2>Choosing several messages</h2>

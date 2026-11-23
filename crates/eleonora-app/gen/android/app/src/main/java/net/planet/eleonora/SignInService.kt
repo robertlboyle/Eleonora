@@ -30,7 +30,7 @@ class SignInService : Service() {
         }
         val builder = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) Notification.Builder(this, CHANNEL) else Notification.Builder(this)
         val notification = builder
-            .setSmallIcon(R.mipmap.ic_launcher)
+            .setSmallIcon(R.drawable.ic_notification)
             .setContentTitle("Signing in")
             .setContentText("Finish signing in in your browser; Eleonora is waiting for it.")
             .setOngoing(true)

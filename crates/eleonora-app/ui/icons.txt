@@ -65,3 +65,5 @@ sliders
 bars
 rotate-left
 phone
+qrcode
+keyboard

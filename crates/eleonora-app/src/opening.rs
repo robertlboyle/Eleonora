@@ -14,7 +14,7 @@ use tauri::Manager;
 
 /// The kinds of file Eleonora opens (an .msg in a viewer of its own: msgview.rs; a .vcf or
 /// .vcard, contacts to add or update).
-const KINDS: [&str; 5] = ["eml", "ics", "msg", "vcf", "vcard"];
+const KINDS: [&str; 7] = ["eml", "ics", "cal", "ical", "msg", "vcf", "vcard"];
 
 /// How the .msg viewer hands a message to the window for Reply, Reply All, or Forward:
 /// `eudora-compose:<mode>:<an .eml in msgview::answers_dir>`.
@@ -28,7 +28,16 @@ fn is_compose(path: &Path) -> bool {
 
 fn kind_of(path: &Path) -> Option<&'static str> {
     let ext = path.extension()?.to_string_lossy().to_ascii_lowercase();
-    KINDS.iter().find(|k| **k == ext).copied()
+    match KINDS.iter().find(|k| **k == ext).copied()? {
+        "cal" | "ical" => Some("ics"),
+        k => Some(k),
+    }
+}
+
+/// Whether Eleonora shows this file itself (a message, a calendar or contact file) rather than
+/// importing it (File ▸ Open File).
+pub fn opens_itself(path: &Path) -> bool {
+    kind_of(path).is_some()
 }
 
 /// A `mailto:` link handed to Eleonora as the system's mail program (it travels with the files).
@@ -233,7 +242,7 @@ fn open_file(handle: &tauri::AppHandle, path: &Path) -> Result<(), String> {
         // (the Mac hands Finder's files to the running window: a viewer of its own all the same)
         #[cfg(desktop)]
         Some("msg") => crate::msgview::spawn(path)?,
-        _ => return Err("Eleonora opens .eml, .msg, .ics, and .vcf files".into()),
+        _ => return Err("Eleonora opens .eml, .msg, .ics, .cal, and .vcf files".into()),
     }
     Ok(())
 }
@@ -256,6 +265,23 @@ fn answer_from_viewer(handle: &tauri::AppHandle, arg: &str) -> Result<(), String
     let _ = std::fs::remove_file(&path);
     let id = eleonora_core::library::open_message_file(bytes);
     crate::compose_window(handle, mode, Some(id), None, &[])
+}
+
+/// File ▸ Open File:
+/// the files Eleonora shows itself (messages, calendar and contact files) are opened in their
+/// windows; the rest (mailboxes) are given back, for the window to import.
+#[tauri::command]
+pub fn open_paths(handle: tauri::AppHandle, paths: Vec<String>) -> Vec<String> {
+    let mut rest = Vec::new();
+    for p in paths {
+        let path = PathBuf::from(p.trim());
+        if path.is_file() && opens_itself(&path) {
+            open_or_say(&handle, &path);
+        } else {
+            rest.push(p);
+        }
+    }
+    rest
 }
 
 /// A calendar file opened: its name, what it's for, and its events.
@@ -357,6 +383,8 @@ mod tests {
         assert_eq!(super::kind_of(Path::new("C:/Users/x/Desktop/Eleonora contacts.vcf")), Some("vcf"));
         assert_eq!(super::kind_of(Path::new("ann.VCARD")), Some("vcard"));
         assert_eq!(super::kind_of(Path::new("note.ics")), Some("ics"));
+        assert_eq!(super::kind_of(Path::new("Meeting.CAL")), Some("ics"));
+        assert_eq!(super::kind_of(Path::new("trip.ical")), Some("ics"));
         assert_eq!(super::kind_of(Path::new("C:/Mail/Library")), None);
         let cards = eleonora_core::cards::from_vcard("BEGIN:VCARD\r\nVERSION:3.0\r\nFN:Ann Smith\r\nN:Smith;Ann;;;\r\nEMAIL;TYPE=WORK:ann@example.com\r\nTEL;TYPE=CELL:+1 555 123 4567\r\nEND:VCARD\r\nBEGIN:VCARD\r\nVERSION:3.0\r\nFN:Bo Lee\r\nEMAIL:bo@example.org\r\nEND:VCARD\r\n");
         assert_eq!(cards.len(), 2);

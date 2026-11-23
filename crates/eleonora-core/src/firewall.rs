@@ -102,3 +102,155 @@ pub fn status() -> Result<FirewallStatus, String> {
 pub fn set(_port: u16, _allow: bool) -> Result<FirewallStatus, String> {
     Err(elsewhere())
 }
+
+// ------------------------------------------------------------------ Copy to a Phone
+
+/// The temporary rule that lets a phone on this network reach Copy to a Phone.
+#[cfg(windows)]
+const PHONE_RULE: &str = "Eleonora Copy to a Phone (temporary)";
+
+/// Runs a PowerShell script with no window; its output.
+#[cfg(windows)]
+fn powershell(script: &str) -> Result<String, String> {
+    use std::os::windows::process::CommandExt;
+    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+    let out = std::process::Command::new("powershell")
+        .args(["-NoProfile", "-NonInteractive", "-EncodedCommand", &encoded(script)])
+        .creation_flags(CREATE_NO_WINDOW)
+        .output()
+        .map_err(|e| e.to_string())?;
+    Ok(String::from_utf8_lossy(&out.stdout).trim().to_string())
+}
+
+/// A script as PowerShell's -EncodedCommand takes it (base64 of UTF-16LE).
+#[cfg(windows)]
+fn encoded(script: &str) -> String {
+    use base64::Engine as _;
+    let bytes: Vec<u8> = script.encode_utf16().flat_map(u16::to_le_bytes).collect();
+    base64::engine::general_purpose::STANDARD.encode(bytes)
+}
+
+/// A PowerShell string literal.
+#[cfg(windows)]
+fn quoted(s: &str) -> String {
+    format!("'{}'", s.replace('\'', "''"))
+}
+
+/// The marker file that keeps the firewall open while it's there (this process's).
+#[cfg(windows)]
+fn phone_marker() -> std::path::PathBuf {
+    std::env::temp_dir().join(format!("eleonora-phone-firewall-{}.open", std::process::id()))
+}
+
+/// Whether a phone could reach this program through the firewall: "off" (no firewall on),
+/// "allowed" (a rule lets this program in on every network), "blocked" (a rule blocks it, as
+/// Windows makes when its own question was answered Cancel), "closed" (nothing lets it in), or
+/// "unsupported" (the Mac asks by itself; Linux: the user's own firewall).
+pub fn phone_state() -> String {
+    #[cfg(windows)]
+    {
+        let Ok(exe) = std::env::current_exe() else { return "closed".into() };
+        let script = format!(
+            r#"$p = {}
+if (-not (Get-NetFirewallProfile | Where-Object Enabled)) {{ 'off'; exit }}
+$r = @(Get-NetFirewallApplicationFilter -Program $p -ErrorAction SilentlyContinue | Get-NetFirewallRule -ErrorAction SilentlyContinue | Where-Object {{ $_.Enabled -eq 'True' -and $_.Direction -eq 'Inbound' }})
+if ($r | Where-Object Action -eq 'Block') {{ 'blocked' }} elseif ($r | Where-Object {{ $_.Action -eq 'Allow' -and "$($_.Profile)" -eq 'Any' }}) {{ 'allowed' }} else {{ 'closed' }}"#,
+            quoted(&exe.display().to_string())
+        );
+        match powershell(&script) {
+            Ok(s) if ["off", "allowed", "blocked", "closed"].contains(&s.as_str()) => s,
+            _ => "closed".into(),
+        }
+    }
+    #[cfg(not(windows))]
+    {
+        "unsupported".into()
+    }
+}
+
+/// Opens the firewall for this program while Copy to a Phone runs: one elevated helper (Windows
+/// asks the user once) adds an inbound rule for this program from the local network on every
+/// network profile (phones' hotspots and USB tethering are often "Public"), switches off any
+/// rule blocking this program for the time being, and then waits: when `phone_close` removes
+/// the marker, or this program ends (even by a crash), it removes the rule and switches those
+/// rules back on. Returns once the rule is in place.
+pub fn phone_open() -> Result<(), String> {
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        let exe = std::env::current_exe().map_err(|e| e.to_string())?;
+        let marker = phone_marker();
+        let ready = marker.with_extension("ready");
+        let _ = std::fs::remove_file(&ready);
+        std::fs::write(&marker, b"open").map_err(|e| format!("{}: {e}", marker.display()))?;
+        let helper = format!(
+            r#"$ErrorActionPreference = 'Stop'
+$name = {rule}; $p = {exe}; $marker = {marker}; $ready = {ready}; $owner = {owner}
+Remove-NetFirewallRule -DisplayName $name -ErrorAction SilentlyContinue
+New-NetFirewallRule -DisplayName $name -Description 'Lets a phone on this network reach Eleonora while Copy to a Phone runs. Eleonora removes it when the copy ends.' -Direction Inbound -Action Allow -Protocol TCP -Program $p -RemoteAddress LocalSubnet -Profile Any | Out-Null
+$blocked = @(Get-NetFirewallApplicationFilter -Program $p -ErrorAction SilentlyContinue | Get-NetFirewallRule -ErrorAction SilentlyContinue | Where-Object {{ $_.Enabled -eq 'True' -and $_.Direction -eq 'Inbound' -and $_.Action -eq 'Block' }})
+if ($blocked) {{ $blocked | Disable-NetFirewallRule }}
+Set-Content -Path $ready -Value 'open'
+try {{ while ((Get-Process -Id $owner -ErrorAction SilentlyContinue) -and (Test-Path $marker)) {{ Start-Sleep -Seconds 2 }} }}
+finally {{
+  Remove-NetFirewallRule -DisplayName $name -ErrorAction SilentlyContinue
+  if ($blocked) {{ $blocked | Enable-NetFirewallRule -ErrorAction SilentlyContinue }}
+  Remove-Item $ready, $marker -ErrorAction SilentlyContinue
+}}"#,
+            rule = quoted(PHONE_RULE),
+            exe = quoted(&exe.display().to_string()),
+            marker = quoted(&marker.display().to_string()),
+            ready = quoted(&ready.display().to_string()),
+            owner = std::process::id(),
+        );
+        let start = format!(
+            "try {{ Start-Process powershell -Verb RunAs -WindowStyle Hidden -ArgumentList '-NoProfile -NonInteractive -EncodedCommand {}' -ErrorAction Stop }} catch {{ exit 1 }}",
+            encoded(&helper)
+        );
+        let started = std::process::Command::new("powershell")
+            .args(["-NoProfile", "-NonInteractive", "-EncodedCommand", &encoded(&start)])
+            .creation_flags(CREATE_NO_WINDOW)
+            .status()
+            .map_err(|e| e.to_string())?;
+        if !started.success() {
+            let _ = std::fs::remove_file(&marker);
+            return Err("Windows didn't open the firewall: the permission prompt was declined".into());
+        }
+        // (the helper says when the rule is in)
+        for _ in 0..60 {
+            if ready.exists() {
+                return Ok(());
+            }
+            std::thread::sleep(std::time::Duration::from_millis(500));
+        }
+        phone_close();
+        Err("Windows didn't open the firewall in time".into())
+    }
+    #[cfg(not(windows))]
+    {
+        Err(elsewhere())
+    }
+}
+
+/// Closes what `phone_open` opened (its helper removes the rule within seconds). Does nothing
+/// when nothing was opened.
+pub fn phone_close() {
+    #[cfg(windows)]
+    {
+        let _ = std::fs::remove_file(phone_marker());
+    }
+}
+
+#[cfg(all(test, windows))]
+mod tests {
+    #[test]
+    fn scripts_are_encoded_as_powershell_takes_them() {
+        use base64::Engine as _;
+        let e = super::encoded("'a'");
+        let bytes = base64::engine::general_purpose::STANDARD.decode(e).unwrap();
+        assert_eq!(bytes, vec![39, 0, 97, 0, 39, 0]);
+        assert_eq!(super::quoted("C:\\Ann's\\x.exe"), "'C:\\Ann''s\\x.exe'");
+        assert!(["off", "allowed", "blocked", "closed"].contains(&super::phone_state().as_str()));
+    }
+}

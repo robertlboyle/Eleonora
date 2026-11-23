@@ -19,13 +19,17 @@
 	<key>CFBundlePackageType</key>
 	<string>APPL</string>
 	<key>CFBundleShortVersionString</key>
-	<string>2.0.0</string>
+	<string>2.0.9</string>
 	<key>CFBundleVersion</key>
-	<string>2.0.0</string>
+	<string>2.0.9</string>
 	<key>LSRequiresIPhoneOS</key>
 	<true/>
 	<key>LSSupportsOpeningDocumentsInPlace</key>
 	<true/>
+	<key>NSCameraUsageDescription</key>
+	<string>Eleonora uses the camera only to read the code your computer shows in File ▸ Copy to a Phone.</string>
+	<key>NSLocalNetworkUsageDescription</key>
+	<string>Eleonora connects to your computer on this Wi-Fi to copy your mail from it (File ▸ Copy to a Phone).</string>
 	<key>UIBackgroundModes</key>
 	<array>
 		<string>fetch</string>

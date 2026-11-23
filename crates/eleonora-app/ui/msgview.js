@@ -254,7 +254,7 @@ function printMessage() {
   frame.tabIndex = -1;
   frame.setAttribute("sandbox", "allow-same-origin allow-modals");
   frame.style.cssText = "position: fixed; width: 0; height: 0; border: 0; left: -9999px";
-  frame.srcdoc = m.html ? sandboxed(m.html) : `<!doctype html><meta charset="utf-8"><pre style="white-space: pre-wrap; font: 13px 'Segoe UI', sans-serif">${escapeHtml(m.text || "")}</pre>`;
+  frame.srcdoc = m.html ? sandboxed(m.html) : `<!doctype html><meta charset="utf-8"><style>body{cursor:${IBEAM}}</style><pre style="white-space: pre-wrap; font: 13px 'Segoe UI', sans-serif">${escapeHtml(m.text || "")}</pre>`;
   frame.addEventListener("load", () => {
     const doc = frame.contentDocument;
     if (!doc?.body) return;

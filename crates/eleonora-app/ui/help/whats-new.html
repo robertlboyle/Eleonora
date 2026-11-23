@@ -2,6 +2,66 @@
 <h1>What's New</h1>
 <p>The changes in each version of Eleonora, newest first. <span class="ui">Help ▸ About Eleonora</span> shows what's new in the version you have. Every computer gets the same version number for the same Eleonora: Windows, the Mac, and Linux 0.1.5 are the same program.</p>
 
+<h2 id="v2-0-9">Version 2.0.9 <span class="when">(November 22, 2026; Windows, Mac, Linux, and the Android beta)</span></h2>
+<ul>
+<li><b>A text cursor you can see:</b> the I-beam over text you read or type is black with a white outline, so it shows in light mode too (it could come out white on a white page). See <a href="#looks">Looks</a>.</li>
+<li><b>Delete attachments when emptying Trash:</b> classic Eudora's option, off at first: with attachments kept as files, Empty Trash moves a file to the Recycle Bin once no message uses it any more; a file shared by several messages stays until the last is emptied. See <a href="#attachment-files">Attachments as files</a>.</li>
+</ul>
+<h2 id="v2-0-8">Version 2.0.8 <span class="when">(November 22, 2026; Windows, Mac, Linux, and the Android beta)</span></h2>
+<ul>
+<li><b>Import from Classic Eudora:</b> one window (File ▸ Import from Classic Eudora) where you tick exactly what comes in from classic Eudora's folder: any of its mailboxes, each message's status, priority, and label, the attachments, its personalities as working accounts, filters, nicknames, signatures, labels, and how often it checked mail. Settings without the mail let you try Eleonora beside classic Eudora, with mail left on the server. It points at classic Eudora's folder where it is (nothing to copy), can be run again to add more, and offers to make Eleonora work like classic Eudora: its look and keys, "&gt;" quoting, and attachments as files. See <a href="#classic-settings">Importing from classic Eudora</a>.</li>
+<li><b>Rules make the mailboxes they need:</b> an option in the Filters window makes a mailbox a rule names when it isn't there, and a classic name like Business.fol/Clients finds Business ▸ Clients. Imported filters can file each personality's mail into its own account. See <a href="#filters">Rules (Filters)</a>.</li>
+<li><b>An address book for IMAP and POP3 accounts:</b> contacts kept on this computer, for accounts with no address book on a server. See <a href="#contacts">Contacts (Address Book)</a>.</li>
+<li><b>Address completion, rebuilt around the people you write to:</b> any part of a name or address finds them, everyone you send to is added the moment it's sent, people who only wrote to you wait until you reply, an address typed on its own gets its full name, × beside a suggestion (or Shift+Delete) takes a wrong or old address out for good, and Settings ▸ General ▸ Address completion ▸ Edit the List shows, renames, and adds people and allows taken-out addresses back. The mail read for people goes back 2 years at first (any period you choose). See <a href="#completion">Address completion</a>.</li>
+<li><b>Send Again to other people:</b> hold Shift or Ctrl while clicking Send Again and the message starts with no recipients. See <a href="#reply-forward">Replying and forwarding</a>.</li>
+<li><b>Undo in a message you're writing is dependable:</b> <kbd>Ctrl</kbd>+<kbd>Z</kbd> takes back the text a word at a time, with a step before every deletion, cut, or paste, so a paragraph deleted by mistake comes back in one step; it never goes to the search box or another window by mistake. <kbd>Ctrl</kbd>+<kbd>Y</kbd> redoes. See <a href="#ref-menus">Menus</a>.</li>
+<li><b>Natural voices when chosen:</b> choosing Natural voices offers their download at once, and their voices are listed as soon as it finishes; saying no keeps the speech you had. The download now works again (the voices had stayed on the server under Eudora's old folder). See <a href="#access">Accessibility</a>.</li>
+<li><b>Mailboxes at the top:</b> an up arrow beside every folder in the tree shows it just below All Mail, one click away (your main Inbox, Sent Items, and Drafts, say); click it again to take it away. See <a href="#sidebar">The sidebar</a>.</li>
+<li><b>POP3: Never delete from the server:</b> a checkbox beside Delete as soon as it's downloaded. Either one sets the days for you and grays them out until it's unticked. See <a href="#add-imap">Adding an IMAP or POP3 account</a>.</li>
+</ul>
+<h2 id="v2-0-7">Version 2.0.7 <span class="when">(November 21, 2026; Windows, Mac, Linux, and the Android beta)</span></h2>
+<ul>
+<li><b>Spelling in the language you choose:</b> Check Spelling uses your computer's own spelling language, and a <b>Language</b> list in its window (and <span class="ui">Settings ▸ Mail ▸ Spelling</span>) checks in any other language your computer has installed. On a Mac with many typing languages listed, Check Spelling had found nothing. See <a href="#spelling">Checking spelling</a>.</li>
+<li><b>Attachments as files:</b> for those who like their attachments as ordinary files, as classic Eudora's Attach folder had them: <span class="ui">Settings ▸ Library ▸ Keep attachments as files</span> writes each attachment once into the Attachments folder (by year and month, or any folder you build from variables such as %account%, %year%, and %type%) and takes it out of Eleonora's message files, with a smallest size, a choice for pictures shown in messages, and a button that does the same for all your older mail with its progress shown. Every message still reads exactly as it came. Spam and Junk messages keep their files under a Spam or Junk folder, and the files move when the message does. See <a href="#attachment-files">Attachments as files</a>.</li>
+<li><b>Edit a message's subject:</b> with <span class="ui">Settings ▸ Mail ▸ Subjects</span> on, click the subject above a message (or <span class="ui">Message ▸ Edit Subject…</span>) to give it one that says what it's about. Only Eleonora's list, search, and rules use it; the message itself keeps its original. See <a href="#edit-subject">Editing a message's subject</a>.</li>
+<li><b>Send Again everywhere:</b> a button on the toolbar beside Forward (in every look, Classic Eudora too), the right-click menu on a message, and the Gmail and Yahoo looks' Mail menu, to open it as a new message with the same recipients, attachments, and text, ready to send. See <a href="#reply-forward">Replying, forwarding, redirecting</a>.</li>
+<li><b>Where each search result is:</b> search results show a Mailbox column with each message's account and folder; add it to any list from the column menu. See <a href="#message-list">The message list</a>.</li>
+<li><b>About on the phone:</b> More ▸ About Eleonora on the phone shows the version, when it was built, and what's new in it, with every version's changes a tap away. See <a href="#phone">Eleonora on your phone</a>.</li>
+<li><b>Copy to a Phone opens the firewall for you (Windows):</b> when Windows' firewall would keep the phone out, Eleonora offers to open it for that copy only, with one Windows prompt, and closes it again by itself when the copy ends. See <a href="#copy-to-phone">Copying Eleonora to a phone</a>.</li>
+<li><b>Finding attachments by type:</b> <code>filetype:pdf</code>, <code>filetype:spreadsheet</code>, <code>ext:docx</code>, or several at once (<code>filetype:pdf,docx</code>), and an <b>Attachment type</b> field in Advanced Search. The manual has new pages of search examples. See <a href="#search-attachments">Finding attachments</a> and <a href="#search-examples">Search examples</a>.</li>
+<li><b>Groups in Advanced Search:</b> <b>Add Group</b> puts conditions together as parentheses do, each group matching all or any of its conditions, or left out (NOT): "this and that, but not (this and that)". And <code>name=value</code> searches any header, even one never seen before, the same as <code>name:value</code>. Parentheses nest as deep as you like, <code>this+that</code> means both words, <code>NOT(</code> needs no space, and AND is read before OR as people expect (<code>roof AND ann OR paint</code> = <code>(roof AND ann) OR paint</code>; it used to find every "roof" message). A header value with spaces goes in quotes: <code>x-whatever-new-header="Some Value 3.0"</code>. See <a href="#advanced-search">Advanced Search</a> and <a href="#search-words">Search words</a>.</li>
+</ul>
+
+<h2 id="v2-0-5">Version 2.0.5 <span class="when">(November 19, 2026; Windows)</span></h2>
+<ul>
+<li><b>Calendar files:</b> .cal and .ical files open like .ics files, asking whether to add the event to your calendar and which calendar (the one you chose last time first), with Add All for a file of several events; File ▸ Open File opens calendar, contact, and message files in their windows (it only imported before); and on Windows, file types left pointing at an Eudora that's gone now open with Eleonora. See <a href="#open-files">Opening files</a>.</li>
+<li><b>Copy to a Phone over a USB cable:</b> an iPhone plugged into the computer gets the copy over its cable with no network at all (on Windows with Apple's Devices app installed); an Android phone with USB tethering on, or an iPhone's Personal Hotspot over USB, is listed first among the networks. See <a href="#copy-to-phone">Copying Eleonora to a phone</a>.</li>
+</ul>
+
+<h2 id="v2-0-4">Version 2.0.4 <span class="when">(November 19, 2026; Windows, Linux, and the Android beta)</span></h2>
+<ul>
+<li><b>Copy to a Phone:</b> File ▸ Copy to a Phone shows a QR code; scan it with Eleonora on your iPhone or Android phone (More ▸ Back Up &amp; Restore ▸ Scan the Code) and your whole Eleonora comes over the Wi-Fi, restored as it arrives, with no backup file on either side. Sealed with the one-time code. No time limit for big libraries, and a copy that's cut off goes on from where it stopped; the phone checks it has room first; and when the computer is on more than one network (a USB Ethernet cable to the phone, say), you choose which. See <a href="#copy-to-phone">Copying Eleonora to a phone</a>.</li>
+<li><b>Restoring on the phone:</b> a backup's password is asked for, and checked, before anything starts; Stop and Back ask before ending a restore; the whole status line shows, wrapped; Android restores a chosen backup from where it is, without copying it onto the phone first. See <a href="#phone-backup">Backups and sync on the phone</a>.</li>
+</ul>
+
+<h2 id="v2-0-3">Version 2.0.3 <span class="when">(November 18, 2026)</span></h2>
+<ul>
+<li><b>Switching to POP3 picks POP3's port:</b> an account switched from IMAP to POP3 kept IMAP's port (993), so no mail came in. Switching now moves the usual port and server name to the new kind's, and a POP3 account pointed at an IMAP port says so plainly. See <a href="#trouble-pop3">POP3 mail isn't coming in</a>.</li>
+</ul>
+
+<h2 id="v2-0-2">Version 2.0.2 <span class="when">(November 18, 2026; Windows, Mac, Linux, and an Android beta)</span></h2>
+<ul>
+<li><b>Android, as a beta:</b> Eleonora for Android phones, to try: download it from software.planet.net and install it by hand. It keeps its own copy of your mail, and you choose how much. Not everything works yet, and it doesn't update itself.</li>
+<li><b>Drafts on the server:</b> Save Draft also puts the draft in the account's Drafts folder on its server (Microsoft 365, Outlook.com, Gmail, and IMAP), so it shows in Outlook, Gmail, on your phone, and on your other computers; sending it removes it there. A message in a Drafts folder has <b>Continue Writing</b>. See <a href="#drafts">Drafts and autosave</a>.</li>
+</ul>
+
+<h2 id="v2-0-1">Version 2.0.1 <span class="when">(November 18, 2026; Linux; Windows and the Mac have these from 2.0.2)</span></h2>
+<ul>
+<li><b>Remove an account:</b> a <b>Remove…</b> button beside each account in Settings ▸ Accounts, <b>Mailbox ▸ Remove Account…</b>, and Remove Account… on an account's right-click menu. Its copies here go in the background; nothing changes on the server. See <a href="#remove-account">Removing an account</a>.</li>
+<li><b>IMAP and POP3 switch:</b> an account's IMAP / POP3 choice was gray once saved; now it switches, keeping the mail already here. See <a href="#switch-protocol">Switching between IMAP and POP3</a>.</li>
+<li><b>Rename and delete mailboxes from the menu:</b> <b>Mailbox ▸ Rename Mailbox…</b> and <b>Delete Mailbox…</b> act on the mailbox that's open, so a Mac needs no right-click (Control-click works too). See <a href="#mailboxes">Making, renaming, and deleting mailboxes</a>.</li>
+</ul>
+
 <h2 id="v2-0-0">Version 2.0.0 <span class="when">(November 18, 2026; Windows, Mac, and Linux)</span></h2>
 <ul>
 <li><b>On the Mac and Linux:</b> Eudora updates itself to Eleonora as usual. On the Mac, Eudora.app becomes Eleonora.app the first time it starts, and the Mac asks once for each saved password (Eleonora is a new app to the Keychain: type your Mac password and choose Always Allow); the window no longer waits while it asks. On Linux, the eleonora package takes the place of the eudora package, and the eudora command still starts it. See <a href="#about">About Eleonora</a>.</li>
@@ -15,7 +75,7 @@
 <li><b>More of the message with fewer headers:</b> the Message, Text, Headers, and Source tabs hide while the headers are collapsed. See <a href="#reading-pane">Reading a message</a>.</li>
 <li><b>The Lookout looks' message list reads from the left:</b> each message's sender, subject, and preview were centered; now they start at the left, the date sits at the right edge, and long lines end in “…” to fit. See <a href="#looks">Looks</a>.</li>
 <li><b>Contact cards open in Eleonora:</b> double-click a .vcf file (one contact or a whole address book) and Eleonora shows each contact, finds the ones already in your address book by email address or phone number, and offers to update them or add the new ones. Before, opening one said "Couldn't open the library". See <a href="#open-files">Opening files</a>.</li>
-<li><b>Did you mean…?</b> A search that finds little or nothing offers the spelling your mail actually has, with how many messages it finds (“Fred Semaru” → Did you mean “Semrau”?). See <a href="#search">Searching your mail</a>.</li>
+<li><b>Did you mean…?</b> A search that finds little or nothing offers the spelling your mail actually has, with how many messages it finds (“Fred Kestaru” → Did you mean “Kestrau”?). See <a href="#search">Searching your mail</a>.</li>
 <li><b>Search finds tasks:</b> while To Do is open, the search box at the top searches your tasks. See <a href="#todo">To Do</a>.</li>
 <li><b>Toolbar buttons are icons:</b> in Eleonora the toolbar shows each button's icon only; its name and shortcut appear when you rest the pointer on it. Large toolbar buttons (Settings ▸ General) still show the names. See <a href="#main-window">The main window</a>.</li>
 <li><b>Sorted lists stay filled in:</b> a big list sorted by a column other than Date (All Mail by Who) went blank for a minute or two whenever new mail arrived or you came back to it. Now the order is kept and shown at once while Eleonora sorts again in the background, and the first sort of a big list says it's sorting. See <a href="#message-list">The message list</a>.</li>

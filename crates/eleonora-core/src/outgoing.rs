@@ -56,6 +56,8 @@ pub struct MessageView {
     /// A meeting is in it (an invitation, an update, a cancellation): the window shows its bar.
     pub calendar: bool,
     pub subject: String,
+    /// The subject it came with, when Eleonora shows another (edited by the user or a rule).
+    pub original_subject: Option<String>,
     pub from: Vec<Person>,
     pub to: Vec<Person>,
     pub cc: Vec<Person>,
@@ -87,6 +89,8 @@ pub struct MessageView {
     pub pictures_auto: bool,
     /// A fraud warning, shown above the message (`phishing::warning`).
     pub warning: Option<String>,
+    /// In one of an account's Drafts folders: Continue Writing opens it for writing.
+    pub draft: bool,
 }
 
 /// An address the user can write from.
@@ -109,11 +113,11 @@ pub struct ComposeStart {
 
 /// A message ready to go out: everything read from the library, nothing sent yet.
 pub struct Outgoing {
-    draft: Draft,
-    identity: Identity,
-    forwarded: Vec<(String, String, Vec<u8>)>,
+    pub(crate) draft: Draft,
+    pub(crate) identity: Identity,
+    pub(crate) forwarded: Vec<(String, String, Vec<u8>)>,
     /// IMAP / POP3: (its settings, its account in the library, the library's folder).
-    server: Option<(crate::imap_sync::ImapConfig, i64, std::path::PathBuf)>,
+    pub(crate) server: Option<(crate::imap_sync::ImapConfig, i64, std::path::PathBuf)>,
 }
 
 /// What a library says about a message's sender: on the whitelist (people the user writes to),
@@ -183,6 +187,7 @@ pub fn file_message_view(id: i64, raw: &[u8], trust: &SenderTrust) -> MessageVie
         id,
         linked: Vec::new(),
         calendar: !crate::invites::calendar_texts(raw).is_empty(),
+        original_subject: None,
         subject: p.subject,
         from: people(&p.from),
         to: people(&p.to),
@@ -204,6 +209,7 @@ pub fn file_message_view(id: i64, raw: &[u8], trust: &SenderTrust) -> MessageVie
         pictures_auto: trust.show_pictures && warning.is_none() && !web_pictures.is_empty(),
         web_pictures,
         warning,
+        draft: false,
     }
 }
 
@@ -216,7 +222,8 @@ impl Library {
 
     /// A message as shown.
     pub fn message_view(&self, id: i64) -> Result<MessageView> {
-        let raw = self.raw_message(id)?;
+        // (an attachment kept as a file that's missing shows empty; its file named below)
+        let (raw, missing_files) = self.raw_message_shown(id)?;
         let copies = self
             .copies_of(id)?
             .into_iter()
@@ -240,9 +247,12 @@ impl Library {
         let html = if warning.is_some() { d.html.as_deref().map(crate::phishing::dead_links) } else { d.html };
         let p = d.parsed;
         let inline = d.inline;
+        // a subject the user (or a rule) gave it is shown, with the one it came with under it
+        let own = self.shown_subject(id)?.filter(|s| !s.is_empty() && *s != p.subject);
         Ok(MessageView {
             id,
-            subject: p.subject,
+            original_subject: own.is_some().then(|| p.subject.clone()),
+            subject: own.unwrap_or_else(|| p.subject.clone()),
             from: people(&p.from),
             to: people(&p.to),
             cc: people(&p.cc),
@@ -274,12 +284,18 @@ impl Library {
                 stmt.query_map([id], |r| r.get(0))?.collect::<rusqlite::Result<Vec<i64>>>()?
             },
             size: p.raw_len,
-            problems: p.problems.into_iter().map(|p| p.detail).collect(),
+            problems: p
+                .problems
+                .into_iter()
+                .map(|p| p.detail)
+                .chain(missing_files.iter().map(|f| format!("The attachment file {f} is missing or was changed, so it shows empty here.")))
+                .collect(),
             copies,
             account: self.message_account(id)?,
             pictures_auto: warning.is_none() && !web_pictures.is_empty() && crate::picture_senders::show_for(&self.conn, &sender_of(&raw))?,
             web_pictures,
             warning,
+            draft: self.in_drafts_folder(id).unwrap_or(false),
             linked: self.links_of(id)?,
             calendar: !crate::invites::calendar_texts(&raw).is_empty(),
         })
@@ -344,11 +360,12 @@ impl Library {
         let identities = self.identities()?;
         let mine: Vec<String> = identities.iter().map(|i| i.address.clone()).collect();
         let seed = match (mode, id) {
-            ("reply", Some(id)) => compose::reply_as(&self.raw_message(id)?, false, &mine, quoting),
-            ("replyAll", Some(id)) => compose::reply_as(&self.raw_message(id)?, true, &mine, quoting),
+            ("reply", Some(id)) => compose::reply_as(&self.raw_message_shown(id)?.0, false, &mine, quoting),
+            ("replyAll", Some(id)) => compose::reply_as(&self.raw_message_shown(id)?.0, true, &mine, quoting),
             ("forward", Some(id)) => compose::forward(id, &self.raw_message(id)?, &mine),
             ("redirect", Some(id)) => compose::redirect(id, &self.raw_message(id)?, &mine),
             ("again", Some(id)) => compose::again(id, &self.raw_message(id)?, &mine),
+            ("continue", Some(id)) => Seed { server_copy: self.server_copy_of(id)?, ..compose::continue_draft(id, &self.raw_message(id)?, &mine) },
             ("forwardMany", _) => {
                 let mut messages = Vec::new();
                 for id in ids {
@@ -389,6 +406,8 @@ impl Library {
         // a name corrected in To, Cc, or Bcc is the one completion offers next time (never stops
         // the message: it's only a suggestion)
         let _ = self.remember_names(&[&draft.to, &draft.cc, &draft.bcc]);
+        // everyone it goes to is in the list for completion at once
+        let _ = self.add_recipients(&[&draft.to, &draft.cc, &draft.bcc]);
         Ok(Outgoing { draft, identity, forwarded, server })
     }
 }

@@ -284,6 +284,12 @@ impl Library {
         Ok(if what == "events" { d.events } else { d.cards }.into_iter().collect())
     }
 
+    /// Drops the mail changes waiting for an address's server (its account removed, or switched
+    /// from IMAP to POP3, which takes none). Returns how many.
+    pub(crate) fn drop_waiting_mail(&self, address: &str) -> Result<u64> {
+        self.drop_waiting(address, Service::Mail)
+    }
+
     /// Drops the changes waiting for an address's server for one service. Returns how many.
     fn drop_waiting(&self, address: &str, service: Service) -> Result<u64> {
         let accounts: Vec<i64> = {

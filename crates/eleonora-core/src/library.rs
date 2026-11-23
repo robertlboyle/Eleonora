@@ -190,6 +190,7 @@ pub fn default_library_path() -> Option<PathBuf> {
 
 /// The names the user gave people while writing (`Library::remember_names`).
 pub const CONTACT_NAMES: &str = "contact-names";
+use crate::completion::CONTACTS_SCHEME;
 
 const LIBRARY_DIR: &str = if cfg!(any(windows, target_os = "macos")) { "Library" } else { "library" };
 
@@ -712,6 +713,17 @@ pub fn restore_target() -> Option<PathBuf> {
 /// Eleonora opens** from then on. `replace`: the user agreed to replace the Eleonora library
 /// already in that folder (`backup::empty_for_restore`).
 pub fn restore_as_library(backup: &Path, dest: Option<&Path>, password: Option<&str>, replace: bool, progress: &dyn Progress) -> Result<(PathBuf, crate::backup::RestoreReport)> {
+    restore_as_library_with(dest, replace, progress, |dest| crate::backup::restore(backup, dest, password, progress))
+}
+
+/// `restore_as_library` with the restore itself given (a backup streamed from a picked file or
+/// from a computer on the network: `backup::restore_stream`).
+pub fn restore_as_library_with(
+    dest: Option<&Path>,
+    replace: bool,
+    progress: &dyn Progress,
+    restore: impl FnOnce(&Path) -> Result<crate::backup::RestoreReport>,
+) -> Result<(PathBuf, crate::backup::RestoreReport)> {
     let dest = match dest.filter(|d| !d.as_os_str().is_empty()) {
         Some(d) => std::path::absolute(d).unwrap_or_else(|_| d.to_path_buf()),
         None => restore_target().ok_or_else(|| Error::Other("This computer has no usual place for Eleonora's library: name a folder.".into()))?,
@@ -726,7 +738,7 @@ pub fn restore_as_library(backup: &Path, dest: Option<&Path>, password: Option<&
     if replace {
         crate::backup::empty_for_restore(&dest, progress)?;
     }
-    let report = crate::backup::restore(backup, &dest, password, progress)?;
+    let report = restore(&dest)?;
     if report.rebuild_indexes {
         Library::open(&dest, Access::Write, progress)?.close(progress)?;
     }
@@ -994,7 +1006,13 @@ impl Library {
     pub fn close(self, progress: &dyn Progress) -> Result<()> {
         if self.access == Access::Write {
             progress.report(0, 0, "Finishing the search index (merging its segments)…");
-            self.index.finish_writing()?;
+            // Merging only tidies what's already saved: a merge that fails (on Windows, often
+            // antivirus holding a new index file for a moment: "Access is denied") loses
+            // nothing, and the next merge tries again. Said, never a failed download (found
+            // 2026-11-22 testing a POP3 account: the pass ended in an error after storing its mail).
+            if let Err(e) = self.index.finish_writing() {
+                progress.event(&format!("The search index couldn't tidy itself this time ({e}). Nothing is lost: it tries again next time."));
+            }
         }
         Ok(())
     }
@@ -1044,6 +1062,22 @@ impl Library {
             .optional()?
             .ok_or_else(|| Error::Other(format!("there's no message {id}")))?;
         Ok(self.packs.read(location)?.raw)
+    }
+
+    /// A message to show or answer: as `raw_message`, but when an attachment kept as a file
+    /// (`detach`) is missing or was changed, the message still comes, that attachment empty,
+    /// with the files named. Never for exporting or sending it on.
+    pub fn raw_message_shown(&self, id: i64) -> Result<(Vec<u8>, Vec<String>)> {
+        match self.raw_message(id) {
+            Err(Error::AttachmentFile { .. }) => {
+                let location = self
+                    .conn
+                    .query_row("SELECT pack, pack_offset, pack_len FROM messages WHERE id = ?1", params![id], |r| Self::location(r, 0))?;
+                let (record, missing) = self.packs.read_lenient(location)?;
+                Ok((record.raw, missing))
+            }
+            other => other.map(|raw| (raw, Vec::new())),
+        }
     }
 
     fn row(r: &rusqlite::Row) -> rusqlite::Result<MessageRow> {
@@ -1569,6 +1603,7 @@ impl Library {
         }
         // (a shared mailbox being removed is gone from the window at once: `shared_list`)
         let removing = self.shared_removing().unwrap_or_default();
+        let removing_ids = self.accounts_removing().unwrap_or_default();
         let mut stmt = self.conn.prepare("SELECT id, kind, address, label, name, source FROM accounts ORDER BY position, id")?;
         let rows = stmt.query_map([], |r| {
             let id: i64 = r.get(0)?;
@@ -1585,6 +1620,7 @@ impl Library {
             })
         })?;
         let mut rows = rows.collect::<rusqlite::Result<Vec<_>>>()?;
+        rows.retain(|a| !removing_ids.contains(&a.id));
         rows.retain(|a| !(a.kind == "graph-shared" && a.address.as_deref().is_some_and(|x| removing.contains(&x.trim().to_lowercase()))));
         Ok(rows)
     }
@@ -1797,8 +1833,21 @@ impl Library {
         Ok(stmt.query_map([], |r| Ok((r.get(0)?, r.get::<_, i64>(1)? as u64)))?.collect::<rusqlite::Result<_>>()?)
     }
 
-    /// Saves a draft (JSON); `id` None = a new one. Returns its id.
+    /// Saves a draft (JSON); `id` None = a new one. Returns its id. The copy on the server it
+    /// already has (`draft_copies`) stays recorded: the window doesn't know it.
     pub fn save_draft(&self, id: Option<i64>, draft: &str) -> Result<i64> {
+        let kept;
+        let draft = match id.map(|id| self.draft_server_copy(id)).transpose()?.flatten() {
+            Some(copy) => match serde_json::from_str::<serde_json::Value>(draft) {
+                Ok(mut v) if v.is_object() && v.get("server_copy").is_none_or(|c| c.is_null()) => {
+                    v["server_copy"] = serde_json::to_value(copy)?;
+                    kept = v.to_string();
+                    kept.as_str()
+                }
+                _ => draft,
+            },
+            None => draft,
+        };
         match id {
             Some(id) if self.conn.execute("UPDATE pending_ops SET payload = ?2, created = ?3 WHERE id = ?1 AND kind = 'draft'", params![id, draft, now()])? > 0 => Ok(id),
             _ => {
@@ -1814,19 +1863,37 @@ impl Library {
         Ok(stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?.collect::<rusqlite::Result<_>>()?)
     }
 
-    pub fn delete_draft(&self, id: i64) -> Result<()> {
+    /// Deletes a saved draft. Returns its copy on the server, if it has one, for the window to
+    /// delete there too (`draft_copies::remove`).
+    pub fn delete_draft(&self, id: i64) -> Result<Option<crate::draft_copies::ServerCopy>> {
+        let copy = self.draft_server_copy(id)?;
         self.conn.execute("DELETE FROM pending_ops WHERE id = ?1 AND kind = 'draft'", params![id])?;
-        Ok(())
+        Ok(copy)
     }
 
-    /// Rebuilds the people for address completion from the mail: everyone the user wrote to
-    /// (`mine`: the user's addresses, as senders) and everyone who wrote to them. A table of its
-    /// own (written by a reader too), so typing never searches every message.
+    /// Brings the people for address completion up to date from the mail: everyone the user
+    /// wrote to (`mine`: the user's addresses, as senders; replies included) and everyone who
+    /// wrote to them. A table of its own (written by a reader too), so typing never searches
+    /// every message. **Once someone is in it they stay**, even when their mail is deleted or
+    /// no longer kept: counts and dates only grow. Each person's name is their **full name**:
+    /// the one they give themselves on mail they sent (else the one used when writing to them),
+    /// a first and last name before a single word, the latest of those; a name the user
+    /// corrected wins.
+    ///
+    /// Only mail from the period chosen is read for new people (`CompletionSettings::days`, at
+    /// first 2 years), and addresses the user took out of the list (`completion_banned`) are
+    /// never added again.
     pub fn rebuild_contacts(&self, mine: &[String]) -> Result<u64> {
         self.conn.execute_batch("CREATE TEMP TABLE IF NOT EXISTS my_addresses (address TEXT PRIMARY KEY); DELETE FROM temp.my_addresses;")?;
         for m in mine {
             self.conn.execute("INSERT OR IGNORE INTO temp.my_addresses VALUES (lower(?1))", params![m])?;
         }
+        // taken out by the user: kept out, as if they were the user's own
+        for b in self.completion_banned()? {
+            self.conn.execute("INSERT OR IGNORE INTO temp.my_addresses VALUES (lower(?1))", params![b])?;
+        }
+        let settings = self.completion_settings()?;
+        let since: i64 = if settings.days == 0 { i64::MIN } else { now() - i64::from(settings.days) * 86_400 };
         self.conn.execute_batch(
             "CREATE TEMP TABLE IF NOT EXISTS from_me (message INTEGER PRIMARY KEY);
              DELETE FROM temp.from_me;
@@ -1837,7 +1904,7 @@ impl Library {
         // the long part (every address of every message) into a table of this connection's own,
         // with no lock on the library: the download writes meanwhile (2026-10-18: holding the
         // write lock for all of it stopped the download for minutes after each window start)
-        self.conn.execute_batch(
+        self.conn.execute_batch(&format!(
             "CREATE TEMP TABLE IF NOT EXISTS contacts_new (address TEXT PRIMARY KEY, name TEXT, sent INTEGER, received INTEGER, last INTEGER);
              DELETE FROM temp.contacts_new;
              INSERT INTO temp.contacts_new (address, name, sent, received, last)
@@ -1845,23 +1912,52 @@ impl Library {
                  SELECT a.address, ma.name, 1 AS sent, 0 AS received, m.date
                  FROM temp.from_me f JOIN message_addresses ma ON ma.message = f.message AND ma.role IN (1, 2, 3)
                  JOIN addresses a ON a.id = ma.address JOIN messages m ON m.id = f.message
+                 WHERE m.date >= {since}
                  UNION ALL
                  SELECT a.address, ma.name, 0, 1, m.date
                  FROM message_addresses ma JOIN addresses a ON a.id = ma.address JOIN messages m ON m.id = ma.message
-                 WHERE ma.role = 0 AND ma.message NOT IN (SELECT message FROM temp.from_me)
+                 WHERE ma.role = 0 AND ma.message NOT IN (SELECT message FROM temp.from_me) AND m.date >= {since}
              )
              WHERE address LIKE '%@%' AND address NOT IN (SELECT address FROM temp.my_addresses)
-             GROUP BY address;",
-        )?;
+             GROUP BY address;
+             UPDATE temp.contacts_new SET name = '' WHERE name IS NULL OR name LIKE '%@%';
+             CREATE TEMP TABLE IF NOT EXISTS contact_names (address TEXT PRIMARY KEY, name TEXT);
+             DELETE FROM temp.contact_names;
+             INSERT INTO temp.contact_names (address, name)
+             SELECT address, name FROM (
+                 SELECT a.address AS address, trim(ma.name, ' ' || char(34) || char(39)) AS name,
+                        ROW_NUMBER() OVER (
+                            PARTITION BY a.address
+                            ORDER BY (ma.role = 0) DESC, (instr(trim(ma.name, ' ' || char(34) || char(39)), ' ') > 0) DESC, m.date DESC
+                        ) AS rn
+                 FROM message_addresses ma JOIN addresses a ON a.id = ma.address JOIN messages m ON m.id = ma.message
+                 WHERE ma.name IS NOT NULL AND trim(ma.name, ' ' || char(34) || char(39)) <> '' AND ma.name NOT LIKE '%@%'
+                   AND a.address IN (SELECT address FROM temp.contacts_new)
+                   AND (ma.role = 0 OR ma.message IN (SELECT message FROM temp.from_me))
+             ) WHERE rn = 1;
+             UPDATE temp.contacts_new SET name = (SELECT c.name FROM temp.contact_names c WHERE c.address = contacts_new.address)
+               WHERE address IN (SELECT address FROM temp.contact_names);
+             DELETE FROM temp.contact_names;"
+        ))?;
         // then the swap, quickly
         let chosen = self.chosen_names()?;
+        // (once: the list made before the period and the banned list existed starts over, from
+        // the period chosen)
+        let fresh = self.setting(CONTACTS_SCHEME)?.as_deref() != Some("2");
         self.conn.execute_batch("BEGIN IMMEDIATE")?;
         let result = self
             .conn
-            .execute_batch(
-                "DELETE FROM contacts;
-                 INSERT INTO contacts (address, name, sent, received, last) SELECT address, name, sent, received, last FROM temp.contacts_new;",
-            )
+            .execute_batch(if fresh { "DELETE FROM contacts;" } else { "" })
+            .and_then(|_| self.conn.execute_batch(
+                "INSERT INTO contacts (address, name, sent, received, last)
+                   SELECT address, COALESCE(name, ''), COALESCE(sent, 0), COALESCE(received, 0), COALESCE(last, 0) FROM temp.contacts_new WHERE true
+                 ON CONFLICT (address) DO UPDATE SET
+                   name = CASE WHEN excluded.name <> '' THEN excluded.name ELSE contacts.name END,
+                   sent = max(contacts.sent, excluded.sent),
+                   received = max(contacts.received, excluded.received),
+                   last = max(contacts.last, excluded.last);
+                 DELETE FROM contacts WHERE address IN (SELECT address FROM temp.my_addresses);",
+            ))
             .and_then(|_| {
                 // names the user corrected while writing win over the ones the mail carries
                 let mut stmt = self.conn.prepare_cached("UPDATE contacts SET name = ?2 WHERE address = ?1")?;
@@ -1873,6 +1969,9 @@ impl Library {
         self.conn.execute_batch(if result.is_ok() { "COMMIT" } else { "ROLLBACK" })?;
         let _ = self.conn.execute_batch("DELETE FROM temp.contacts_new;");
         result?;
+        if fresh {
+            self.set_setting(CONTACTS_SCHEME, "2")?;
+        }
         Ok(self.conn.query_row("SELECT COUNT(*) FROM contacts", [], |r| r.get::<_, i64>(0))? as u64)
     }
 
@@ -1910,24 +2009,32 @@ impl Library {
         Ok(changed)
     }
 
-    /// People whose address or name starts with what's typed (any word of the name), from
-    /// those the user wrote to (`sent`) and / or who wrote to them (`received`): the ones
-    /// written to most first, then the most recent.
+    /// People whose name or address holds what's typed anywhere in it, from those the user wrote
+    /// to (`sent`) and / or who wrote to them (`received`): those whose name or address starts
+    /// with it first, then the ones written to most, then the most recent.
     pub fn complete_address(&self, typed: &str, sent: bool, received: bool, limit: usize) -> Result<Vec<(String, String)>> {
         let typed = typed.trim().to_lowercase().replace(['%', '_'], "");
         if typed.is_empty() {
             return Ok(Vec::new());
         }
+        let words: Vec<String> = typed.split_whitespace().take(6).map(str::to_string).collect();
         let mut out: Vec<(String, String)> = Vec::new();
         if sent || received {
-            let mut stmt = self.conn.prepare_cached(
+            // each word somewhere in "name address" (?5.. are the words)
+            let each: String = (0..words.len()).map(|i| format!(" AND instr(lower(name || ' ' || address), ?{}) > 0", i + 5)).collect();
+            let sql = format!(
                 "SELECT name, address FROM contacts
-                 WHERE (address LIKE ?1 || '%' OR name LIKE ?1 || '%' OR name LIKE '% ' || ?1 || '%')
-                   AND ((?2 AND sent > 0) OR (?3 AND received > 0))
-                 ORDER BY (CASE WHEN ?2 THEN sent ELSE 0 END) * 5 + (CASE WHEN ?3 THEN received ELSE 0 END) DESC, last DESC
-                 LIMIT ?4",
-            )?;
-            let rows = stmt.query_map(params![typed, sent, received, limit as i64], |r| Ok((r.get(0)?, r.get(1)?)))?;
+                 WHERE ((?2 AND sent > 0) OR (?3 AND received > 0)){each}
+                 ORDER BY (address LIKE ?1 || '%' OR name LIKE ?1 || '%' OR name LIKE '% ' || ?1 || '%') DESC,
+                          (CASE WHEN ?2 THEN sent ELSE 0 END) * 5 + (CASE WHEN ?3 THEN received ELSE 0 END) DESC, last DESC
+                 LIMIT ?4"
+            );
+            let mut stmt = self.conn.prepare_cached(&sql)?;
+            let mut values: Vec<Box<dyn rusqlite::ToSql>> = vec![Box::new(typed.clone()), Box::new(sent), Box::new(received), Box::new(limit as i64)];
+            for w in &words {
+                values.push(Box::new(w.clone()));
+            }
+            let rows = stmt.query_map(rusqlite::params_from_iter(values.iter()), |r| Ok((r.get(0)?, r.get(1)?)))?;
             out = rows.collect::<rusqlite::Result<_>>()?;
         }
         // then the Address Book
@@ -1944,19 +2051,25 @@ impl Library {
         Ok(out)
     }
 
-    /// Address Book entries whose name (any word of it) or an address starts with `typed`
-    /// (lowercase): (name, address), one row per address.
+    /// Address Book entries whose name or an address holds `typed` (lowercase) anywhere (several
+    /// words: each somewhere in the name or that address): (name, address), one row per address.
     pub fn address_book_matches(&self, typed: &str, limit: usize) -> Result<Vec<(String, String)>> {
+        let banned = self.completion_banned()?;
+        let first = typed.split_whitespace().next().unwrap_or(typed);
         let mut stmt = self.conn.prepare_cached("SELECT card FROM cards WHERE instr(lower(card), ?1) > 0 LIMIT 400")?;
-        let cards = stmt.query_map(params![typed], |r| r.get::<_, String>(0))?.collect::<rusqlite::Result<Vec<String>>>()?;
+        let cards = stmt.query_map(params![first], |r| r.get::<_, String>(0))?.collect::<rusqlite::Result<Vec<String>>>()?;
         let mut out = Vec::new();
         for json in cards {
             let Ok(card) = serde_json::from_str::<crate::cards::Card>(&json) else { continue };
             let name = card.shown();
-            let name_hit = name.to_lowercase().split(|c: char| !c.is_alphanumeric()).any(|w| w.starts_with(typed)) || name.to_lowercase().starts_with(typed);
+            let lower = name.to_lowercase();
             for e in &card.emails {
                 let address = e.value.trim();
-                if address.contains('@') && (name_hit || address.to_lowercase().starts_with(typed)) {
+                if banned.contains(&address.to_lowercase()) {
+                    continue;
+                }
+                let hay = format!("{lower} {}", address.to_lowercase());
+                if address.contains('@') && typed.split_whitespace().all(|w| hay.contains(w)) {
                     out.push((if name == address { String::new() } else { name.clone() }, address.to_string()));
                 }
             }
@@ -2014,12 +2127,16 @@ impl Library {
     /// A Microsoft account just signed in (Microsoft 365 or Outlook.com): its account, made now
     /// so it shows under Accounts at once (the download fills it; the same row if it's there).
     pub fn add_microsoft_account(&self, address: &str, name: &str) -> Result<i64> {
-        db::graph_account(&self.conn, "graph", address, name, now())
+        let id = db::graph_account(&self.conn, "graph", address, name, now())?;
+        self.cancel_account_removal(id)?;
+        Ok(id)
     }
 
     /// A Google account signed in (Gmail through the Gmail API): its row, at once.
     pub fn add_google_account(&self, address: &str) -> Result<i64> {
-        db::graph_account(&self.conn, "gmail", address, "", now())
+        let id = db::graph_account(&self.conn, "gmail", address, "", now())?;
+        self.cancel_account_removal(id)?;
+        Ok(id)
     }
 
     /// What the user calls an account (None or "": its address again). A setting, not mail:
@@ -2031,7 +2148,7 @@ impl Library {
     }
 
     /// Changes the address of an account made from files (a classic Eudora archive, mailbox
-    /// files): e.g. an archive that was really one of its personalities' (
+    /// files): e.g. an archive that was really one of its personalities' (here the
     /// old Eudora files are pat@example.net, kept apart from the pat@example.org IMAP
     /// account, so rules can tell them apart). In the personalities listed in its source the
     /// new address gives way to the old one. Accounts on a server keep the address they sign
@@ -2185,6 +2302,8 @@ impl Library {
         // repairs and suggestions for what isn't quite right (search_help), then Outlook's
         // search words (hasattachment:, received:, size:…), then folder names
         let today = chrono::Local::now().date_naive();
+        // name=value means name:value (any header, or a field); NOT( and this+that read as meant
+        let query = &crate::aqs::normalize(query);
         let help = crate::search_help::check(query, today);
         if help.fixed.trim().is_empty() {
             let result = SearchResult { total: 0, ids: Vec::new(), took: std::time::Duration::ZERO, notes: help.notes, suggestions: help.suggestions, hidden: 0 };
@@ -2197,7 +2316,7 @@ impl Library {
         notes.append(&mut result.notes);
         result.notes = notes;
         result.suggestions = help.suggestions;
-        // few or none found: a word perhaps misspelled ("Did you mean Fred Semrau?")
+        // few or none found: a word perhaps misspelled ("Did you mean Fred Kestrau?")
         if result.total < 3 && result.suggestions.is_empty() {
             if let Some(s) = self.spelled_better(&help.fixed, today, without, result.total) {
                 result.suggestions.push(s);
@@ -2243,7 +2362,7 @@ impl Library {
             let best = close.iter().find(|(w, n)| *w != lower && *n >= 2 && *n >= own.saturating_mul(3).max(1));
             match best {
                 Some((better, _)) => {
-                    // (written as it was typed: "Semaru" → "Semrau")
+                    // (written as it was typed: "Kestaru" → "Kestrau")
                     let shown: String = if word.chars().next().is_some_and(char::is_uppercase) {
                         let mut c = better.chars();
                         c.next().map(|f| f.to_uppercase().collect::<String>() + c.as_str()).unwrap_or_default()
@@ -2275,6 +2394,7 @@ impl Library {
         let query = self.resolve_folders(&query)?;
         // status, priority, labels, account (search_marks.rs): out of the query, as a bitmap
         let (query, narrow) = self.resolve_marks(&query)?;
+        let query = crate::aqs::and_before_or(&query);
         let narrow = narrow.map(std::sync::Arc::new);
         const EVERY_DATE: &str = "date:[1970-01-01T00:00:00Z TO 2200-01-01T00:00:00Z]";
         let query = if query.trim().is_empty() { EVERY_DATE.to_string() } else { query };
@@ -2533,22 +2653,27 @@ impl Library {
                 return Err(Error::Canceled);
             }
             progress.report(done, total, what);
-            let mut stmt = self.conn.prepare_cached("SELECT pack, pack_offset, pack_len, date FROM messages WHERE id = ?1")?;
+            let mut stmt = self.conn.prepare_cached("SELECT pack, pack_offset, pack_len, date, subject FROM messages WHERE id = ?1")?;
             let mut work = Vec::with_capacity(chunk.len());
             for id in chunk {
                 // a message removed meanwhile (Empty Trash): out of the index too
-                let Some((location, date)) = stmt.query_row(params![id], |r| Ok((Self::location(r, 0)?, r.get::<_, i64>(3)?))).optional()? else {
+                let Some((location, date, subject)) = stmt.query_row(params![id], |r| Ok((Self::location(r, 0)?, r.get::<_, i64>(3)?, r.get::<_, String>(4)?))).optional()? else {
                     self.index.delete(*id as u64)?;
                     continue;
                 };
-                work.push((*id, location, date, self.message_folders(*id)?));
+                work.push((*id, location, date, self.message_folders(*id)?, subject));
             }
             let packs = &self.packs;
             let parsed: Vec<Result<(i64, i64, Vec<i64>, parse::ParsedMessage)>> = work
                 .into_par_iter()
-                .map(|(id, location, date, folders)| {
+                .map(|(id, location, date, folders, subject)| {
                     let raw = packs.read(location)?.raw;
-                    Ok((id, date, folders, parse::parse(&raw, DateHints::default(), now())))
+                    let mut m = parse::parse(&raw, DateHints::default(), now());
+                    // a subject the user (or a rule) gave it is the one searched
+                    if !subject.is_empty() {
+                        m.subject = subject;
+                    }
+                    Ok((id, date, folders, m))
                 })
                 .collect();
             let mut extracted = self.conn.prepare_cached("SELECT text FROM extracted WHERE message = ?1 ORDER BY part")?;

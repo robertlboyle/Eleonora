@@ -18,7 +18,7 @@
 <tr><th>Reply to All</th><td><kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>R</kbd></td><td>To the sender and everyone else on the message except you; Cc stays Cc.</td></tr>
 <tr><th>Forward</th><td></td><td>"Fwd:" with the original and its attachments. Untick any attachment you don't want to send along. With several messages selected, each is attached whole to one message.</td></tr>
 <tr><th>Redirect</th><td></td><td>Sends the message on as it is, from you "by way of" the original sender; replies go to the original sender.</td></tr>
-<tr><th>Send Again</th><td></td><td>A new message with the same recipients, subject, text, and attachments, for a message of yours that needs sending again.</td></tr>
+<tr><th>Send Again</th><td></td><td>Opens the message again as a new message, ready to send: the same recipients (To, Cc, and Bcc), subject, text, and attachments, all of which you can change before sending. For a message that needs sending again, or one to send to someone else as it was. <b>Hold <kbd>Shift</kbd> or <kbd>Ctrl</kbd> while clicking Send Again</b> (the toolbar button or the right-click menu) to start it with no recipients, ready to send to other people as a new message. On the toolbar beside Forward, in the Message menu, the right-click menu on a message, Outlook look's <span class="ui">Resend This Message…</span>, Thunderbird look's <span class="ui">Edit as New Message…</span>, and Gmail and Yahoo looks' <span class="ui">Send again</span>.</td></tr>
 </table>
 <p>Once sent, the original is marked replied, forwarded, or redirected, on the server too (Outlook and your phone show it). Mail you answer in Outlook, on your phone, or in webmail is marked in Eleonora too: Microsoft 365 is asked about its newest messages every few minutes, an IMAP server about each folder it checks. (Gmail keeps no such mark.)</p>
 <h2 id="quoting">How replies quote the original</h2>
@@ -40,16 +40,25 @@
 <p><span class="ui">File ▸ Accounts…</span> (Classic: <span class="ui">Tools ▸ Personalities…</span>) opens Settings at its Accounts page, where each account's address and name are set.</p>
 </section>
 
-<section id="completion" data-title="Address completion" data-index="autocomplete; address completion; suggestions; correct a name; wrong name; remembered name; directory; address book; recent senders">
+<section id="completion" data-title="Address completion" data-index="autocomplete; address completion; suggestions; any part of a name; full name; people stay in the list; remove a suggestion; typo; wrong address; old address; never suggest; banned addresses; Shift+Delete; Edit the List; Address Suggestions; correct a name; wrong name; remembered name; directory; address book; recent senders; period">
 <h1>Address completion</h1>
-<p>After two letters in To, Cc, or Bcc, Eleonora suggests people. Use <kbd>↑</kbd> / <kbd>↓</kbd>, then <kbd>Enter</kbd> or <kbd>Tab</kbd> to pick one; <kbd>Esc</kbd> closes the list. Suggestions come from:</p>
+<p>After two letters in To, Cc, or Bcc, Eleonora suggests people whose name or address holds what you typed <b>anywhere</b> in it: "smi" finds Ann Smith, "example" finds everyone at example.com, and "ann smi" finds people with both. Those whose name or address starts with it come first, then the people you write to most. Use <kbd>↑</kbd> / <kbd>↓</kbd>, then <kbd>Enter</kbd> or <kbd>Tab</kbd> to pick one; <kbd>Esc</kbd> closes the list. Suggestions come from:</p>
 <ol>
-<li>people you've written to (most often first), and people who've written to you;</li>
+<li><b>People you've written to</b>, replies included. <b>Everyone you send a message to is added the moment it's sent</b>, and once someone is in the list they stay, even after their mail is deleted or no longer kept on this computer. People who wrote to you but whom you never answered aren't suggested until you reply (unless you choose them in Settings);</li>
 <li>your <a href="#contacts">Address Book</a>;</li>
 <li>your organization's Microsoft 365 directory, added a moment later when it answers.</li>
 </ol>
-<p><span class="ui">Settings ▸ General ▸ Address completion</span> turns the first two sources on or off. Your own addresses are never suggested.</p>
-<p><b>Correcting a name:</b> if a suggestion has someone's name wrong (say "Mikee Jones &lt;mike@jones.com&gt;"), fix it in To, Cc, or Bcc ("Mike Jones &lt;mike@jones.com&gt;") and send the message. From then on Eleonora suggests the name as you wrote it. The correction stays even when Eleonora rereads your mail for its suggestions, and travels to your other computers with your settings. A bare address with no name changes nothing. (The Address Book itself isn't changed: edit the contact there to change it everywhere.)</p>
+<p><b>Full names:</b> each person is suggested with their full name: the one they give themselves on mail they send, else the one used when writing to them. <b>An address you type on its own</b> (mreyes@reyeslaw.example) <b>gets the full name known for it</b> (Maria Reyes &lt;mreyes@reyeslaw.example&gt;) when you leave the field or send.</p>
+<p><b>Taking out a wrong or old address:</b> point at a suggestion and click <b>×</b> at its right (or highlight it with the arrows and press <kbd>Shift</kbd>+<kbd>Delete</kbd>). It isn't suggested again, from your mail, the Address Book, or the directory, and writing to it doesn't add it back, until you allow it again in the editor.</p>
+<h2>Settings and the editor</h2>
+<p><span class="ui">Settings ▸ General ▸ Address completion</span>:</p>
+<ul>
+<li><b>People you've written to</b> and <b>People who've written to you, even if you never replied</b> (off at first).</li>
+<li><b>Add people from mail of the last</b> 6 months, year, <b>2 years</b> (at first), 5 years, 10 years, or all your mail: how far back Eleonora reads your mail for people. People already in the list stay whatever you choose; a longer period adds the older ones at once.</li>
+<li><b>Edit the List…</b> opens <b>Address Suggestions</b>: find anyone by any part of their name or address; change a name (it's the one suggested from then on); <b>×</b> takes someone out for good; <b>Add</b> puts someone in by hand. <b>Never suggested</b> lists the addresses taken out, each with <b>Allow Again</b>.</li>
+</ul>
+<p>The list is brought up to date shortly after Eleonora starts and every 6 hours. Your own addresses are never suggested.</p>
+<p><b>Correcting a name while writing:</b> if a suggestion has someone's name wrong (say "Mikee Jones &lt;mike@jones.com&gt;"), fix it in To, Cc, or Bcc ("Mike Jones &lt;mike@jones.com&gt;") and send the message. From then on Eleonora suggests the name as you wrote it. The correction stays even when Eleonora rereads your mail for its suggestions, and travels to your other computers with your settings. (The Address Book itself isn't changed: edit the contact there to change it everywhere.)</p>
 </section>
 
 <section id="formatting" data-title="Formatting, plain text, and pictures" data-index="HTML; plain text; mailing list; listserv; base64; character set; format; strikethrough; highlight; Ctrl+Shift+X; Ctrl+Shift+H; right-click formatting; remove formatting; HTML / Plain Text switch; lose formatting; bold; italic; link; list; paste picture; screenshot; inline image; priority">
@@ -86,9 +95,12 @@
 <p>A new message ends with the signature; a reply or forward has it right under where you type, above the original. Changing From swaps the signature, unless you edited it. The message window's <b>Signature</b> menu picks another or none. Signatures travel to your other computers with <a href="#sync">sync</a>.</p>
 </section>
 
-<section id="spelling" data-title="Checking spelling" data-index="spelling; spell check; Ctrl+6; Add to Dictionary; dictionary">
+<section id="spelling" data-title="Checking spelling" data-index="spelling; spell check; Ctrl+6; Add to Dictionary; dictionary; spelling language; language for spelling; check spelling in another language">
 <h1>Checking spelling</h1>
-<p><span class="ui">Edit ▸ Check Spelling</span> (<kbd>Ctrl</kbd>+<kbd>6</kbd>) or the <b>Spelling</b> button checks the message with your computer's own spell checker, in your language. For each word: <b>Change</b>, <b>Ignore</b>, <b>Ignore All</b>, or <b>Add</b> (to your computer's dictionary, which other programs share). The quoted original and the signature are skipped.</p>
+<p><span class="ui">Edit ▸ Check Spelling</span> (<kbd>Ctrl</kbd>+<kbd>6</kbd>) or the <b>Spelling</b> button checks the message with your computer's own spell checker. For each word: <b>Change</b>, <b>Ignore</b>, <b>Ignore All</b>, or <b>Add</b> (to your computer's dictionary, which other programs share). The quoted original and the signature are skipped.</p>
+<h2>The language</h2>
+<p>The message is checked in your computer's own spelling language: on Windows, Windows' display language; on the Mac, the one chosen in <span class="ui">System Settings ▸ Keyboard ▸ Text Input ▸ Edit… ▸ Spelling</span>. To check in another language your computer has installed, choose it in the <b>Language</b> list at the top of the Check Spelling window, which checks the message again in it, or in <span class="ui">Settings ▸ Mail ▸ Spelling</span>. Eleonora keeps that choice for the next message, on this computer only; <b>Default</b> goes back to the computer's own language. The list shows only languages your computer can check: on Windows, add one under <span class="ui">Settings ▸ Time &amp; language ▸ Language &amp; region</span> (with its basic typing); on the Mac, the languages for spelling come with macOS.</p>
+<p>Eleonora always checks in one language and never lets the computer guess it: on a Mac with many typing languages listed, a guess could take misspelled English words for another language and find nothing.</p>
 </section>
 
 <section id="dictation" data-title="Dictation" data-index="dictation; voice typing; microphone; speak">
@@ -96,10 +108,18 @@
 <p>The 🎤 button in the message window starts your computer's voice typing where the cursor is: on Windows, Windows' voice typing; on the Mac, the Mac's dictation. Speak, and the words appear in the message.</p>
 </section>
 
-<section id="drafts" data-title="Drafts and autosave" data-index="draft; drafts; save draft; Ctrl+S; autosave; crash; Don't save">
+<section id="drafts" data-title="Drafts and autosave" data-index="draft; drafts; save draft; Ctrl+S; autosave; crash; Don't save; Drafts folder; Continue Writing; drafts on the server; drafts on the phone">
 <h1>Drafts and autosave</h1>
-<p>While you write, Eleonora saves the message to Drafts every 20 seconds, silently, so nothing is lost if the computer or Eleonora stops. <span class="ui">File ▸ Save Draft</span> (<kbd>Ctrl</kbd>+<kbd>S</kbd>) saves at once.</p>
-<p><span class="ui">File ▸ Drafts…</span> lists your drafts; open one to carry on. Closing a message asks whether to keep it as a draft; <b>Don't save</b> removes the autosaved copy too.</p>
+<p>While you write, Eleonora saves the message on this computer every 20 seconds, silently, so nothing is lost if the computer or Eleonora stops. <span class="ui">File ▸ Save Draft</span> (<kbd>Ctrl</kbd>+<kbd>S</kbd>, on a Mac <kbd>⌘</kbd>+<kbd>S</kbd>) saves at once.</p>
+<h2>Drafts on the server</h2>
+<p><b>Save Draft</b> (and <b>Save draft</b> when you close the message) also puts the draft in the Drafts folder of the account it's from, on that account's server: Microsoft 365 and Outlook.com, Gmail, and IMAP accounts. It then shows in that account's Drafts in Eleonora's sidebar, in Outlook or Gmail, on your phone, and in Eleonora on your other computers. Saving it again replaces the copy there; sending it, or deleting the draft, removes it. The message window says when the copy is on the server, or why it couldn't be (working offline, or the server didn't answer: it's still saved on this computer, and the next Save tries again). Autosave keeps its copies on this computer only.</p>
+<p>POP3 accounts have no Drafts folder on their server, so their drafts stay on this computer.</p>
+<h2>Carrying on with a draft</h2>
+<ul>
+<li><span class="ui">File ▸ Drafts…</span> lists the drafts saved on this computer; open one to carry on, or delete it (its copy on the server goes too).</li>
+<li>A message in an account's Drafts folder, whether saved by Eleonora, Outlook, Gmail, or your phone, shows <b>A draft, not sent yet</b> with <span class="ui">Continue Writing</span>. It opens the draft as written; saving it replaces the copy on the server, and sending it removes it from Drafts there.</li>
+</ul>
+<p>Closing a message asks whether to keep it as a draft; <b>Don't save</b> removes the autosaved copy too (a draft opened from the server's Drafts folder stays there).</p>
 </section>
 
 <section id="send-later" data-title="Send Later and the Out mailbox" data-index="send later; queue; queuing; scheduled send; Out mailbox; outbox; Send Queued Messages; Ctrl+T; Ctrl+0">

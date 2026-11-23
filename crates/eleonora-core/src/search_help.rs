@@ -27,9 +27,10 @@ pub struct Help {
 }
 
 /// The words before a colon that mean something to Eleonora (fields, Outlook's and Gmail's words).
-const KEYWORDS: [&str; 32] = [
+const KEYWORDS: [&str; 35] = [
     "from", "to", "cc", "bcc", "subject", "body", "attachment", "attachments", "hasattachment", "hasattachments", "received", "sent", "date", "size",
     "messagesize", "participants", "recipient", "recipients", "sender", "folder", "in", "has", "title", "filename",
+    "filetype", "ext", "attachmenttype",
     // the library's own (search_marks.rs)
     "is", "isread", "isflagged", "priority", "label", "category", "account", "personality",
 ];
@@ -155,6 +156,7 @@ pub fn check(query: &str, today: NaiveDate) -> Help {
                 "received" | "sent" | "date" => format!("{key}:last week"),
                 "size" | "messagesize" => format!("{key}:large"),
                 "hasattachment" | "hasattachments" => format!("{key}:yes"),
+                "filetype" | "ext" | "attachmenttype" => format!("{key}:pdf or {key}:spreadsheet"),
                 _ => format!("{key}:something"),
             };
             help.notes.push(format!("“{key}:” had nothing after it, so it was left out. For example: {example}."));

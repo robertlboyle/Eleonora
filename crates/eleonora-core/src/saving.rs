@@ -139,6 +139,10 @@ impl Library {
         if runnable(&name) {
             return Err(Error::Other(format!("“{name}” can run a program on your computer, so Eleonora doesn't open it. Save it, and open it yourself only if you trust who sent it.")));
         }
+        // an attachment kept as a file opens that file (read only, so it stays the original)
+        if let Some(path) = self.attachment_file_for(&bytes) {
+            return Ok(path);
+        }
         let date: i64 = self.conn.query_row("SELECT date FROM messages WHERE id = ?1", [id], |r| r.get(0))?;
         let year = chrono::DateTime::from_timestamp(date, 0).map(|d| d.format("%Y").to_string()).unwrap_or_else(|| "Undated".into());
         write_file(&self.root.join("Attachments").join(year), &name, &bytes)

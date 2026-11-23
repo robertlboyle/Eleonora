@@ -47,6 +47,10 @@ pub struct Draft {
     /// Google send theirs (multipart/alternative, text/calendar; method=REPLY).
     #[serde(default)]
     pub calendar: Option<String>,
+    /// Its copy in the account's Drafts folder on the server (`draft_copies`): replaced when the
+    /// draft is saved again, deleted when it's sent or thrown away.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub server_copy: Option<crate::draft_copies::ServerCopy>,
 }
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
@@ -357,6 +361,9 @@ pub struct Seed {
     pub to_me: Option<String>,
     pub to: String,
     pub cc: String,
+    /// Send Again: the Bcc the message was sent with (a sent copy keeps it).
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub bcc: String,
     pub subject: String,
     pub html: String,
     pub in_reply_to: Option<String>,
@@ -369,6 +376,9 @@ pub struct Seed {
     /// Written below the original (classic Eudora's quoting: "> " lines, the reply under them),
     /// so the message window puts the cursor, and the signature, at the end.
     pub bottom: bool,
+    /// Continue Writing a draft from a server's Drafts folder: its place there (`draft_copies`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub server_copy: Option<crate::draft_copies::ServerCopy>,
 }
 
 /// How replies quote the original (Settings ▸ Mail, setting `reply-quoting`).
@@ -529,6 +539,7 @@ pub fn reply_as(raw: &[u8], all: bool, mine: &[String], quoting: Quoting) -> See
         to_me,
         to: to.join(", "),
         cc: cc.join(", "),
+        bcc: String::new(),
         subject: prefixed("Re:", &p.subject),
         html,
         in_reply_to: (!p.message_id_made).then(|| p.message_id.clone()),
@@ -537,6 +548,7 @@ pub fn reply_as(raw: &[u8], all: bool, mine: &[String], quoting: Quoting) -> See
         redirect_of: None,
         plain: d.html.is_none() || quoting == Quoting::Classic,
         bottom: quoting == Quoting::Classic,
+        server_copy: None,
     }
 }
 
@@ -587,6 +599,21 @@ pub fn redirect(id: i64, raw: &[u8], mine: &[String]) -> Seed {
 
 /// Send Again: a new message with the same recipients, subject, text and attachments (one the
 /// user sent, or one that came back undelivered: sent again, changed or not).
+/// A draft from a server's Drafts folder, to keep writing: as written, its answer headers kept.
+pub fn continue_draft(id: i64, raw: &[u8], mine: &[String]) -> Seed {
+    let d = parse::display(raw, crate::library::now());
+    let list = |a: &[Addr]| a.iter().map(person).collect::<Vec<_>>().join(", ");
+    Seed {
+        in_reply_to: d.parsed.in_reply_to.first().cloned(),
+        references: d.parsed.references.clone(),
+        plain: d.html.is_none(),
+        // (its own From is the address to keep writing from)
+        to_me: d.parsed.from.first().map(|a| a.address.clone()).filter(|a| mine.iter().any(|m| m.eq_ignore_ascii_case(a))),
+        cc: list(&d.parsed.cc),
+        ..again(id, raw, mine)
+    }
+}
+
 pub fn again(id: i64, raw: &[u8], mine: &[String]) -> Seed {
     let d = parse::display(raw, crate::library::now());
     let p = &d.parsed;
@@ -596,6 +623,7 @@ pub fn again(id: i64, raw: &[u8], mine: &[String]) -> Seed {
         to_me: p.from.iter().find(|a| is_mine(&a.address)).map(|a| a.address.clone()),
         to: list(&p.to),
         cc: list(&p.cc),
+        bcc: list(&p.bcc),
         subject: p.subject.clone(),
         html: original_html(&d),
         forwarded: attachments_of(id, p),
@@ -819,13 +847,14 @@ mod tests {
         assert!(build_mime(&Draft { from: "a@b.c".into(), ..Default::default() }, &[], local(0)).is_err(), "no recipients");
     }
 
-    /// A real send through Microsoft 365, checked as it arrives. Sends two plain-text messages
+    /// A real send through Microsoft 365, checked as it arrives, to
+    /// make sure it comes back as plain text. Sends two plain-text messages
     /// from ELEONORA_SEND_FROM (a signed-in Microsoft account) to ELEONORA_SEND_TO (an IMAP
     /// account set up on this computer, whose password is in the credential store, on the IMAP
     /// server ELEONORA_SEND_IMAP, port 993): one made the old way (UTF-8 text) and one the new
     /// way, then reads both as delivered and prints their Content-Type and
-    /// Content-Transfer-Encoding. Nothing else is read or kept. `cargo test -p eleonora-core
-    /// --lib send_and_check_plain_text -- --ignored --nocapture`
+    /// Content-Transfer-Encoding. Nothing else is read or kept.
+    /// `cargo test -p eleonora-core --lib send_and_check_plain_text -- --ignored --nocapture`
     #[test]
     #[ignore]
     fn send_and_check_plain_text() {

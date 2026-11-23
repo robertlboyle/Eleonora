@@ -8,6 +8,7 @@
 //! redirect / reply / notify / stop. Eleonora allows any number of tests (all of them / any
 //! of them, plus "unless" tests).
 
+use std::collections::HashMap;
 use serde::{Deserialize, Serialize};
 
 use crate::error::{Error, Result};
@@ -298,6 +299,14 @@ pub fn actions_for<'a>(rules: &'a [Rule], f: &Facts, manual: bool, incoming: boo
 /// account the classic mailboxes were imported into (its transfer targets are folders there:
 /// "BUSINESS.FOL\Card Settlements.mbx" → "BUSINESS.FOL/Card Settlements").
 pub fn import_classic(text: &str, account: &str) -> Result<Vec<Rule>> {
+    import_classic_with(text, Some(account), &HashMap::new())
+}
+
+/// `import_classic`, with `account` None = each message's own account (each personality's mail
+/// files into its own account's mailboxes), and `personas`: classic personality names (any
+/// case; "Dominant" for the main one) to the addresses Eleonora's «Personality» tests compare
+/// with (classic compares the personality's name).
+pub fn import_classic_with(text: &str, account: Option<&str>, personas: &HashMap<String, String>) -> Result<Vec<Rule>> {
     let mut rules: Vec<Rule> = Vec::new();
     let mut lines = text.lines().map(|l| l.trim_end_matches('\r'));
     let first = lines.next().unwrap_or("").trim();
@@ -312,6 +321,12 @@ pub fn import_classic(text: &str, account: &str) -> Result<Vec<Rule>> {
             if field.is_empty() || (k == 1 && conjunction == "ignore") {
                 continue;
             }
+            let value = if field == "«Personality»" {
+                let name = value.trim().trim_start_matches('<').trim_end_matches('>').trim().to_lowercase();
+                personas.get(&name).cloned().unwrap_or(value)
+            } else {
+                value
+            };
             rule.tests.push(Test { field, verb: Verb::classic(&verb).unwrap_or_default(), value, unless: k == 1 && conjunction == "unless" });
         }
         rule.all = conjunction != "or";
@@ -360,8 +375,8 @@ fn classic_folder(path: &str) -> String {
     path.split(['\\', '/']).map(|p| p.strip_suffix(".mbx").or_else(|| p.strip_suffix(".MBX")).unwrap_or(p)).collect::<Vec<_>>().join("/")
 }
 
-fn classic_action(word: &str, rest: &str, account: &str) -> Option<Action> {
-    let account = Some(account.to_string());
+fn classic_action(word: &str, rest: &str, account: Option<&str>) -> Option<Action> {
+    let account = account.map(str::to_string);
     Some(match word {
         "transfer" => Action::Transfer { account, folder: classic_folder(rest) },
         "copy" => Action::Copy { account, folder: classic_folder(rest) },
@@ -411,6 +426,29 @@ pub struct RunReport {
 }
 
 const RULES_KEY: &str = "rules";
+const MAKE_MAILBOXES_KEY: &str = "rules-make-mailboxes";
+
+/// A mailbox path as Eleonora shows it: classic Eudora's ".fol" / ".mbx" left off each level,
+/// and classic's own mailboxes (In, Out, Junk, Trash) as Eleonora's (Inbox, Sent, Junk, Trash).
+pub fn plain_folder_path(path: &str) -> String {
+    let levels: Vec<String> = path
+        .split(['/', '\\'])
+        .map(str::trim)
+        .filter(|p| !p.is_empty())
+        .map(|p| {
+            let lower = p.to_ascii_lowercase();
+            if lower.ends_with(".fol") || lower.ends_with(".mbx") { p[..p.len() - 4].trim().to_string() } else { p.to_string() }
+        })
+        .collect();
+    if levels.len() == 1 {
+        match levels[0].to_ascii_lowercase().as_str() {
+            "in" => return "Inbox".into(),
+            "out" => return "Sent".into(),
+            _ => {}
+        }
+    }
+    levels.join("/")
+}
 
 impl crate::Library {
     /// The rules, in order.
@@ -425,18 +463,55 @@ impl crate::Library {
         self.set_setting(RULES_KEY, &serde_json::to_string(rules)?)
     }
 
-    /// A folder by account address (None: the account of `fallback_folder`) and path, any case.
+    /// A folder by account address (None: the account of `fallback_folder`, the message's own:
+    /// each personality's mail files into its own account) and path, any case. A classic path
+    /// also finds the folder under its plain name ("Business.fol/Clients" = "Business/Clients",
+    /// "In" = the Inbox). None found: made (under its plain name) when the rules may make
+    /// mailboxes (setting `rules-make-mailboxes`), else None.
     fn rule_folder(&self, account: Option<&str>, path: &str, fallback_folder: i64) -> Result<Option<i64>> {
         use rusqlite::OptionalExtension;
-        let sql = match account {
-            Some(_) => "SELECT f.id FROM folders f JOIN accounts a ON a.id = f.account WHERE a.address = ?1 COLLATE NOCASE AND f.path = ?2 COLLATE NOCASE",
-            None => "SELECT f.id FROM folders f WHERE f.account = (SELECT account FROM folders WHERE id = ?1) AND f.path = ?2 COLLATE NOCASE",
+        let account: Option<i64> = match account {
+            Some(a) => self
+                .conn
+                .query_row(
+                    "SELECT id FROM accounts WHERE address = ?1 COLLATE NOCASE ORDER BY kind IN ('imap', 'pop3', 'graph', 'gmail') DESC, id LIMIT 1",
+                    [a],
+                    |r| r.get(0),
+                )
+                .optional()?,
+            None => self.conn.query_row("SELECT account FROM folders WHERE id = ?1", [fallback_folder], |r| r.get(0)).optional()?,
         };
-        let first: Box<dyn rusqlite::ToSql> = match account {
-            Some(a) => Box::new(a.to_string()),
-            None => Box::new(fallback_folder),
+        let Some(account) = account else { return Ok(None) };
+        let plain = plain_folder_path(path);
+        let folders: Vec<(i64, String)> = {
+            let mut stmt = self.conn.prepare("SELECT id, path FROM folders WHERE account = ?1")?;
+            let rows = stmt.query_map([account], |r| Ok((r.get(0)?, r.get(1)?)))?;
+            rows.collect::<rusqlite::Result<_>>()?
         };
-        Ok(self.conn.query_row(sql, rusqlite::params![first, path], |r| r.get(0)).optional()?)
+        if let Some((id, _)) = folders.iter().find(|(_, p)| p.eq_ignore_ascii_case(path)) {
+            return Ok(Some(*id));
+        }
+        if let Some((id, _)) = folders.iter().find(|(_, p)| plain_folder_path(p).eq_ignore_ascii_case(&plain)) {
+            return Ok(Some(*id));
+        }
+        if plain.is_empty() || !self.rules_make_mailboxes()? {
+            return Ok(None);
+        }
+        Ok(Some(self.create_folder(account, &plain)?))
+    }
+
+    #[cfg(test)]
+    pub(crate) fn rule_folder_for_test(&self, path: &str, fallback_folder: i64) -> Result<Option<i64>> {
+        self.rule_folder(None, path, fallback_folder)
+    }
+
+    /// Whether the rules make a mailbox they name that isn't there (off unless chosen).
+    pub fn rules_make_mailboxes(&self) -> Result<bool> {
+        Ok(self.setting(MAKE_MAILBOXES_KEY)?.as_deref() == Some("on"))
+    }
+
+    pub fn set_rules_make_mailboxes(&self, on: bool) -> Result<()> {
+        self.set_setting(MAKE_MAILBOXES_KEY, if on { "on" } else { "off" })
     }
 
     /// Runs the rules (those for running by hand) on a folder's messages, or only on `only`
@@ -703,9 +778,9 @@ mod tests {
     #[test]
     fn classic_speak_and_sound_actions_come_in() {
         use super::{Action, classic_action};
-        assert_eq!(classic_action("speak", "1 {abc}", "a@b.c"), Some(Action::Speak { who: true, subject: false }));
-        assert_eq!(classic_action("speak", "3", "a@b.c"), Some(Action::Speak { who: true, subject: true }));
-        assert_eq!(classic_action("sound", r"C:\Sounds\ding.wav", "a@b.c"), Some(Action::Sound { file: r"C:\Sounds\ding.wav".into() }));
+        assert_eq!(classic_action("speak", "1 {abc}", Some("a@b.c")), Some(Action::Speak { who: true, subject: false }));
+        assert_eq!(classic_action("speak", "3", Some("a@b.c")), Some(Action::Speak { who: true, subject: true }));
+        assert_eq!(classic_action("sound", r"C:\Sounds\ding.wav", Some("a@b.c")), Some(Action::Sound { file: r"C:\Sounds\ding.wav".into() }));
         // (rules saved before: who and subject both on)
         let a: Action = serde_json::from_str(r#"{"do":"speak"}"#).unwrap();
         assert_eq!(a, Action::Speak { who: true, subject: true });

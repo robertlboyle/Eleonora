@@ -1749,6 +1749,20 @@ impl GraphClient {
     /// As: the mailbox's own address). Exchange keeps the sent copy in that mailbox's Sent Items.
     pub fn send_mime(&mut self, mime: &[u8]) -> Result<()> {
         let url = format!("{}/sendMail", self.me());
+        self.post_mime(&url, mime, "didn't send it", "the message wasn't sent").map(|_| ())
+    }
+
+    /// Makes a message in the mailbox's Drafts folder from its MIME (Graph makes any message
+    /// POSTed to /messages a draft there). Returns its id.
+    pub fn create_draft_mime(&mut self, mime: &[u8]) -> Result<String> {
+        let url = format!("{}/messages", self.me());
+        let v = self.post_mime(&url, mime, "didn't keep the draft", "the draft wasn't kept on the server")?;
+        v["id"].as_str().map(str::to_string).ok_or_else(|| Error::Other("Microsoft 365 kept the draft but didn't say its id".into()))
+    }
+
+    /// POSTs a message's MIME (base64 text, as Graph takes it). Returns the answer's JSON
+    /// (nothing for sendMail's 202).
+    fn post_mime(&mut self, url: &str, mime: &[u8], refused: &str, gave_up: &str) -> Result<serde_json::Value> {
         let body = base64::engine::general_purpose::STANDARD.encode(mime);
         self.patiently(|client| {
             let mut refreshed = false;
@@ -1756,7 +1770,7 @@ impl GraphClient {
                 client.refresh_if_needed()?;
                 let mut response = client
                     .agent
-                    .post(&url)
+                    .post(url)
                     .header("Authorization", &format!("Bearer {}", client.tokens.access))
                     .header("Content-Type", "text/plain")
                     .send(body.as_bytes())
@@ -1772,14 +1786,14 @@ impl GraphClient {
                     continue;
                 }
                 if (200..300).contains(&status) {
-                    return Ok(());
+                    return Ok(response.body_mut().read_json().unwrap_or_default());
                 }
                 let value: serde_json::Value = response.body_mut().read_json().unwrap_or_default();
                 let code = value["error"]["code"].as_str().unwrap_or("");
                 let message = value["error"]["message"].as_str().unwrap_or("");
-                return Err(Error::Other(format!("Microsoft 365 didn't send it ({status} {code}): {message}")));
+                return Err(Error::Other(format!("Microsoft 365 {refused} ({status} {code}): {message}")));
             }
-            Err(Error::Other("Microsoft 365 kept asking to wait; the message wasn't sent".into()))
+            Err(Error::Other(format!("Microsoft 365 kept asking to wait; {gave_up}")))
         })
     }
 

@@ -25,6 +25,10 @@ pub enum Error {
     NotALibrary(PathBuf),
     #[error("damaged data in {pack}: {detail}")]
     Corrupt { pack: String, detail: String },
+    /// An attachment kept as a file in the Attachments folder (`detach`) is missing or was
+    /// changed, so its message can't be put back exactly.
+    #[error("the attachment file {path} {detail}")]
+    AttachmentFile { path: String, detail: String },
     #[error("canceled")]
     Canceled,
     /// The network is down or the connection broke (no answer from the server at all):

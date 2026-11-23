@@ -24,6 +24,7 @@
     .ics-notes { white-space: pre-wrap; margin: 8px 0 0; max-height: 14em; overflow: auto; }
     .ics-actions { margin-top: 10px; display: flex; gap: 8px; align-items: center; }
     .ics-done { color: var(--muted); }
+    .ics-ask { font-size: 1.1em; font-weight: 600; margin: 10px 0 0; }
   </style>
   <script src="icons/set.js"></script>
 </head>
@@ -31,7 +32,8 @@
   <div class="ics-head">
     <h1 id="i-name">Calendar file</h1>
     <p id="i-about" class="p-note"></p>
-    <div class="ics-pick"><label for="i-calendar">Add to:</label> <select id="i-calendar"></select></div>
+    <p id="i-ask" class="ics-ask">Add it to your calendar?</p>
+    <div class="ics-pick"><label for="i-calendar">Which calendar:</label> <select id="i-calendar"></select> <button id="i-all" class="primary" hidden>Add All</button> <button id="i-close">Close</button></div>
     <p class="p-note">Adding an event puts it on your calendar only: the people in it aren't sent anything.</p>
   </div>
   <div id="i-events"></div>

@@ -144,3 +144,17 @@ button, select, input { font: inherit; color: inherit; }
   text-overflow: ellipsis;
   user-select: none;
 }
+
+/* The text cursor (I-beam): Eleonora's own, black with a white outline, so it shows on any
+   background. The
+   system's I-beam is drawn by inverting what's behind it, which in the web view can come out
+   white on a light page. */
+:root { --ibeam: url("data:image/svg+xml;utf8,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='24' viewBox='0 0 16 24'%3E%3Cpath d='M4.5 3.5h7M8 3.5v17M4.5 20.5h7' fill='none' stroke='white' stroke-width='3.6' stroke-linecap='round'/%3E%3Cpath d='M4.5 3.5h7M8 3.5v17M4.5 20.5h7' fill='none' stroke='black' stroke-width='1.4' stroke-linecap='round'/%3E%3C/svg%3E") 8 12, text; }
+input:not([type=checkbox]):not([type=radio]):not([type=range]):not([type=button]):not([type=submit]):not([type=color]):not([type=file]),
+textarea, [contenteditable="true"], [contenteditable=""] { cursor: var(--ibeam); }
+
+/* ... and over text that can be selected (the message's header and plain text, Settings and the
+   other windows): the system's I-beam would show there, white. Zero specificity (:where), so any
+   element with a cursor of its own (buttons, links, rows) keeps it. */
+:where(#message-head, #m-body pre.text, dialog, .ph-mono) :where(p, span, div, td, th, li, dd, dt, pre, code, h1, h2, h3, h4, h5, h6, b, i, em, strong, small, label, blockquote):not(:where(button, a, [role=button], select, summary) *),
+:where(#m-body pre.text, .ph-mono) { cursor: var(--ibeam); }

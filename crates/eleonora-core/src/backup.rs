@@ -16,6 +16,15 @@
 //! every number has a fixed byte order, SQLite, the packs and Tantivy's files are portable, and
 //! passwords go into whichever secret store the restoring computer has.
 //!
+//! A copy streamed to a phone that was cut off picks up where it stopped: the phone says which
+//! files it already has whole (`BackupOptions::have`), and the stream names those with a "kept"
+//! record (`K`: name and size, no bytes) instead of sending them again. Only files of at least
+//! `KEEP_AT_LEAST` are kept this way, and only when their name and size match: the big files in a
+//! library are packs (only ever appended to, so the same size is the same bytes; Optimize writes
+//! new packs under new names) and the search indexes' segment files (never changed once written);
+//! the small files that do change (the indexes' lists) and the database (copied anew each time)
+//! always go again. The phone then deletes what the new stream didn't name (`resume_rest`).
+//!
 //! The library is copied with nothing writing to it: the backup holds the library's lock (the
 //! window pauses its download first); the database is copied with SQLite's `VACUUM INTO`, which
 //! is consistent even if the window changes a setting meanwhile.
@@ -63,7 +72,16 @@ pub struct BackupOptions {
     pub agreed: String,
     /// Split into parts of at most this many bytes (e.g. 4 GB for a FAT32 USB stick).
     pub part_size: Option<u64>,
+    /// Files the receiver already has whole (path in the library with '/', size): a copy to a
+    /// phone picking up where it stopped. Named in the stream, not sent (see the module's notes).
+    pub have: std::collections::HashMap<String, u64>,
 }
+
+/// The smallest file a resumed copy leaves where it is (smaller ones are sent again).
+pub const KEEP_AT_LEAST: u64 = if cfg!(test) { 1 } else { 1 << 20 };
+/// The file in a folder being filled by a copy to a phone that isn't finished (what it's a copy
+/// of: `phone_sync`); a resumed restore leaves it alone.
+pub const PARTIAL_MARK: &str = "copy-in-progress.json";
 
 /// What a backup holds, and how big each kind is (shown before backing up and restoring).
 #[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
@@ -107,6 +125,9 @@ pub struct BackupReport {
     pub files: u64,
     pub bytes: u64,
     pub secrets: u64,
+    /// Files the receiver already had (a resumed copy), and their size: not sent again.
+    pub kept: u64,
+    pub kept_bytes: u64,
     /// The backup's files (one, or its parts).
     pub parts: Vec<PathBuf>,
 }
@@ -116,6 +137,9 @@ pub struct RestoreReport {
     pub files: u64,
     pub bytes: u64,
     pub secrets: u64,
+    /// Files already here from a copy that was cut off (resumed), and their size.
+    pub kept: u64,
+    pub kept_bytes: u64,
     /// The search indexes weren't in the backup: they're rebuilt when the library is next opened.
     pub rebuild_indexes: bool,
 }
@@ -389,6 +413,24 @@ fn gb(bytes: u64) -> String {
 
 /// Backs up the library at `root`.
 pub fn back_up(root: &Path, options: &BackupOptions, progress: &dyn Progress) -> Result<BackupReport> {
+    let scratch = options.dest.parent().map(Path::to_path_buf).unwrap_or_default();
+    let (mut report, parts) = write_backup(root, options, &scratch, Parts::new(&options.dest, options.part_size), progress)?;
+    report.parts = parts.finish()?;
+    Ok(report)
+}
+
+/// Backs up the library at `root` straight into `out` (a phone on the network: nothing is
+/// written to a file but the database's copy, beside the library). `options.dest` and
+/// `part_size` aren't used.
+pub fn back_up_to<W: Write>(root: &Path, options: &BackupOptions, out: W, progress: &dyn Progress) -> Result<BackupReport> {
+    let scratch = root.parent().map(Path::to_path_buf).unwrap_or_else(std::env::temp_dir);
+    let (report, mut out) = write_backup(root, options, &scratch, out, progress)?;
+    out.flush().context(|| "sending the backup".to_string())?;
+    Ok(report)
+}
+
+/// The backup itself, written to `out`; the database is copied into `scratch` first.
+fn write_backup<W: Write>(root: &Path, options: &BackupOptions, scratch: &Path, out: W, progress: &dyn Progress) -> Result<(BackupReport, W)> {
     if options.passwords && options.password.is_none() && options.agreed != AGREE {
         return Err(Error::Other(format!("passwords go into an unprotected backup only after you type “{AGREE}”")));
     }
@@ -404,7 +446,7 @@ pub fn back_up(root: &Path, options: &BackupOptions, progress: &dyn Progress) ->
     let library_id: String = conn.query_row("SELECT value FROM meta WHERE key = 'library_id'", [], |r| r.get(0)).unwrap_or_default();
 
     // the database, whole and consistent, beside the backup (deleted when done)
-    let db_copy = options.dest.with_file_name(format!("eudora-database-{}.tmp", std::process::id()));
+    let db_copy = scratch.join(format!("eudora-database-{}.tmp", std::process::id()));
     let _ = std::fs::remove_file(&db_copy);
     progress.report(0, 0, &format!("Copying the database ({})…", gb(sizes(root)?.database)));
     conn.execute("VACUUM INTO ?1", [db_copy.to_string_lossy()])?;
@@ -459,7 +501,7 @@ pub fn back_up(root: &Path, options: &BackupOptions, progress: &dyn Progress) ->
             .and_then(|c| c.query_row("SELECT value FROM settings_items WHERE key = ?1", [crate::graph_sync::PERIOD_SETTING], |r| r.get(0)).ok())
             .unwrap_or_default(),
     };
-    let mut parts = Parts::new(&options.dest, options.part_size);
+    let mut parts = out;
     let head = serde_json::to_vec(&header)?;
     parts.write_all(MAGIC).context(|| "writing the backup".to_string())?;
     parts.write_all(&(head.len() as u32).to_be_bytes()).context(|| "writing the backup".to_string())?;
@@ -469,11 +511,23 @@ pub fn back_up(root: &Path, options: &BackupOptions, progress: &dyn Progress) ->
     let mut body = Body { out: parts, key, buf: Vec::with_capacity(CHUNK), counter: 0, hash: blake3::Hasher::new() };
     let mut done = 0u64;
     let mut report = BackupReport::default();
-    let mut copy = |body: &mut Body<Parts>, rel: &str, path: &Path, size: u64, n: usize, of: usize| -> Result<()> {
+    let mut copy = |body: &mut Body<W>, rel: &str, path: &Path, size: u64, n: usize, of: usize| -> Result<()> {
         if progress.canceled() {
             return Err(Error::Canceled);
         }
         let name = rel.as_bytes();
+        // (the database is a fresh copy each time: never kept)
+        if size >= KEEP_AT_LEAST && rel != crate::library::DB_FILE && options.have.get(rel) == Some(&size) {
+            body.put(b"K")?;
+            body.put(&(name.len() as u16).to_be_bytes())?;
+            body.put(name)?;
+            body.put(&size.to_be_bytes())?;
+            done += size;
+            report.kept += 1;
+            report.kept_bytes += size;
+            progress.report(done, total, &format!("Backing up: {} of {} (file {} of {}: {rel}, already there)", gb(done), gb(total), n, of));
+            return Ok(());
+        }
         body.put(b"F")?;
         body.put(&(name.len() as u16).to_be_bytes())?;
         body.put(name)?;
@@ -482,6 +536,9 @@ pub fn back_up(root: &Path, options: &BackupOptions, progress: &dyn Progress) ->
         let mut buf = vec![0u8; CHUNK];
         let mut left = size;
         while left > 0 {
+            if progress.canceled() {
+                return Err(Error::Canceled);
+            }
             let got = file.read(&mut buf).context(|| format!("reading {}", path.display()))?;
             if got == 0 {
                 return Err(Error::Other(format!("{} got shorter while it was backed up", path.display())));
@@ -509,11 +566,18 @@ pub fn back_up(root: &Path, options: &BackupOptions, progress: &dyn Progress) ->
         report.secrets += 1;
     }
     progress.report(total, total, "Finishing the backup…");
-    report.parts = body.end()?.finish()?;
-    Ok(report)
+    let out = body.end()?;
+    Ok((report, out))
 }
 
 // ------------------------------------------------------------------ reading
+
+/// The library's own id (the same in every copy of it: what a copy cut off is matched by).
+pub fn library_id(root: &Path) -> String {
+    rusqlite::Connection::open_with_flags(crate::library::database_file(root), rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)
+        .and_then(|c| c.query_row("SELECT value FROM meta WHERE key = 'library_id'", [], |r| r.get(0)))
+        .unwrap_or_default()
+}
 
 /// The parts of the backup `path` names (any of them, or the single file), in order.
 pub fn backup_parts(path: &Path) -> Result<Vec<PathBuf>> {
@@ -562,7 +626,8 @@ impl Read for Joined {
     }
 }
 
-fn read_header(r: &mut impl Read) -> Result<Header> {
+/// Reads a backup's header from the start of its stream (the rest is left for `restore_rest`).
+pub fn read_header(r: &mut impl Read) -> Result<Header> {
     let mut magic = [0u8; 8];
     r.read_exact(&mut magic).map_err(|_| Error::Other("not an Eleonora backup".into()))?;
     if &magic != MAGIC {
@@ -727,28 +792,87 @@ pub fn empty_for_restore(dest: &Path, progress: &dyn Progress) -> Result<()> {
     Ok(())
 }
 
+/// The key a backup's password makes, checked against its header (about a second: Argon2id).
+/// None for a backup without a password.
+fn key_for(header: &Header, password: Option<&str>) -> Result<Option<LessSafeKey>> {
+    if !header.encrypted {
+        return Ok(None);
+    }
+    let password = password.filter(|p| !p.is_empty()).ok_or_else(|| Error::Other("this backup has a password".into()))?;
+    let key = key_from(password, &unhex(&header.salt).unwrap_or_default())?;
+    let mut check = unhex(&header.check).unwrap_or_default();
+    if key.open_in_place(nonce(u64::MAX), Aad::from(aad(u64::MAX, true)), &mut check).is_err() {
+        return Err(Error::Other("that isn't the backup's password".into()));
+    }
+    Ok(Some(key))
+}
+
+/// Whether `password` opens the backup whose header this is (asked before a restore starts, so
+/// a wrong one is said at once, not part way through).
+pub fn check_password(header: &Header, password: Option<&str>) -> Result<()> {
+    key_for(header, password).map(|_| ())
+}
+
 /// Restores a backup into `dest` (a new, empty folder: the library there is the one backed
 /// up). Passwords go back into this computer's secret store. Without the indexes in the
 /// backup, they're rebuilt when the library is next opened for writing.
 pub fn restore(backup: &Path, dest: &Path, password: Option<&str>, progress: &dyn Progress) -> Result<RestoreReport> {
+    let parts = backup_parts(backup)?;
+    restore_stream(Joined { parts, next: 0, file: None }, dest, password, progress)
+}
+
+/// Restores a backup read from any stream (a file picked on a phone, the network), with no copy
+/// of it kept anywhere.
+pub fn restore_stream(mut input: impl Read, dest: &Path, password: Option<&str>, progress: &dyn Progress) -> Result<RestoreReport> {
+    let header = read_header(&mut input)?;
+    restore_rest(input, &header, dest, password, progress)
+}
+
+/// Restores the rest of a backup whose header was read already (`read_header`).
+pub fn restore_rest(input: impl Read, header: &Header, dest: &Path, password: Option<&str>, progress: &dyn Progress) -> Result<RestoreReport> {
     if dest.exists() && std::fs::read_dir(dest).context(|| format!("reading {}", dest.display()))?.next().is_some() {
         return Err(Error::Other(format!("{} isn't empty: restore into an empty folder, or replace the library there", dest.display())));
     }
-    let parts = backup_parts(backup)?;
-    let mut input = Joined { parts, next: 0, file: None };
-    let header = read_header(&mut input)?;
-    let key = if header.encrypted {
-        let password = password.ok_or_else(|| Error::Other("this backup has a password".into()))?;
-        progress.report(0, 0, "Checking the password…");
-        let key = key_from(password, &unhex(&header.salt).unwrap_or_default())?;
-        let mut check = unhex(&header.check).unwrap_or_default();
-        if key.open_in_place(nonce(u64::MAX), Aad::from(aad(u64::MAX, true)), &mut check).is_err() {
-            return Err(Error::Other("that isn't the backup's password".into()));
+    restore_body(input, header, dest, password, progress, false)
+}
+
+/// Goes on with a copy to a phone that was cut off: `dest` holds what came before, and the
+/// stream names the files kept there (`K`) and sends the rest again. At the end, whatever the
+/// stream didn't name (a file cut off half way, one the computer has since let go) is deleted,
+/// so the folder holds exactly the library sent.
+pub fn resume_rest(input: impl Read, header: &Header, dest: &Path, password: Option<&str>, progress: &dyn Progress) -> Result<RestoreReport> {
+    restore_body(input, header, dest, password, progress, true)
+}
+
+/// Every file under `dest` (path with '/', size), but the mark of an unfinished copy.
+pub fn files_in(dest: &Path) -> Vec<(String, u64)> {
+    let mut out = Vec::new();
+    let mut dirs = vec![dest.to_path_buf()];
+    while let Some(dir) = dirs.pop() {
+        let Ok(entries) = std::fs::read_dir(&dir) else { continue };
+        for entry in entries.flatten() {
+            let path = entry.path();
+            let Ok(meta) = entry.metadata() else { continue };
+            if meta.is_dir() {
+                dirs.push(path);
+            } else if meta.is_file() {
+                let rel = path.strip_prefix(dest).unwrap_or(&path).components().map(|c| c.as_os_str().to_string_lossy().to_string()).collect::<Vec<_>>().join("/");
+                if rel != PARTIAL_MARK {
+                    out.push((rel, meta.len()));
+                }
+            }
         }
-        Some(key)
-    } else {
-        None
-    };
+    }
+    out.sort();
+    out
+}
+
+fn restore_body(input: impl Read, header: &Header, dest: &Path, password: Option<&str>, progress: &dyn Progress, resume: bool) -> Result<RestoreReport> {
+    let mut named = std::collections::HashSet::new();
+    if header.encrypted {
+        progress.report(0, 0, "Checking the password…");
+    }
+    let key = key_for(header, password)?;
     std::fs::create_dir_all(dest).context(|| format!("creating {}", dest.display()))?;
     let total = header.sizes.messages + header.sizes.database + header.sizes.indexes + header.sizes.other;
     let mut r = Plain { input, key, buf: Vec::new(), at: 0, counter: 0, ended: false };
@@ -770,6 +894,29 @@ pub fn restore(backup: &Path, dest: &Path, password: Option<&str>, progress: &dy
                     return Err(Error::Other("the backup is damaged (its check doesn't match)".into()));
                 }
                 break;
+            }
+            b'K' if resume => {
+                hash.update(&kind);
+                let mut len = [0u8; 2];
+                r.take(&mut len)?;
+                hash.update(&len);
+                let mut name = vec![0u8; u16::from_be_bytes(len) as usize];
+                r.take(&mut name)?;
+                hash.update(&name);
+                let name = String::from_utf8(name).map_err(|_| Error::Other("the backup is damaged".into()))?;
+                let mut size = [0u8; 8];
+                r.take(&mut size)?;
+                hash.update(&size);
+                let size = u64::from_be_bytes(size);
+                let path = safe_path(dest, &name)?;
+                if std::fs::metadata(&path).map(|m| m.len()).ok() != Some(size) {
+                    return Err(Error::Other(format!("{name} is no longer here as it was: start the copy over")));
+                }
+                named.insert(name);
+                done += size;
+                report.kept += 1;
+                report.kept_bytes += size;
+                progress.report(done, total, &format!("Restoring: {} of {} (already here up to file {})", gb(done), gb(total), report.files + report.kept));
             }
             b'F' | b'S' => {
                 hash.update(&kind);
@@ -807,19 +954,32 @@ pub fn restore(backup: &Path, dest: &Path, password: Option<&str>, progress: &dy
                 let mut out = BufWriter::with_capacity(1 << 20, File::create(&path).context(|| format!("creating {}", path.display()))?);
                 let mut left = size;
                 while left > 0 {
+                    // (a pack is gigabytes: Stop mustn't wait for its end)
+                    if progress.canceled() {
+                        return Err(Error::Canceled);
+                    }
                     let n = (buf.len() as u64).min(left) as usize;
                     r.take(&mut buf[..n])?;
                     hash.update(&buf[..n]);
                     out.write_all(&buf[..n]).context(|| format!("writing {}", path.display()))?;
                     left -= n as u64;
                     done += n as u64;
-                    progress.report(done, total, &format!("Restoring: {} of {} (file {} of {}: {name})", gb(done), gb(total), report.files + 1, header.files));
+                    progress.report(done, total, &format!("Restoring: {} of {} (file {} of {}: {name})", gb(done), gb(total), report.files + report.kept + 1, header.files));
                 }
                 out.flush().context(|| format!("writing {}", path.display()))?;
+                named.insert(name);
                 report.files += 1;
                 report.bytes += size;
             }
             _ => return Err(Error::Other("the backup is damaged".into())),
+        }
+    }
+    if resume {
+        // what the stream didn't name: a file cut off half way, one the computer let go since
+        for (rel, _) in files_in(dest) {
+            if !named.contains(&rel) {
+                let _ = std::fs::remove_file(safe_path(dest, &rel)?);
+            }
         }
     }
     // the old computer's own paths (attachment files saved there) mean nothing here: they're
@@ -827,6 +987,33 @@ pub fn restore(backup: &Path, dest: &Path, password: Option<&str>, progress: &dy
     let conn = rusqlite::Connection::open(crate::library::database_file(dest))?;
     conn.execute("DELETE FROM local_files", [])?;
     Ok(report)
+}
+
+#[cfg(test)]
+pub(crate) mod tests_support {
+    use super::*;
+    use crate::progress::Silent;
+
+    /// A small library of 30 messages (for backup and phone-sync tests).
+    pub(crate) fn library(dir: &Path) -> PathBuf {
+        let root = dir.join("lib");
+        let mut library = crate::Library::open(&root, crate::library::Access::Write, &Silent).unwrap();
+        let src = dir.join("src");
+        std::fs::create_dir_all(&src).unwrap();
+        let files: Vec<_> = (1..=30)
+            .map(|n| {
+                let p = src.join(format!("{n}.eml"));
+                // varied bodies, so the packs aren't tiny
+                let body: String = (0..2000).map(|i| char::from(b'a' + ((i * n) % 26) as u8)).collect();
+                std::fs::write(&p, format!("From: a@b.com\r\nSubject: m{n}\r\nMessage-ID: <{n}@b.com>\r\n\r\n{body}\r\n")).unwrap();
+                p
+            })
+            .collect();
+        crate::import(&mut library, &files, &crate::ImportOptions::default(), &Silent).unwrap();
+        library.set_setting("ui:skin", "\"gmail\"").unwrap();
+        library.close(&Silent).unwrap();
+        root
+    }
 }
 
 #[cfg(test)]
@@ -885,25 +1072,7 @@ mod tests {
         }
     }
 
-    fn library(dir: &Path) -> PathBuf {
-        let root = dir.join("lib");
-        let mut library = crate::Library::open(&root, crate::library::Access::Write, &Silent).unwrap();
-        let src = dir.join("src");
-        std::fs::create_dir_all(&src).unwrap();
-        let files: Vec<_> = (1..=30)
-            .map(|n| {
-                let p = src.join(format!("{n}.eml"));
-                // varied bodies, so the packs aren't tiny
-                let body: String = (0..2000).map(|i| char::from(b'a' + ((i * n) % 26) as u8)).collect();
-                std::fs::write(&p, format!("From: a@b.com\r\nSubject: m{n}\r\nMessage-ID: <{n}@b.com>\r\n\r\n{body}\r\n")).unwrap();
-                p
-            })
-            .collect();
-        crate::import(&mut library, &files, &crate::ImportOptions::default(), &Silent).unwrap();
-        library.set_setting("ui:skin", "\"gmail\"").unwrap();
-        library.close(&Silent).unwrap();
-        root
-    }
+    use tests_support::library;
 
     fn same_files(a: &Path, b: &Path, indexes: bool) {
         let fa: Vec<(String, u64)> = library_files(a, indexes).unwrap().into_iter().map(|(r, _, s)| (r, s)).collect();

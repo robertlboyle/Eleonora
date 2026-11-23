@@ -99,6 +99,10 @@ function toast(text, action) {
   toastTimer = setTimeout(() => { t.hidden = true; }, action ? 6000 : 3500);
 }
 
+function hideToast() {
+  $("toast").hidden = true;
+}
+
 function failed(what, err) {
   console.error(what, err);
   toast(`${what}: ${err}`);
@@ -176,6 +180,13 @@ function askText(title, placeholder, value = "", ok = "OK", opts = {}) {
     if (opts.password) {
       input.type = "password";
       input.autocomplete = "new-password";
+    }
+    // (an address or a code: the keyboard mustn't correct or capitalize it)
+    if (opts.literal) {
+      input.autocomplete = "off";
+      input.spellcheck = false;
+      input.setAttribute("autocorrect", "off");
+      input.setAttribute("autocapitalize", opts.literal === "caps" ? "characters" : "off");
     }
     input.placeholder = placeholder;
     input.value = value;
@@ -275,10 +286,17 @@ function push(screen) {
   document.body.classList.toggle("no-tabbar", !!screen.full);
 }
 
-/** Back to the screen below (it slides away to the right). */
+/** Back to the screen below (it slides away to the right). A screen with `leave` is asked first
+ *  (a restore running: "Stop restoring?"). */
 function pop() {
   const stack = currentStack();
   if (stack.screens.length < 2) return;
+  const leaving = stack.screens[stack.screens.length - 1];
+  if (leaving.leave && !leaving.leaveAsked) {
+    leaving.leaveAsked = true;
+    leaving.leave().then((ok) => { if (ok) pop(); }).finally(() => { leaving.leaveAsked = false; });
+    return;
+  }
   const top = stack.screens.pop();
   const below = stack.screens[stack.screens.length - 1];
   below.el.hidden = false;
@@ -1376,7 +1394,7 @@ async function openCompose(mode, id = null, preset = {}) {
       ]);
       if (!what) return;
       if (what === "save") {
-        try { await invoke("save_draft", { id: null, draft: draft() }); toast("Saved in Drafts"); } catch (err) { return failed("Saving the draft", err); }
+        try { await invoke("save_draft", { id: null, draft: draft(), server: true }); toast("Saved in Drafts"); } catch (err) { return failed("Saving the draft", err); }
       }
     }
     pop();
@@ -1848,8 +1866,7 @@ async function followJob(show) {
     try { j = await invoke("job_state"); } catch { /* fine */ }
     if (!j) return null;
     if (!j.running) return j;
-    const counted = j.total ? ` (${Math.round((100 * j.done) / j.total)}%)` : "";
-    show(`${j.line || "Working…"}${counted}`);
+    show(j);
     await new Promise((r) => setTimeout(r, 1000));
   }
 }
@@ -1863,26 +1880,77 @@ function limitText(stored) {
   } catch { return ""; }
 }
 
+/** Keeps the screen on while a long job runs (where the phone's web view allows it). */
+async function keepAwake(on) {
+  try {
+    if (on && !keepAwake.lock && navigator.wakeLock) keepAwake.lock = await navigator.wakeLock.request("screen");
+    if (!on && keepAwake.lock) { await keepAwake.lock.release(); keepAwake.lock = null; }
+  } catch { /* not offered here: the note asks to keep the phone awake */ }
+}
+
+/** The bytes of a backup (its header's sizes), in all. */
+function backupTotal(sizes) {
+  return Object.values(sizes || {}).reduce((a, n) => a + (Number(n) || 0), 0);
+}
+
 /** Back up this phone, and restore a backup (one from a computer is the one to restore). */
 function backupScreen() {
   const s = screen({ title: "Back Up & Restore", back: "More", grouped: true });
-  let busy = null; // the line shown while a job runs
+  let busy = null; // the job running: {kind, line, done, total}
+  const KINDS = { backup: "Backing up", copy: "Saving a copy", restore: "Restoring", computer: "Copying from the computer" };
+  /** Asks before a running job is ended (Stop, or leaving the screen). True when it was ended. */
+  async function stopAsked() {
+    if (!busy) return true;
+    const restoring = busy.kind === "restore" || busy.kind === "computer";
+    const ok = await ask(restoring ? "Stop restoring?" : busy.kind === "backup" ? "Stop the backup?" : "Stop copying?",
+      restoring ? "What’s been restored so far is thrown away, and the phone keeps the mail it has now. You can start again later." : "What’s been written so far is incomplete and is thrown away.",
+      "Stop", { danger: true });
+    if (ok && busy) await invoke("job_cancel").catch(() => {});
+    return false; // (the screen stays until the job has ended)
+  }
+  s.leave = async () => {
+    if (!busy) return true;
+    await stopAsked();
+    return false;
+  };
+  function drawBusy() {
+    const g = el("div", "group");
+    g.append(el("h3", "", KINDS[busy.kind] || "Working"));
+    const box = el("div", "items job-box");
+    const bar = el("progress", "job-bar");
+    bar.max = busy.total || 1;
+    if (busy.total) bar.value = busy.done; else bar.removeAttribute("value");
+    const pct = busy.total ? `${Math.round((100 * busy.done) / busy.total)}%` : "";
+    const line = el("p", "job-line", busy.line || "Starting…");
+    line.setAttribute("role", "status");
+    box.append(bar);
+    if (pct) box.append(el("p", "job-pct", pct));
+    box.append(line, el("p", "job-note", "Keep Eleonora open and the phone awake until it finishes."));
+    g.append(box);
+    s.body.append(g, group(null, [{ label: "Stop", icon: "xmark", red: true, run: stopAsked }]));
+  }
   async function draw() {
-    let found = { backups: [] };
-    try { found = await invoke("phone_backups"); } catch (err) { failed("Backups", err); }
-    s.body.replaceChildren();
     if (busy != null) {
-      s.body.append(group(null, [{ label: busy, icon: "arrows-rotate" }, { label: "Stop", icon: "xmark", red: true, run: () => invoke("job_cancel").catch(() => {}) }]));
+      s.body.replaceChildren();
+      drawBusy();
       return;
     }
+    let found = { backups: [] };
+    try { found = await invoke("phone_backups"); } catch (err) { failed("Backups", err); }
+    if (busy != null) return; // (a job started meanwhile)
+    s.body.replaceChildren();
+    s.body.append(group("Copy from a computer", [
+      { label: "Scan the Code", sub: "On the computer: File ▸ Copy to a Phone", icon: "qrcode", run: scanCode },
+      { label: "Type the Code", sub: "When the camera can’t read it", icon: "keyboard", run: typeCode },
+    ], "Your computer’s whole Eleonora comes straight over the Wi-Fi (both on the same network) or, on an iPhone, over its USB cable plugged into the computer, with nothing saved on the way. It replaces what’s on this phone."));
     const day = (t) => new Date(t * 1000).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" });
-    const listed = found.backups.map((b) => ({ label: b.name.replace(/(\.part001)?\.eudora-backup$/, ""), sub: `${sizeText(Math.max(1, Math.round(b.size / 1e6)))} · ${day(b.modified)}`, icon: "download", run: () => restore(b) }));
+    const listed = found.backups.map((b) => ({ label: b.name.replace(/(\.part001)?\.(eudora|eleonora)-backup$/, ""), sub: `${sizeText(Math.max(1, Math.round(b.size / 1e6)))} · ${day(b.modified)}`, icon: "download", run: () => restoreFile(b.path) }));
     if (ANDROID) {
       s.body.append(group("Restore a backup", [{ label: "Choose a Backup File…", icon: "folder-open", run: pickAndRestore }, ...listed],
-        "Your computer’s backup (File ▸ Back Up Eleonora on a Mac, PC, or Linux computer) can be anywhere the phone reaches: Downloads, Google Drive, a USB stick… Choose every part of a backup made in parts."));
+        "Your computer’s backup (File ▸ Back Up Eleonora on a Mac, PC, or Linux computer) can be anywhere the phone reaches: Downloads, Google Drive, a USB stick… It’s restored from where it is, without a copy. Choose every part of a backup made in parts."));
     } else {
       s.body.append(group("Restore a backup", listed.length ? listed : [{ label: "No backups here yet", icon: "download" }],
-        `To restore your computer’s backup (File ▸ Back Up Eleonora on a Mac, PC, or Linux computer), copy it into ${BACKUP_PLACE}, then come back here.`));
+        `To restore your computer’s backup (File ▸ Back Up Eleonora on a Mac, PC, or Linux computer), copy it into ${BACKUP_PLACE}, then come back here. Or copy straight from the computer, above.`));
     }
     const backupItems = [{ label: "Back Up Now", icon: "box-archive", run: () => backUp(found.suggested) }];
     if (ANDROID && found.backups.length) backupItems.push({ label: "Save a Copy…", sub: "To Downloads, Google Drive, or anywhere else", icon: "share", run: () => saveCopy(found.backups) });
@@ -1890,19 +1958,20 @@ function backupScreen() {
       `Saved in ${BACKUP_PLACE}.${ANDROID ? " Uninstalling Eleonora deletes the backups kept there: Save a Copy puts one somewhere safe." : ""} A phone’s backup isn’t complete (rules live on your computers): restore a computer’s backup whenever you can.`));
   }
   async function run(kind, start) {
-    busy = "Starting…";
+    busy = { kind, line: "Starting…", done: 0, total: 0 };
     draw();
+    keepAwake(true);
     try {
       await start();
-      const done = await followJob((line) => { busy = line; draw(); });
-      busy = null;
-      draw();
+      const done = await followJob((j) => { busy = { kind, line: j.line, done: j.done, total: j.total }; draw(); });
       return done;
     } catch (err) {
-      busy = null;
-      draw();
       failed(kind === "backup" ? "Not backed up" : kind === "copy" ? "Not copied" : "Not restored", err);
       return null;
+    } finally {
+      busy = null;
+      keepAwake(false);
+      draw();
     }
   }
   async function backUp(dest) {
@@ -1921,18 +1990,17 @@ function backupScreen() {
     }
     const done = await run("backup", () => invoke("backup_start", { dest, password, indexes: false, passwords: !!password, agreed: "", partGb: null }));
     if (done) toast(done.failed ? done.result : `Backed up. ${done.result}`);
-    draw();
     if (ANDROID && done && !done.failed) {
       const elsewhere = await ask("Save a copy somewhere else?",
         "The backup is in Eleonora’s own folder, which uninstalling Eleonora deletes. A copy in Downloads or Google Drive stays.", "Save a Copy…");
       if (elsewhere) saveCopy([{ path: dest }]);
     }
   }
-  /** Android: a backup copied to where the person picks (out of Eleonora's folder). */
+  /** Android: a copy of one of the phone's backups saved where the person picks (out of Eleonora's folder). */
   async function saveCopy(backups) {
     let path = backups[0].path;
     if (backups.length > 1) {
-      path = await choose("Which backup?", backups.map((b) => ({ label: b.name.replace(/(\.part001)?\.eudora-backup$/, ""), value: b.path })));
+      path = await choose("Which backup?", backups.map((b) => ({ label: b.name.replace(/(\.part001)?\.(eudora|eleonora)-backup$/, ""), value: b.path })));
       if (path === undefined) return;
     }
     // (the picker shows first; the copy is a job of its own, followed like a backup)
@@ -1942,47 +2010,158 @@ function backupScreen() {
     const done = await run("copy", async () => {});
     if (done) toast(done.result);
   }
-  /** Android: a backup chosen in Android's file picker, copied into Eleonora, then restored. */
+  /** Android: a backup chosen in Android's file picker, restored from where it is (no copy). */
   async function pickAndRestore() {
-    let started;
-    try { started = await invoke("backup_pick"); } catch (err) { return failed("Can’t open that file", err); }
-    if (!started) return;
-    const done = await run("copy", async () => {});
-    if (!done) return;
-    if (done.failed) return toast(done.result);
-    try { await restore({ path: done.result }); } finally { invoke("backup_picked_clear").catch(() => {}); }
-  }
-  async function restore(b) {
     let d;
-    try { d = await invoke("restore_describe", { path: b.path }); } catch (err) { return failed("Can’t read that backup", err); }
+    try { d = await invoke("backup_pick"); } catch (err) { return failed("Can’t open that backup", err); }
+    if (!d) return;
+    const restored = await restoreDescribed(d, "picked", (password) => invoke("restore_picked", { password }));
+    if (!restored) invoke("backup_picked_clear").catch(() => {});
+  }
+  async function restoreFile(path) {
+    let d;
+    try { d = await invoke("restore_describe", { path }); } catch (err) { return failed("Can’t read that backup", err); }
+    let dest = "";
+    try { dest = await invoke("restore_suggested"); } catch { /* the usual place */ }
+    await restoreDescribed(d, path, (password) => invoke("restore_start", { path, dest, password, replace: false }));
+  }
+  /** Asks what's needed first (a phone's backup, the password: checked now, never part way
+   *  through), then restores. True when it was restored. */
+  async function restoreDescribed(d, path, start) {
     if (d.device === "phone") {
       const limit = limitText(d.limit);
       const ok = await ask("This backup is from a phone",
         `It isn’t complete: your rules aren’t in it (they run on your computers)${limit ? `, and it holds only the mail that phone kept (${limit})` : ""}. Use it only when no backup from a Mac, PC, or Linux computer is available.`,
         "Restore it anyway", { danger: true });
-      if (!ok) return;
+      if (!ok) return false;
     }
     let password = null;
     if (d.encrypted) {
-      password = await askText("This backup has a password", "Password", "", "Next", { password: true });
-      if (!password) return;
+      let note = "Type the password this backup was made with.";
+      for (;;) {
+        password = await askText("This backup has a password", "Password", "", "Next", { password: true, text: note });
+        if (!password) return false;
+        toast("Checking the password…");
+        try {
+          await invoke("restore_check_password", { path, password });
+          hideToast();
+          break;
+        } catch (err) {
+          hideToast();
+          note = `${err}. Try again.`.replace(/^that/, "That");
+        }
+      }
     }
-    const total = Object.values(d.sizes || {}).reduce((a, n) => a + (Number(n) || 0), 0);
+    const total = backupTotal(d.sizes);
     const sure = await ask("Replace the mail on this phone?",
       `The backup (${sizeText(Math.max(1, Math.round(total / 1e6)))}) is restored beside what’s on the phone now and takes its place when Eleonora is opened again; the phone needs room for both until then.`,
       "Restore");
-    if (!sure) return;
-    let dest = "";
-    try { dest = await invoke("restore_suggested"); } catch { /* the usual place */ }
-    const done = await run("restore", () => invoke("restore_start", { path: b.path, dest, password, replace: false }));
-    if (!done) return;
-    if (done.failed) return toast(done.result);
+    if (!sure) return false;
+    const done = await run("restore", () => start(password));
+    return finished(done);
+  }
+  async function finished(done) {
+    if (!done) return false;
+    // (the whole message, in a sheet that stays until it's read: a toast cut it short)
+    if (done.failed) { await choose("Not restored", [{ label: "OK", value: true, primary: true }], { text: done.result }); return false; }
     await choose("Restored", [{ label: "OK", value: true, primary: true }], {
       text: "Close Eleonora (swipe it away in the app switcher) and open it again to use the restored mail. Then sign in again to your Microsoft and Google accounts (More ▸ Accounts).",
     });
+    return true;
+  }
+  /** Copies from the computer the code names ({qr} scanned, or {address, code} typed). */
+  async function fromComputer(args) {
+    toast("Asking the computer…");
+    let about;
+    try { about = await invoke("phone_sync_about", args); } catch (err) { return failed("Can’t reach the computer", err); }
+    hideToast();
+    const total = about.sizes.messages + about.sizes.database + about.sizes.other + (about.indexes ? about.sizes.indexes : 0);
+    const sure = await ask("Copy the computer’s Eleonora here?",
+      `${about.app} sends ${sizeText(Math.max(1, Math.round(total / 1e6)))}${about.indexes ? " (search ready at once)" : " (search is built here after)"}. It’s restored as it arrives, beside what’s on the phone now, and takes its place when Eleonora is opened again; the phone needs room for both until then. Keep both on the same Wi-Fi, awake, with Eleonora open.`,
+      "Copy");
+    if (!sure) return;
+    finished(await run("computer", () => invoke("phone_sync_receive", args)));
+  }
+  async function typeCode() {
+    const address = await askText("The computer’s address", "192.168.1.20:47893", store.get("syncAddress", ""), "Next",
+      { text: "As shown on the computer in File ▸ Copy to a Phone (Address).", literal: true });
+    if (!address) return;
+    store.set("syncAddress", address);
+    const code = await askText("The code", "ABCD-EFGH-…", "", "Copy", { text: "The 32 letters and digits shown under the address (dashes and spaces don’t matter).", literal: "caps" });
+    if (!code) return;
+    fromComputer({ address, code });
+  }
+  async function scanCode() {
+    const text = await scanQr();
+    if (text === "type") return typeCode();
+    if (text) fromComputer({ qr: text });
   }
   s.shown = () => draw();
   return s;
+}
+
+/** The camera, reading a QR code: its text, "type" when the person would rather type the code,
+ *  or null when canceled. Frames go to Eleonora's own reader (qr_read), a few a second. */
+function scanQr() {
+  return new Promise((resolve) => {
+    const s = screen({ title: "Scan the Code", back: "Back", full: true });
+    const video = el("video", "scan-video");
+    video.setAttribute("playsinline", "");
+    video.muted = true;
+    video.autoplay = true;
+    const view = el("div", "scan-view");
+    view.append(video, el("div", "scan-frame"));
+    const say = el("p", "scan-say", "Point the camera at the code on the computer (File ▸ Copy to a Phone).");
+    say.setAttribute("role", "status");
+    const typeBtn = el("button", "scan-type", "Type the code instead");
+    s.body.append(view, say, typeBtn);
+    let stream = null;
+    let done = false;
+    const finish = (value) => {
+      if (done) return;
+      done = true;
+      stream?.getTracks().forEach((t) => t.stop());
+      resolve(value);
+    };
+    s.closed = () => finish(null);
+    typeBtn.addEventListener("click", () => { finish("type"); pop(); });
+    push(s);
+    const canvas = document.createElement("canvas");
+    const ctx = canvas.getContext("2d", { willReadFrequently: true });
+    async function look() {
+      if (done) return;
+      if (video.readyState >= 2 && video.videoWidth) {
+        const scale = Math.min(1, 800 / Math.max(video.videoWidth, video.videoHeight));
+        const w = Math.round(video.videoWidth * scale), h = Math.round(video.videoHeight * scale);
+        canvas.width = w;
+        canvas.height = h;
+        ctx.drawImage(video, 0, 0, w, h);
+        const rgba = ctx.getImageData(0, 0, w, h).data;
+        const gray = new Uint8Array(w * h);
+        for (let i = 0, j = 0; j < gray.length; i += 4, j++) gray[j] = (rgba[i] * 77 + rgba[i + 1] * 150 + rgba[i + 2] * 29) >> 8;
+        let bin = "";
+        for (let i = 0; i < gray.length; i += 0x8000) bin += String.fromCharCode.apply(null, gray.subarray(i, i + 0x8000));
+        try {
+          const text = await invoke("qr_read", { width: w, height: h, gray: btoa(bin) });
+          if (text && text.startsWith("ELEONORA-SYNC/")) { finish(text); pop(); return; }
+          if (text) say.textContent = "That isn’t Eleonora’s code: on the computer, choose File ▸ Copy to a Phone.";
+        } catch { /* the next picture */ }
+      }
+      setTimeout(look, 300);
+    }
+    (async () => {
+      try {
+        if (!navigator.mediaDevices?.getUserMedia) throw new Error("no camera here");
+        stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: { ideal: "environment" } }, audio: false });
+        if (done) { stream.getTracks().forEach((t) => t.stop()); return; }
+        video.srcObject = stream;
+        await video.play().catch(() => {});
+        look();
+      } catch (err) {
+        say.textContent = `The camera isn’t available (${err.message || err}). Allow Eleonora to use the camera in the phone’s Settings, or type the code instead.`;
+      }
+    })();
+  });
 }
 
 // ------------------------------------------------------------------ an IMAP account
@@ -2169,15 +2348,58 @@ function settingsScreen() {
   return s;
 }
 
+/** The manual's What's New (help/whats-new.html, one <h2 id="v2-0-7"> and its list per version),
+ *  as groups of rows: the version's changes, one row each (its topic, then what changed). Links
+ *  into the desktop manual are left as text: the phone has no manual window. */
+async function whatsNewGroups(only) {
+  const html = await (await fetch("../help/whats-new.html")).text();
+  const doc = new DOMParser().parseFromString(html, "text/html");
+  const groups = [];
+  for (const head of doc.querySelectorAll("h2[id^='v']")) {
+    const version = head.id.slice(1).replaceAll("-", ".");
+    if (only && version !== only) continue;
+    const list = head.nextElementSibling;
+    if (!list || list.tagName !== "UL") continue;
+    const when = head.querySelector(".when")?.textContent.replace(/^\(|\)$/g, "") || "";
+    const rows = [...list.children].map((li) => {
+      const topic = li.querySelector("b")?.textContent.replace(/:\s*$/, "") || "";
+      let rest = li.textContent.trim();
+      if (topic) rest = rest.slice(rest.indexOf(":") + 1).trim();
+      rest = rest.replace(/\s*See [^.]*\.\s*$/, "");
+      return { label: topic || rest, sub: topic ? rest : "" };
+    });
+    groups.push(group(only ? `What's new in ${version}` : `Version ${version}`, rows, when));
+  }
+  return groups;
+}
+
 function aboutScreen() {
   const s = screen({ title: "About Eleonora", back: "More", grouped: true });
   s.shown = async () => {
     let info = {};
+    let v = {};
     try { info = await invoke("info"); } catch { /* fine */ }
-    s.body.replaceChildren(group(null, [
+    try { v = await invoke("app_version"); } catch { /* fine */ }
+    const built = v.built ? new Date(v.built * 1000).toLocaleString(undefined, { dateStyle: "long", timeStyle: "short" }) : "";
+    const parts = [group(null, [
       { label: "Eleonora", sub: "Free and open: no ads, nothing collected about you", icon: "envelope" },
+      { label: "Version", value: v.version || "unknown", sub: built ? `Built ${built}` : "", icon: "tag" },
       { label: "Library", sub: info.path || "", icon: "folder" },
-    ], "Feedback and bug reports: software@planet.net"));
+    ], "Feedback and bug reports: software@planet.net")];
+    let news = [];
+    try { news = v.version ? await whatsNewGroups(v.version) : []; } catch { /* the list is extra */ }
+    parts.push(...news);
+    parts.push(group(null, [{ label: "Every version (What's New)", icon: "clock", run: () => push(historyScreen()) }]));
+    s.body.replaceChildren(...parts);
+  };
+  return s;
+}
+
+/** Every version's changes, newest first. */
+function historyScreen() {
+  const s = screen({ title: "What's New", back: "About", grouped: true });
+  s.shown = async () => {
+    try { s.body.replaceChildren(...(await whatsNewGroups(null))); } catch (err) { s.body.replaceChildren(group(null, [{ label: "Couldn't read the list", sub: String(err) }])); }
   };
   return s;
 }

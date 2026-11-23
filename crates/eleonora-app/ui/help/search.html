@@ -4,11 +4,11 @@
 <p>Results come newest first. Click a column heading to sort them another way. You can work with search results as with any list: read, reply, move, delete, or run the spam filter or your rules on them.</p>
 <p>The last word you type also matches longer words starting with it: <code>walkerfi</code> finds walkerfield.example.</p>
 <p>When nothing matches, Eleonora says <b>No results.</b> When your search has a mistake, Eleonora repairs what it safely can, says what it did, and offers corrected searches under <b>Try:</b>. Click one to run it.</p>
-<p><b>Did you mean…?</b> When a search finds few messages or none, Eleonora looks through the words in your mail for ones spelled almost like yours: a letter added, left out, or changed, or two letters swapped (“Semaru” for “Semrau”). If one is in many more messages, it’s offered under <b>Try:</b> with how many it finds, for example <i>Did you mean “Semrau”? That finds 54 messages.</i> Click it to search that way. Your search is never changed by itself.</p>
+<p><b>Did you mean…?</b> When a search finds few messages or none, Eleonora looks through the words in your mail for ones spelled almost like yours: a letter added, left out, or changed, or two letters swapped (“Kestaru” for “Kestrau”). If one is in many more messages, it’s offered under <b>Try:</b> with how many it finds, for example <i>Did you mean “Kestrau”? That finds 54 messages.</i> Click it to search that way. Your search is never changed by itself.</p>
 <p class="see">To build a search from several conditions without typing search words, use <a href="#advanced-search">Advanced Search</a>, the button beside the search box. To find words in the message you're reading or writing, use <a href="#find-text">Find Text</a>.</p>
 </section>
 
-<section id="advanced-search" data-title="Advanced Search (Find Messages)" data-index="Advanced Search; Find Messages; advanced find; search builder; build a search; several conditions; criteria; Match all; Match any; More; Fewer; boolean search; search by status; search by label; search by priority; search by account; unread messages; flagged messages; date range; between dates; size between; header search builder">
+<section id="advanced-search" data-title="Advanced Search (Find Messages)" data-index="Advanced Search; Find Messages; groups; Add Group; parentheses; NOT group; leave out; advanced find; search builder; build a search; several conditions; criteria; Match all; Match any; More; Fewer; boolean search; search by status; search by label; search by priority; search by account; unread messages; flagged messages; date range; between dates; size between; header search builder">
 <h1>Advanced Search (Find Messages)</h1>
 <p>Advanced Search builds a search from several conditions, so you don't need to know any search words. It's classic Eudora's Find Messages window, brought up to date.</p>
 <h2>Opening it</h2>
@@ -22,6 +22,7 @@
 <li>Each row is one condition: a <b>field</b>, a <b>test</b>, and a <b>value</b>. For example: <i>From</i> · <i>contains</i> · <i>ann@example.com</i>.</li>
 <li>Click <b>+</b> at the end of a row to add a condition after it (it starts like the row before), or <b>−</b> to remove that row. <b>More</b> adds a row at the end and <b>Fewer</b> removes the last one, as in classic Eudora.</li>
 <li>Choose <b>Match all conditions</b> (every row must hold) or <b>Match any condition</b> (one is enough).</li>
+<li><b>Add Group</b> puts conditions together, as parentheses do in a search. A group has its own <b>matching all of these</b> or <b>matching any of these</b>, its own <b>+</b> and <b>−</b>, and <b>Leave out messages that match this group (NOT)</b>. For "Ann's messages about the roof, but not those also about the roof from Bob": rows <i>From contains ann</i> and <i>Subject contains roof</i>, then a group with <i>From contains bob</i> and <i>Subject contains roof</i>, left out. It makes <code>from:ann subject:roof NOT ( from:bob subject:roof )</code>. <b>Remove Group</b> takes it away with its conditions. Groups go one level deep; for more, type the parentheses in the search below it.</li>
 <li>Under <b>Search in</b>, keep <b>Every account</b>, or choose <b>Only these accounts</b> and tick the ones to search.</li>
 <li>Click <b>Search</b> or press <kbd>Enter</kbd>. The results show in the message list, like any search. Open Advanced Search again to change the conditions: it remembers them.</li>
 </ol>
@@ -30,6 +31,7 @@
 <tr><th>Field</th><th>Tests</th><th>Value</th></tr>
 <tr><td>Anywhere, Subject, Body, Attachment name</td><td>contains, doesn't contain, is exactly, isn't exactly, starts with</td><td>Words or a phrase</td></tr>
 <tr><td>From, To, Cc, Bcc, Any recipient</td><td>contains, doesn't contain, is, isn't, starts with, ends with (a domain)</td><td>A name or an address; for "ends with", a domain such as <code>example.com</code></td></tr>
+<tr><td>Attachment type</td><td>is, isn't</td><td>Any document, PDF, Word, Spreadsheet, Presentation, Picture, Archive, Audio, Video, Calendar invitation, Contact card, Email message, Program or script, or <b>Other</b>: type an extension such as <code>dwg</code> (see <a href="#search-attachments">Finding attachments</a>)</td></tr>
 <tr><td>Has attachments</td><td>is</td><td>Yes or No (pictures shown inside a message don't count)</td></tr>
 <tr><td>Date (received or sent)</td><td>is on, isn't on, is after, is before, is between, is within</td><td>A date from the calendar, two dates, or a period: today, yesterday, this or last week, month, or year</td></tr>
 <tr><td>Size</td><td>is greater than, is less than, is between</td><td>A number in KB or MB</td></tr>
@@ -61,7 +63,26 @@
 <tr><td><code>budg*</code></td><td>Any word starting with "budg".</td></tr>
 <tr><td><code>(budget OR forecast) -draft</code></td><td>Parentheses group parts of a search.</td></tr>
 </table>
-<p><code>AND</code> is allowed but not needed: every word must match anyway. Every search word works inside parentheses and beside <code>OR</code>: <code>(from:ann OR label:Personal) is:unread</code>.</p>
+<h2 id="operators">AND, OR, NOT, and parentheses</h2>
+<p><strong>Write the operators in capitals: AND, OR, NOT.</strong> In lowercase they're ordinary words to look for: <code>roof and gutter</code> finds messages with the three words "roof", "and", and "gutter".</p>
+<table>
+<tr><th>Operator</th><th>Means</th><th>Example</th></tr>
+<tr><td><code>AND</code>, a space, or <code>+</code></td><td>Both must match. A space between words already means AND, so <code>roof gutter</code>, <code>roof AND gutter</code>, and <code>roof+gutter</code> are the same search. A <code>+</code> means AND only between plain words: in an address (<code>pat+tag@example.com</code>), a header's value, or quotes it's an ordinary character.</td><td><code>roof AND from:ann</code></td></tr>
+<tr><td><code>OR</code></td><td>Either one, or both.</td><td><code>roof OR gutter</code></td></tr>
+<tr><td><code>NOT</code> or <code>-</code></td><td>Leave out messages that match what follows: one word, one search word, or a group in parentheses. <code>roof NOT bob</code> and <code>roof -bob</code> are the same.</td><td><code>roof NOT (from:bob OR from:carol)</code></td></tr>
+<tr><td><code>( )</code></td><td>A group, matched as one piece. Groups can hold groups, as deep as you like.</td><td><code>((roof+ann) AND NOT(bob+beta)) OR subject="roofing contract"</code></td></tr>
+</table>
+<p><strong>The order they're read in:</strong> what's inside parentheses first, then AND (or a space), then OR. Parentheses change the meaning:</p>
+<table>
+<tr><th>Search</th><th>Read as</th><th>Finds</th></tr>
+<tr><td><code>roof AND ann OR paint</code></td><td><code>(roof AND ann) OR paint</code></td><td>Messages with both "roof" and "ann", and every message with "paint".</td></tr>
+<tr><td><code>roof AND (ann OR paint)</code></td><td>as written</td><td>Messages with "roof" that also have "ann" or "paint": the same as <code>roof ann OR roof paint</code>.</td></tr>
+</table>
+<p>When a search mixes AND and OR, the parentheses that say what you mean cost nothing and leave nothing to guess.</p>
+<p><strong>Spaces:</strong> <code>NOT(</code>, <code>AND(</code>, <code>OR(</code>, and <code>)OR</code> may be written without a space. Inside quotes, AND, OR, NOT, <code>+</code>, and parentheses are just text: <code>subject:"salt and pepper"</code> is a phrase.</p>
+<p><strong>A search that's only NOT</strong> (<code>NOT from:bob</code>) finds every message except those.</p>
+<p><strong>The last word you type also matches words that start with it</strong> (so results come while you type): <code>subject:roof</code> at the end of a search also finds "roofing". To match only the whole word, put it in quotes: <code>subject:"roof"</code>.</p>
+<p>Every search word works inside parentheses and beside <code>OR</code> and <code>NOT</code>: <code>(from:ann OR label:Personal) is:unread</code>. Advanced Search builds such searches for you and shows what it makes.</p>
 <h2>Fields</h2>
 <table>
 <tr><th>Word</th><th>Searches</th><th>Example</th></tr>
@@ -71,7 +92,8 @@
 <tr><td><code>participants:</code></td><td>From, To, Cc, or Bcc</td><td><code>participants:ann</code></td></tr>
 <tr><td><code>subject:</code>, <code>title:</code></td><td>The subject</td><td><code>subject:"quarterly report"</code></td></tr>
 <tr><td><code>body:</code></td><td>The text</td><td><code>body:invoice</code></td></tr>
-<tr><td><code>attachment:</code></td><td>Attachment names</td><td><code>attachment:pdf</code></td></tr>
+<tr><td><code>attachment:</code>, <code>filename:</code></td><td>Words in attachments' names</td><td><code>attachment:invoice</code></td></tr>
+<tr><td><code>filetype:</code>, <code>ext:</code></td><td>Attachments of a type: an extension or a kind (see <a href="#search-attachments">Finding attachments</a>)</td><td><code>filetype:pdf</code>, <code>filetype:spreadsheet</code></td></tr>
 <tr><td><code>hasattachment:</code></td><td>Has files attached (yes or no); <code>has:attachment</code> too</td><td><code>hasattachment:yes</code></td></tr>
 <tr><td><code>folder:</code>, <code>in:</code></td><td>Folders of that name in any account</td><td><code>in:Inbox</code></td></tr>
 <tr><td><code>received:</code>, <code>sent:</code>, <code>date:</code></td><td>When</td><td><code>received:last week</code></td></tr>
@@ -86,9 +108,131 @@
 <p><code>today</code>, <code>yesterday</code>, <code>this week</code>, <code>last week</code>, <code>this month</code>, <code>last month</code>, <code>this year</code>, <code>last year</code>, a year (<code>2019</code>), a date (<code>3/15/2024</code> or <code>2024-03-15</code>), a range (<code>2023-01-01..2023-06-30</code>), or before / after (<code>&gt;2024-01-01</code>, <code>&lt;=2010</code>). Weeks start on Sunday.</p>
 <h2>Sizes</h2>
 <p><code>tiny</code> (under 10 KB), <code>small</code>, <code>medium</code>, <code>large</code>, <code>very large</code>, <code>huge</code> (1 to 5 MB), <code>enormous</code> (over 5 MB), or numbers: <code>&gt;5MB</code>, <code>1MB..2MB</code>.</p>
-<h2>Headers</h2>
-<p>Any word followed by a colon that isn't one of the words above searches the header of that name: <code>x-mailer:eudora</code>, <code>list-id:*</code> (has the header at all), <code>-list-id:*</code> (doesn't). While Eleonora is still indexing headers of older mail, the results say how much it covers so far.</p>
+<h2 id="search-headers">Headers</h2>
+<p>Any word followed by a colon that isn't one of the words above searches the header of that name, even one Eleonora has never heard of. An equals sign works the same as the colon, for this and every search word (<code>from = ann</code> too). Header names can be written in any case.</p>
+<table>
+<tr><th>Search</th><th>Finds messages whose header…</th></tr>
+<tr><td><code>x-mailer:eudora</code></td><td>X-Mailer has the word "eudora" in it.</td></tr>
+<tr><td><code>x-whatever-new-header="Some Value 3.0"</code></td><td>X-Whatever-New-Header has the words "some value 3 0" in that order, next to each other, anywhere in it: "Some Value 3.0" and "Some Value 3.0 beta" match; "Some Value 3.1" and "Value Some 3.0" don't.</td></tr>
+<tr><td><code>x-whatever-new-header=3.1</code></td><td>Has "3.1".</td></tr>
+<tr><td><code>list-id:*</code></td><td>Is there at all, whatever it says.</td></tr>
+<tr><td><code>-list-id:*</code></td><td>Isn't there.</td></tr>
+<tr><td><code>x-whatever-new-header="Some Value 3.0" -x-whatever-new-header=beta</code></td><td>Says "Some Value 3.0" but not "beta".</td></tr>
+</table>
+<p><strong>How a header's value is matched:</strong> Eleonora reads a header's value as words, splitting it at every character that isn't a letter or a digit, and ignores case. <code>Some Value 3.0</code> is the four words "some", "value", "3", and "0"; <code>bob@example.com</code> is "bob", "example", "com". What you search for is split the same way, so dots, dashes, slashes, and @ signs in it only separate words: <code>3.0</code> also matches "3-0" or "3 0", and a header value is never matched by part of a word ("3.0" doesn't find "3.05").</p>
+<p><strong>Use quotes when the value has a space.</strong> A space ends the search word, so <code>x-whatever-new-header=Some Value 3.0</code> (no quotes) looks for "Some" in that header and for "Value" and "3.0" anywhere in the message. In quotes it's one value.</p>
+<p>Headers work inside parentheses and beside <code>OR</code> and <code>NOT</code> like everything else: <code>(x-mailer:outlook OR x-mailer:thunderbird) NOT (from:bob subject:roof)</code>, <code>(x-whatever-new-header="Some Value 3.0" AND from:ann) OR x-whatever-new-header="other value"</code>.</p>
+<p>Headers of older mail are added to the search in the background, newest first. Until that's done the results say how much of the mail they cover so far. Long signature headers (DKIM-Signature, ARC-Seal, and the like) aren't searched, and only a header's first 60 words are.</p>
 <p class="note">These are the words Outlook and Gmail use, so what you know from them works here too.</p>
+</section>
+
+<section id="search-attachments" data-title="Finding attachments" data-index="attachments, finding; search attachments; attachment name; attachment type; file type; filetype:; ext:; filename:; attachment:; PDF attachments; Word documents; Excel spreadsheets; pictures attached; photos; zip files; invitations attached; ics; vcf; programs attached; exe; find a file someone sent">
+<h1>Finding attachments</h1>
+<p>Every attachment's name is searched, and you can ask for attachments of a type. Eleonora also reads the text inside PDF attachments of receipts and payments, so their words are found as message text.</p>
+<h2>By name</h2>
+<table>
+<tr><th>Search</th><th>Finds messages with…</th></tr>
+<tr><td><code>attachment:invoice</code></td><td>An attachment whose name has the word "invoice": "Invoice 1042.pdf", "invoice_march.xlsx".</td></tr>
+<tr><td><code>attachment:"q3 report"</code></td><td>The words "q3 report" together in a name: "Q3 Report.pdf".</td></tr>
+<tr><td><code>attachment:budg*</code></td><td>A word in a name starting with "budg": "budget.xlsx", "Budgets 2026.docx".</td></tr>
+<tr><td><code>attachment:"floor plan" filetype:pdf</code></td><td>A PDF whose name has "floor plan" in it.</td></tr>
+</table>
+<p>A name is read as words, split at spaces, dots, dashes, and underscores, and case doesn't matter: <code>attachment:march</code> finds "Invoice_March_2026.pdf". <code>filename:</code> is the same as <code>attachment:</code> (Gmail's word).</p>
+<h2>By type</h2>
+<p><code>filetype:</code> (or <code>ext:</code>) takes a file's extension, with or without its dot, or a kind of file. Separate several with commas: <code>filetype:pdf,docx</code>. An extension matches whole: <code>filetype:doc</code> finds "old.doc" but not "new.docx".</p>
+<table>
+<tr><th>Kind</th><th>Extensions it covers</th></tr>
+<tr><td><code>filetype:document</code></td><td>pdf, doc, docx, docm, odt, rtf, txt, pages, wpd</td></tr>
+<tr><td><code>filetype:spreadsheet</code></td><td>xls, xlsx, xlsm, xlsb, ods, csv, numbers</td></tr>
+<tr><td><code>filetype:presentation</code></td><td>ppt, pptx, pptm, odp, key</td></tr>
+<tr><td><code>filetype:image</code> (or <code>picture</code>, <code>photo</code>)</td><td>jpg, jpeg, png, gif, bmp, tif, tiff, heic, heif, webp, svg</td></tr>
+<tr><td><code>filetype:archive</code></td><td>zip, rar, 7z, gz, tgz, tar, bz2, xz</td></tr>
+<tr><td><code>filetype:audio</code></td><td>mp3, wav, m4a, aac, flac, ogg, wma, aif, aiff</td></tr>
+<tr><td><code>filetype:video</code></td><td>mp4, mov, avi, mkv, wmv, m4v, webm, mpg, mpeg</td></tr>
+<tr><td><code>filetype:calendar</code></td><td>ics, vcs, ical (invitations sent as files)</td></tr>
+<tr><td><code>filetype:contact</code></td><td>vcf, vcard (contact cards)</td></tr>
+<tr><td><code>filetype:email</code></td><td>eml, msg, mbx, mbox (messages sent as attachments)</td></tr>
+<tr><td><code>filetype:program</code></td><td>exe, msi, bat, cmd, com, scr, ps1, vbs, js, jar, dmg, pkg, app, apk, sh: worth a look when you're checking for something dangerous</td></tr>
+<tr><td><code>filetype:web</code></td><td>htm, html, mht, url</td></tr>
+</table>
+<p>Kinds can be written in the plural (<code>filetype:spreadsheets</code>) and a few other ways (<code>excel</code>, <code>powerpoint</code>, <code>pictures</code>, <code>invites</code>). Any other extension works as it is: <code>filetype:dwg</code>, <code>ext:.psd</code>.</p>
+<p><b>Pictures shown inside a message</b> (a logo, a picture in a signature) have names too, so <code>filetype:image</code> also finds mail with pictures in it. Add <code>hasattachment:yes</code> to keep only messages with files really attached, or narrow it by name: <code>filetype:jpg attachment:img*</code> finds phone photos (their names start with "IMG").</p>
+<h2>Putting it together</h2>
+<table>
+<tr><th>To find…</th><th>Search</th></tr>
+<tr><td>Spreadsheets Ann sent this year</td><td><code>from:ann filetype:spreadsheet received:this year</code></td></tr>
+<tr><td>Contracts in PDF or Word</td><td><code>attachment:contract filetype:pdf,doc,docx</code></td></tr>
+<tr><td>Documents that aren't PDFs</td><td><code>filetype:document -filetype:pdf</code></td></tr>
+<tr><td>Big attachments, to see what takes up space</td><td><code>hasattachment:yes size:&gt;10MB</code></td></tr>
+<tr><td>Photos from family</td><td><code>filetype:image hasattachment:yes (from:mom OR from:dad)</code></td></tr>
+<tr><td>Invitations sent as .ics files from outside your company</td><td><code>filetype:calendar -from:example.com</code></td></tr>
+<tr><td>Programs or scripts anyone sent</td><td><code>filetype:program</code></td></tr>
+<tr><td>Messages about the lease with nothing attached</td><td><code>lease hasattachment:no</code></td></tr>
+</table>
+<p>In <a href="#advanced-search">Advanced Search</a>, choose the field <b>Attachment type</b> for a kind or an extension, and <b>Attachment name</b> for words in names.</p>
+</section>
+
+<section id="search-examples" data-title="Search examples: what you can find" data-index="search examples; how to search; search tips; powerful search; find old mail; find a conversation; find unread; find by date; find by size; find by sender's domain; find mailing lists; find newsletters; find messages without; exclude; combine searches; complex searches; boolean examples">
+<h1>Search examples: what you can find</h1>
+<p>Eleonora's search looks through every account, folder, and year at once, even in a library of millions of messages, usually in under a second. These examples show what it can do. Type any of them in the search box. Every word is explained in <a href="#search-words">Search words and operators</a>.</p>
+<h2>People</h2>
+<table>
+<tr><th>To find…</th><th>Search</th></tr>
+<tr><td>Everything from one person</td><td><code>from:ann@example.com</code>, or just <code>from:ann</code></td></tr>
+<tr><td>Everything from a company</td><td><code>from:example.com</code></td></tr>
+<tr><td>Every message between you and Ann, either way</td><td><code>participants:ann</code></td></tr>
+<tr><td>Messages where Bob was copied</td><td><code>cc:bob</code></td></tr>
+<tr><td>Mail from Ann or Bob, but not about the budget</td><td><code>(from:ann OR from:bob) -budget</code></td></tr>
+</table>
+<h2>Words and phrases</h2>
+<table>
+<tr><th>To find…</th><th>Search</th></tr>
+<tr><td>Both words, anywhere in the message</td><td><code>roof estimate</code></td></tr>
+<tr><td>An exact phrase</td><td><code>"roofing contract"</code></td></tr>
+<tr><td>Words only in the subject</td><td><code>subject:"board meeting"</code></td></tr>
+<tr><td>A word in the text but not in the subject</td><td><code>body:password -subject:password</code></td></tr>
+<tr><td>Any word starting with "renov"</td><td><code>renov*</code> (renovation, renovating, renovated)</td></tr>
+<tr><td>A word you're not sure how to spell</td><td>Type your best guess: Eleonora offers <b>Did you mean…?</b> with the spelling your mail has.</td></tr>
+</table>
+<h2>When</h2>
+<table>
+<tr><th>To find…</th><th>Search</th></tr>
+<tr><td>Today's mail about the server</td><td><code>server received:today</code></td></tr>
+<tr><td>Last week's mail from Ann</td><td><code>from:ann received:last week</code></td></tr>
+<tr><td>Anything from 1999</td><td><code>received:1999</code></td></tr>
+<tr><td>A range of dates</td><td><code>received:2023-01-01..2023-06-30</code> or <code>received:1/1/2023..6/30/2023</code></td></tr>
+<tr><td>Older than a date</td><td><code>received:&lt;2010-01-01</code></td></tr>
+</table>
+<h2>Status, labels, and places</h2>
+<table>
+<tr><th>To find…</th><th>Search</th></tr>
+<tr><td>Unread mail from your boss</td><td><code>is:unread from:boss@example.com</code></td></tr>
+<tr><td>Flagged messages (To Do) you haven't answered</td><td><code>is:flagged -is:replied</code></td></tr>
+<tr><td>Messages labeled Personal or To Do!</td><td><code>label:personal OR label:"To Do!"</code></td></tr>
+<tr><td>High priority mail with no label yet</td><td><code>priority:high label:none</code></td></tr>
+<tr><td>Invoices in any account's Inbox</td><td><code>in:Inbox invoice</code></td></tr>
+<tr><td>Invoices in one account</td><td><code>account:ann@example.com invoice</code></td></tr>
+<tr><td>Big messages</td><td><code>size:&gt;5MB</code> or <code>size:enormous</code></td></tr>
+</table>
+<h2>Headers: anything in a message's header</h2>
+<table>
+<tr><th>To find…</th><th>Search</th></tr>
+<tr><td>Mail from one mailing list</td><td><code>list-id:announce</code></td></tr>
+<tr><td>Every mailing-list message</td><td><code>list-id:*</code></td></tr>
+<tr><td>Mail written in Outlook</td><td><code>x-mailer:outlook</code></td></tr>
+<tr><td>Mail another filter marked as spam</td><td><code>x-spam-flag:yes</code></td></tr>
+<tr><td>A header of your own systems, with spaces in its value</td><td><code>x-whatever-new-header="Some Value 3.0"</code> (see <a href="#search-headers">Headers</a>)</td></tr>
+</table>
+<h2>Several conditions at once</h2>
+<table>
+<tr><th>To find…</th><th>Search</th></tr>
+<tr><td>Ann's mail about the roof, plus anything about paint</td><td><code>roof AND from:ann OR paint</code> (AND is read before OR)</td></tr>
+<tr><td>Roof mail that's also from Ann or about paint</td><td><code>roof AND (from:ann OR paint)</code></td></tr>
+<tr><td>Roof mail with Ann, except what also has Bob and beta, plus the roofing contract</td><td><code>((roof+ann) AND NOT(bob+beta)) OR subject="roofing contract"</code></td></tr>
+<tr><td>Unread mail from a customer, but not their newsletters</td><td><code>is:unread from:customer.com -list-id:*</code></td></tr>
+<tr><td>Last year's invoices with PDFs, not from the accountant</td><td><code>invoice filetype:pdf received:last year -from:accountant</code></td></tr>
+</table>
+<p class="see">Prefer to click? <a href="#advanced-search">Advanced Search</a> builds these from rows and groups, and shows the search it makes.</p>
 </section>
 
 <section id="find-text" data-title="Find Text in a message" data-index="Find Text; find in message; F3; Find Again; Ctrl+Alt+F; highlight">

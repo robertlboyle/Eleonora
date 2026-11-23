@@ -618,7 +618,8 @@ const NEW_CONTACT_SETTING: &str = "contacts-new-in";
 pub struct ContactTarget {
     pub account: i64,
     pub address: String,
-    /// "Microsoft 365", "Google", or "CardDAV".
+    /// "Microsoft 365", "Google", "CardDAV", or "This computer" (an IMAP / POP3 account's address
+    /// book, on this computer only).
     pub service: String,
     /// The address book a contact goes into (its server id; "" = the account's default).
     pub book: String,
@@ -865,16 +866,23 @@ impl Library {
             )
             .optional()?;
         let dav = self.dav_config_of(account)?.is_some();
+        let here = self.contacts_here_only(account)?;
         Ok(CardOrigin {
             account,
             address,
-            service: if dav { "CardDAV".to_string() } else { crate::db::kind_name(&kind).to_string() },
+            service: if dav {
+                "CardDAV".to_string()
+            } else if here {
+                "this computer (not on a server)".to_string()
+            } else {
+                crate::db::kind_name(&kind).to_string()
+            },
             book,
             on_server: server_id.is_some(),
             updated,
             waiting: waiting.as_ref().map(|(k, _)| if k == "card-create" { "new, waiting to be made on the server" } else { "changed here, waiting to go to the server" }.to_string()),
             last_error: waiting.and_then(|(_, e)| e),
-            editable: kind.starts_with("graph") || kind == "gmail" || dav,
+            editable: kind.starts_with("graph") || kind == "gmail" || dav || here,
         })
     }
 
@@ -883,12 +891,27 @@ impl Library {
     /// Whether a card's account keeps its contacts local (`local_only`).
     fn card_local_only(&self, id: i64) -> Result<bool> {
         let account: i64 = self.conn.query_row("SELECT account FROM cards WHERE id = ?1", params![id], |r| r.get(0))?;
-        self.local_only_account(account, crate::local_only::Service::Contacts)
+        Ok(!self.contacts_on_server(account)? || self.local_only_account(account, crate::local_only::Service::Contacts)?)
+    }
+
+    /// Whether an account's contacts live on a server Eleonora writes to (Microsoft 365, Google,
+    /// CardDAV). An IMAP / POP3 account's contacts are an address book on this computer only
+    /// nothing is queued for them.
+    pub fn contacts_on_server(&self, account: i64) -> Result<bool> {
+        let kind: String = self.conn.query_row("SELECT kind FROM accounts WHERE id = ?1", params![account], |r| r.get(0))?;
+        Ok(kind.starts_with("graph") || kind == "gmail" || self.dav_config_of(account)?.is_some())
+    }
+
+    /// Whether an account holds an address book on this computer only (IMAP / POP3 without
+    /// CardDAV).
+    fn contacts_here_only(&self, account: i64) -> Result<bool> {
+        let kind: String = self.conn.query_row("SELECT kind FROM accounts WHERE id = ?1", params![account], |r| r.get(0))?;
+        Ok((kind == "imap" || kind == "pop3") && self.dav_config_of(account)?.is_none())
     }
 
     fn card_editable(&self, id: i64) -> Result<()> {
         let (kind, account): (String, i64) = self.conn.query_row("SELECT a.kind, a.id FROM cards c JOIN accounts a ON a.id = c.account WHERE c.id = ?1", params![id], |r| Ok((r.get(0)?, r.get(1)?)))?;
-        if kind.starts_with("graph") || kind == "gmail" || self.dav_config_of(account)?.is_some() {
+        if kind.starts_with("graph") || kind == "gmail" || self.dav_config_of(account)?.is_some() || self.contacts_here_only(account)? {
             Ok(())
         } else {
             Err(Error::Other("this contact's address book can't be changed from Eleonora".into()))
@@ -929,7 +952,7 @@ impl Library {
             params![account, book, book_name, serde_json::to_string(card)?, now()],
         )?;
         let id = self.conn.last_insert_rowid();
-        if !self.local_only_account(account, crate::local_only::Service::Contacts)? {
+        if self.contacts_on_server(account)? && !self.local_only_account(account, crate::local_only::Service::Contacts)? {
             self.conn.execute("INSERT INTO pending_ops (created, kind, payload) VALUES (?1, 'card-create', ?2)", params![now(), json!({ "card": id }).to_string()])?;
         }
         Ok(id)
@@ -979,6 +1002,8 @@ impl Library {
                 "Google"
             } else if is_dav {
                 "CardDAV"
+            } else if kind == "imap" || kind == "pop3" {
+                "This computer"
             } else {
                 continue;
             };
@@ -1004,6 +1029,7 @@ impl Library {
         Ok(last
             .filter(|a| targets.iter().any(|t| t.account == *a))
             .or_else(|| targets.iter().find(|t| t.service == "Microsoft 365").map(|t| t.account))
+            .or_else(|| targets.iter().find(|t| t.service != "This computer").map(|t| t.account))
             .or_else(|| targets.first().map(|t| t.account)))
     }
 
@@ -1486,7 +1512,7 @@ mod tests {
     fn contacts_are_copied_or_moved_to_another_account_and_the_choice_is_remembered() {
         let dir = tempfile::tempdir().unwrap();
         let library = Library::open(&dir.path().join("lib"), crate::library::Access::Write, &crate::progress::Silent).unwrap();
-        // an IMAP account (no address book), a Gmail one, an empty Microsoft 365 one
+        // an IMAP account (an address book on this computer), a Gmail one, an empty Microsoft 365 one
         library.conn.execute("INSERT INTO accounts (id, kind, name, address, created) VALUES (3, 'imap', 'm', 'me@imap.example', 0)", []).unwrap();
         library.conn.execute("INSERT INTO accounts (id, kind, name, address, created) VALUES (5, 'gmail', 'g', 'me@gmail.example', 0)", []).unwrap();
         library.conn.execute("INSERT INTO accounts (id, kind, name, address, created) VALUES (7, 'graph', 'w', 'me@work.example', 0)", []).unwrap();
@@ -1497,8 +1523,8 @@ mod tests {
         library.record_cards_from(5, &books, Source::Google).unwrap();
         // every account that takes contacts, empty ones too; the main (Microsoft) one first chosen
         let targets = library.contact_targets().unwrap();
-        assert_eq!(targets.iter().map(|t| (t.account, t.service.as_str(), t.count)).collect::<Vec<_>>(), vec![(5, "Google", 1), (7, "Microsoft 365", 0)]);
-        assert_eq!(targets[0].book, "people");
+        assert_eq!(targets.iter().map(|t| (t.account, t.service.as_str(), t.count)).collect::<Vec<_>>(), vec![(3, "This computer", 0), (5, "Google", 1), (7, "Microsoft 365", 0)]);
+        assert_eq!(targets[1].book, "people");
         assert_eq!(library.new_contact_account().unwrap(), Some(7));
         library.set_new_contact_account(5).unwrap();
         assert_eq!(library.new_contact_account().unwrap(), Some(5), "the last choice is kept");
@@ -1519,8 +1545,14 @@ mod tests {
         assert_eq!(library.cards("", Some(7)).unwrap().len(), 4);
         let history: i64 = library.conn.query_row("SELECT COUNT(*) FROM card_history WHERE reason = 'deleted'", [], |r| r.get(0)).unwrap();
         assert_eq!(history, 2);
-        // not to an account without an address book
-        assert!(library.copy_cards(&[bob], 3, false, false).is_err());
+        // not to an account without an address book (imported classic mail)
+        library.conn.execute("INSERT INTO accounts (id, kind, name, address, created) VALUES (9, 'eudora', 'c', 'me@old.example', 0)", []).unwrap();
+        assert!(library.copy_cards(&[bob], 9, false, false).is_err());
+        // an IMAP account's address book is on this computer: a copy there sends nothing
+        library.conn.execute("DELETE FROM pending_ops", []).unwrap();
+        library.create_card(3, "", &person("Dee", "dee@x.example")).unwrap();
+        let queued: i64 = library.conn.query_row("SELECT COUNT(*) FROM pending_ops", [], |r| r.get(0)).unwrap();
+        assert_eq!(queued, 0);
         // a move of someone already there: joined into that contact (what it lacked filled in),
         // and taken out of where it was
         let carl = library.create_card(5, "", &Card { phones: vec![Labeled { kind: "mobile".into(), value: "+1 555 0101".into() }], ..person("Carl", "carl@x.example") }).unwrap();

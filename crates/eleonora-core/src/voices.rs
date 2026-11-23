@@ -122,6 +122,29 @@ pub fn verify(list: &[u8], signature: &[u8]) -> Result<VoicesList> {
 
 /// What's on the server for this system (its list and signature, checked).
 pub fn available(base: &str) -> Result<(VoicesList, Vec<u8>, Vec<u8>)> {
+    found(base).map(|(_, list, bytes, signature)| (list, bytes, signature))
+}
+
+/// The update folder before the rename (`/Eudora/` for `/Eleonora/`), if `base` is the new one.
+fn old_base(base: &str) -> Option<String> {
+    base.contains("/Eleonora/").then(|| base.replacen("/Eleonora/", "/Eudora/", 1))
+}
+
+/// The list from the update folder, else (not there) from the folder it had before the rename:
+/// the voices were published under `/Eudora/voices/` only, and every Eleonora asked
+/// `/Eleonora/voices/` and said they weren't on the server (found 2026-11-22). Returns the
+/// folder they were found in, which their files are downloaded from too.
+fn found(base: &str) -> Result<(String, VoicesList, Vec<u8>, Vec<u8>)> {
+    match listed(base) {
+        Err(e) if e.to_string().contains("aren't on the server") => match old_base(base) {
+            Some(old) => listed(&old).map(|(l, b, s)| (old, l, b, s)),
+            None => Err(e),
+        },
+        r => r.map(|(l, b, s)| (base.to_string(), l, b, s)),
+    }
+}
+
+fn listed(base: &str) -> Result<(VoicesList, Vec<u8>, Vec<u8>)> {
     let name = list_name();
     let list = read_small(&join(base, &format!("voices/{name}")), 1 << 20).map_err(|e| match e {
         Error::Other(m) if m.contains("HTTP") => Error::Other("The natural voices aren't on the server for this system yet.".into()),
@@ -163,7 +186,8 @@ fn file_matches(path: &Path, f: &VoiceFile) -> bool {
 /// Downloads the voices (`progress(done, total, file)` in bytes over every file; false stops it).
 /// Files already here and matching are kept, so a stopped download continues where it was.
 pub fn download(base: &str, mut progress: impl FnMut(u64, u64, &str) -> bool) -> Result<PathBuf> {
-    let (list, list_bytes, signature) = available(base)?;
+    let (base, list, list_bytes, signature) = found(base)?;
+    let base = base.as_str();
     let dir = folder().ok_or_else(|| Error::Other("Eleonora has no folder of its own here".into()))?;
     let io = |context: String| move |source| Error::Io { context, source };
     std::fs::create_dir_all(&dir).map_err(io(format!("making {}", dir.display())))?;
@@ -291,6 +315,13 @@ impl Write for DigestWriter<'_> {
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn the_folder_before_the_rename_is_tried_too() {
+        assert_eq!(super::old_base("https://software.planet.net/Eleonora/").as_deref(), Some("https://software.planet.net/Eudora/"));
+        assert_eq!(super::old_base("https://example.com/updates/"), None);
+    }
+
     use super::*;
 
     #[test]

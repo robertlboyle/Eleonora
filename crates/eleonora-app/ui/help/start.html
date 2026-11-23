@@ -16,6 +16,26 @@
 <p>Eleonora works the same way on both. On the Mac, the <kbd>⌘</kbd> (Command) key takes the place of <kbd>Ctrl</kbd> in every shortcut, and <kbd>⌥</kbd> (Option) takes the place of <kbd>Alt</kbd>. This manual writes the Windows keys.</p>
 </section>
 
+<section id="install" data-title="Installing Eleonora" data-index="install; installing; Setup; Program Files; AppData; LOCALAPPDATA; for all users; for everyone; for me only; just for me; administrator; UAC; where the program is installed; program folder; data folder; move to Program Files; Applications folder; AppImage; deb; rpm">
+<h1>Installing Eleonora</h1>
+<p>Eleonora keeps <b>the program</b> and <b>your mail</b> in different places. Where the program goes never changes where your mail is kept, and uninstalling the program never touches your mail.</p>
+<h2>Windows: for you only, or for all users</h2>
+<p>When Setup starts, it asks whom to install Eleonora for:</p>
+<table>
+<tr><th></th><th>The program goes in</th><th>Administrator needed</th></tr>
+<tr><td><b>Install for me only</b> (the usual choice)</td><td><code>%LOCALAPPDATA%\Programs\Eleonora</code></td><td>No</td></tr>
+<tr><td><b>Install for all users</b></td><td><code>C:\Program Files\Eleonora</code></td><td>Yes: Windows asks (UAC) when installing and when each update installs</td></tr>
+</table>
+<p>Either way, <b>your mail, accounts, and settings stay in your own user folder</b>, <code>%LOCALAPPDATA%\Eleonora</code> (see <a href="#first-run">Where your mail is kept</a>). With Eleonora installed for all users, each person who signs in to Windows and starts it gets a library of their own; nobody sees anyone else's mail.</p>
+<p>Updates install the same way Eleonora was installed: a copy in Program Files is updated in Program Files, which is why Windows asks for an administrator each time.</p>
+<p><b>To move Eleonora from your user folder to Program Files:</b> run Setup, choose <span class="ui">Install for all users</span>, and let it install. Then uninstall the copy that was only for you (<span class="ui">Settings ▸ Apps ▸ Installed apps</span>). Your library is left where it is, so the copy in Program Files opens your mail as before. The same works the other way round.</p>
+<h2>Mac</h2>
+<p>Open the disk image and drag Eleonora to <span class="ui">Applications</span>. Your mail is kept in <code>~/Library/Application Support/Eleonora</code>. Eleonora updates itself when it's in a folder you can write to, such as Applications.</p>
+<h2>Linux</h2>
+<p>Use the AppImage (no installing: run the file), or the .deb or .rpm package, which installs the program in <code>/opt/eleonora</code> for everyone and adds Eleonora's package repository for updates. Your mail is kept in <code>~/.local/share/eleonora</code>.</p>
+<p>See <a href="#updates">Updates</a> for how each kind of copy stays up to date.</p>
+</section>
+
 <section id="first-run" data-title="The first time you start Eleonora" data-index="first start; Welcome window; setting up; library location; where mail is stored">
 <h1>The first time you start Eleonora</h1>
 <p>The first time Eleonora starts, it makes an empty library and shows the <span class="ui">Welcome</span> window. Choose how to bring in your mail:</p>
@@ -28,7 +48,7 @@
 <p>Before adding an account, choose <b>how much mail to keep on this computer</b> with the slider in the Welcome window: Everything, or the last 1 month to 20 years. On a tablet or a computer with a small drive, a shorter period keeps Eleonora from downloading years of mail and filling the disk: only that period is downloaded, newest first. Your mail stays on its servers either way, and you can change the period later to any length (<a href="#keep-period">Keeping only recent mail on this computer</a>).</p>
 <p>You can choose <span class="ui">Later</span> and add accounts at any time in <span class="ui">Settings ▸ Accounts</span>.</p>
 <h2>Where your mail is kept</h2>
-<p>The library lives in your user folder:</p>
+<p>The library lives in your user folder, wherever the program is installed (see <a href="#install">Installing Eleonora</a>):</p>
 <table>
 <tr><th>Windows</th><td><code>%LOCALAPPDATA%\Eleonora\Library</code></td></tr>
 <tr><th>Mac</th><td><code>~/Library/Application Support/Eleonora/Library</code></td></tr>
@@ -77,7 +97,7 @@
 <p>Choose <span class="ui">Settings ▸ Accounts ▸ Add another account…</span> (also <span class="ui">Tools ▸ Add Account…</span>).</p>
 <ol>
 <li>Type your email address. Eleonora looks up who hosts it. A Microsoft or Google address is sent to <span class="ui">Sign in with Microsoft</span> or <span class="ui">Sign in with Google</span> instead, because those services no longer accept passwords over IMAP.</li>
-<li>Choose <b>IMAP</b> or <b>POP3</b> for incoming mail. IMAP keeps your folders on the server and is almost always the better choice. POP3 is for old mailboxes that only offer it. This choice can't be changed after the account is saved.</li>
+<li>Choose <b>IMAP</b> or <b>POP3</b> for incoming mail. IMAP keeps your folders on the server and is almost always the better choice. POP3 is for old mailboxes that only offer it. You can switch later: see <a href="#switch-protocol">Switching between IMAP and POP3</a>.</li>
 <li>Check the servers Eleonora filled in (it guesses <code>imap.</code>, <code>pop.</code>, or <code>smtp.</code> and your domain, or a provider's own names), or type the exact server names and ports your provider gives: <b>what you type is always kept as you typed it</b>; switching between IMAP and POP3, or changing the security, never replaces a server name or port you entered. Then type your user name and password. Many providers (Gmail, Yahoo, iCloud) need an <b>app password</b> made on their website rather than your usual password.</li>
 <li>Choose <span class="ui">Test</span>. Eleonora signs in to both servers and lists your folders without saving anything or sending any mail.</li>
 <li>Choose <span class="ui">Save</span>. The account's mail starts coming in at once.</li>
@@ -94,10 +114,35 @@
 <h2>Options for each account</h2>
 <ul>
 <li><b>Make Eleonora's changes on the server too</b> (IMAP, on by default): moves, read marks, labels, and deletes are made on the server. Turn it off to keep this account's mail on this computer only, apart from the server's (<a href="#local-only">what that means</a>).</li>
-<li><b>Delete from server after N days</b> and <b>Skip big messages over N MB</b> (POP3). Eleonora never deletes from a POP3 server unless you choose this. <b>Delete from the server as soon as it's downloaded</b> (or 0 days) deletes each message from the server in the same check, once Eleonora has stored it; the mail is then only on this computer, so keep backups. Empty means never.</li>
+<li><b>Delete from server after N days</b> and <b>Skip big messages over N MB</b> (POP3). Eleonora never deletes from a POP3 server unless you choose this. <b>Delete from the server as soon as it's downloaded</b> (0 days) deletes each message from the server in the same check, once Eleonora has stored it; the mail is then only on this computer, so keep backups. <b>Never delete from the server</b> (ticked for a new account) leaves every message there. Ticking either one fills in the days for you and grays the box out until you untick it; untick both to type a number of days.</li>
 <li><b>Check every</b> N minutes: how often this account is checked. See <a href="#checking">Checking for new mail</a>.</li>
 </ul>
 <p>Passwords are kept in Windows Credential Manager or the Mac's Keychain, never in the library.</p>
+</section>
+
+<section id="switch-protocol" data-title="Switching between IMAP and POP3" data-index="switch IMAP POP3; change POP3 to IMAP; change IMAP to POP3; protocol; IMAP button gray">
+<h1>Switching between IMAP and POP3</h1>
+<p>An IMAP or POP3 account can switch to the other at any time; everything else about it (servers, user name, passwords, outgoing mail) stays the same.</p>
+<ol>
+<li>Open <span class="ui">Settings ▸ Accounts</span> and choose <span class="ui">Change…</span> beside the account (or right-click the account in the sidebar, <span class="ui">Account Settings…</span>).</li>
+<li>Choose <b>IMAP</b> or <b>POP3</b>. The server name and port move to the usual ones for it, unless you typed your own; check them against your provider's.</li>
+<li>Choose <span class="ui">Save</span>. Eleonora asks before switching.</li>
+</ol>
+<p>The mail already in Eleonora stays where it is, and the server's mail is downloaded again the new way; a message already here isn't kept twice. <b>To IMAP:</b> every folder on the server comes in, and your moves, read marks, and deletes are made there too. <b>To POP3:</b> only the server's Inbox comes in; folders you have already stay on this computer, and changes still waiting for the IMAP server are dropped.</p>
+<p>Microsoft and Google accounts sign in their own way and can't become IMAP or POP3 accounts, nor the other way round: to move, remove the account (<a href="#remove-account">how</a>) and add it again the new way.</p>
+</section>
+
+<section id="remove-account" data-title="Removing an account" data-index="remove account; delete account; take out an account; account delete; POP3 account delete; sign out of an account">
+<h1>Removing an account</h1>
+<p>Any of these takes an account out of Eleonora on this computer:</p>
+<ul>
+<li><span class="ui">Settings ▸ Accounts</span>, then <span class="ui">Remove…</span> beside the account.</li>
+<li>Open one of the account's mailboxes, then <span class="ui">Mailbox ▸ Remove Account…</span> (Lookout looks: <span class="ui">Folder</span> menu; Thunderbird-style: <span class="ui">File</span>).</li>
+<li>Right-click (on a Mac, Control-click) the account in the sidebar, <span class="ui">Remove Account…</span>.</li>
+</ul>
+<p>Eleonora asks first. The account then leaves the sidebar at once, and the copies of its mail on this computer are removed in the background (<span class="ui">Tools ▸ Activity</span> shows how far it is). A message that's also in another of your accounts stays there. Its server settings and saved passwords (IMAP, POP3), or this computer's sign-in to it (Microsoft, Google), are forgotten.</p>
+<p><b>Nothing changes on the server</b>: add the account again any time and its mail downloads again. Adding it again before the removal ends calls the removal off and keeps what's still here. Mail imported from files (classic Eudora, mbox, .eml) exists only on this computer, so removing its account deletes it until you import it again or restore a backup.</p>
+<p>Shared mailboxes are removed by unticking them (<a href="#shared-mailboxes">how</a>); contacts and calendars servers have their own Remove in <span class="ui">Settings ▸ Accounts</span>.</p>
 </section>
 
 <section id="add-dav" data-title="Adding contacts and calendars (CardDAV / CalDAV)" data-index="CardDAV; CalDAV; WebDAV; iCloud contacts; iCloud calendar; Fastmail; Nextcloud; Yahoo calendar; address book server; calendar server; app password; well-known">
@@ -134,6 +179,50 @@
 <h2>Turning it off again</h2>
 <p>Turning a service local drops the changes that were still waiting for the server (they stay in Eleonora). Turning it back on sends only the changes you make <b>from then on</b>: nothing you did while it was local is ever sent to the server. Where Eleonora's copy and the server's differ, the server's read marks, labels, events, and contacts may show in Eleonora again as it reads them, and items you deleted while local can come back from the server.</p>
 <p class="note">The choice belongs to this computer: another computer with the same account keeps its own. Scripts can read and change it too: <code>eleonora-cli local-only</code>, and the API's <code>v1.accounts.local_only</code> and <code>v1.accounts.local_only_set</code> (<a href="#api">more</a>).</p>
+</section>
+
+<section id="classic-settings" data-title="Importing from classic Eudora" data-index="Import from Classic Eudora; classic Eudora settings; eudora.ini; deudora.ini; personalities; personality; Filters.pce; filters; nicknames; NNdbase.txt; Nickname folder; Sigs; signatures; labels; toc; status; priority; Attach folder; Embedded folder; stationery; CheckForMailEvery; leave mail on server; try Eleonora beside classic Eudora; switch from classic Eudora; start fresh; dovetail; choose mailboxes">
+<h1>Importing from classic Eudora</h1>
+<p><span class="ui">File ▸ Import from Classic Eudora…</span> (also in <span class="ui">Settings ▸ Accounts</span>) brings in classic Eudora's folder with you choosing exactly what comes in: any of its mailboxes, its personalities as accounts, filters, nicknames, signatures, and labels.</p>
+<p class="tip"><b>Don't copy anything into Eleonora's folders.</b> Just point the importer at classic Eudora's folder where it is: on this computer, another drive, a USB stick, a network folder, or a backup you've unzipped. Eleonora reads it and keeps its own copy of what you choose, inside its library; nothing in classic Eudora's folder is changed, so classic Eudora goes on working with it.</p>
+<ol>
+<li>Choose classic Eudora's folder (the one holding <code>eudora.ini</code> and the <code>.mbx</code> mailboxes) with <span class="ui">Browse…</span>, and click <span class="ui">Read It</span>. Eleonora lists what it found in each part.</li>
+<li>Untick anything you don't want, type each new account's password, and click <span class="ui">Import</span>. The status line counts each step as it goes (mail first, with its own counts), and <span class="ui">Stop</span> ends it; importing again carries on where it stopped.</li>
+</ol>
+<p><b>Import as often as you like.</b> Each import adds to what's already here and never makes copies: a message already in Eleonora isn't added again, an account or signature already here is left as it is, and nicknames already in the address book are left out. So you can bring in a few mailboxes now and more later, import the same folder again after classic Eudora has received more mail, or import other classic Eudora folders (an old computer's, a second person's) one after another.</p>
+<h2>Work like classic Eudora</h2>
+<p><b>Make Eleonora look and work like classic Eudora</b> is ticked at first, so after an import Eleonora behaves the way you're used to. Untick any part you'd rather not have:</p>
+<ul>
+<li><b>The Classic Eudora look</b>: classic Eudora's menus, toolbar, icons, and keyboard shortcuts (<kbd>Ctrl</kbd>+<kbd>M</kbd> Check Mail, <kbd>Ctrl</kbd>+<kbd>E</kbd> Send Immediately, <kbd>Ctrl</kbd>+<kbd>J</kbd> Filter Messages, and the rest). See <a href="#looks">Looks, Classic and Modern modes</a>.</li>
+<li><b>Replies quoted classic Eudora's way</b>: "&gt;" before each line of the original, your words written below it. Change it in <span class="ui">Settings ▸ Mail ▸ Replies</span>.</li>
+<li><b>Attachments saved as files</b> in an <code>Attach</code> folder inside the library, as classic Eudora did, for new mail from now on. Change it in <span class="ui">Settings ▸ Library ▸ Keep attachments as files</span> (see <a href="#attachment-files">Attachments as files</a>).</li>
+</ul>
+<p><b>Anything missing is simply left out.</b> If the folder has no Filters.pce, no nicknames, no Sigs or Attach folder, a mailbox without its .toc, or a file that can't be read, the window lists it under <b>Won't be imported</b> after Read It, and the rest comes in as usual; the finished import names anything it had to skip. Only a folder with nothing of classic Eudora's in it is refused.</p>
+<p>Importing old mail with <span class="ui">File ▸ Import…</span> from a classic Eudora folder offers the rest afterwards: choose <span class="ui">Choose What to Bring In</span> and this window opens with the mailboxes already done left unticked.</p>
+<h2>Mail</h2>
+<ul>
+<li><b>Mailboxes:</b> each one is listed with its size; tick the ones you want (<span class="ui">All</span> / <span class="ui">None</span>). Many people bring in only the few they still use: the rest stay in classic Eudora, and you can import more later (a mailbox already brought in isn't added twice).</li>
+<li><b>Put it in the main personality's account</b> (the usual choice): the mailboxes go into the account the main personality becomes, under their plain names (classic's In is its Inbox, <code>Business.fol\Clients.mbx</code> is Business ▸ Clients), so the filters find them, and mail the server sends again is merged with the copy already here instead of showing twice. In an IMAP account these mailboxes are kept on this computer (they aren't put on the server). Or choose <b>an account of its own</b>, named as classic Eudora named them.</li>
+<li><b>Each message's status, priority, and label</b> come from the mailbox's <code>.toc</code> file: unread, replied, forwarded, and redirected marks, the priority, and the label.</li>
+<li><b>Attachments and pictures</b> in the <code>Attach</code> and <code>Embedded</code> folders are joined to their messages (as <a href="#import">Find Old Attachments</a> does).</li>
+</ul>
+<h2>Personalities, as accounts</h2>
+<p>Each personality (the main one and the others) becomes an IMAP or POP3 account with its mail server, user name, port, encryption, and outgoing (SMTP) server; a personality without an outgoing server of its own sends through the main one's. Classic Eudora's saved passwords aren't read: type each one, or leave it empty and Eleonora asks when it first checks that account. An address already in Eleonora is left as it is. Where something had to change (classic sent on port 25, or didn't encrypt), the window says so.</p>
+<ul>
+<li><b>Leave all mail on the server</b> (ticked) keeps every POP3 account's mail on the server whatever classic Eudora did, so classic Eudora still gets it on your other computer. Untick it to keep classic's own choice. You can change it later for each account (<a href="#add-imap">Adding an IMAP or POP3 account</a>). Classic Eudora on the other computer must leave the mail on the server too, or Eleonora never sees a message it deletes first.</li>
+<li><b>Check for mail as often as classic Eudora did</b> sets each new account to the nearest of Eleonora's intervals (1, 5, 10, 15, 30, or 60 minutes).</li>
+</ul>
+<h2>Filters</h2>
+<p>Each filter becomes a rule with its tests and actions. <b>Their mailboxes are in each message's own account</b> (the usual choice): a filter files each personality's mail into that account's own mailboxes; or choose one account for all of them. A «Personality» test names the personality's address. With <b>Make a mailbox a filter names when it isn't there yet</b>, a filter that moves mail into a mailbox you don't have makes it as the first message arrives, under its plain name, so only the mailboxes your mail really goes to are made. <b>Run them on new mail as it arrives</b> turns on rules for arriving mail; mail already here is left alone.</p>
+<h2>Nicknames</h2>
+<p>From <code>NNdbase.txt</code> and the <code>Nickname</code> folder's files: each nickname with its addresses, and the note's name, phones, postal addresses, web page, title, company, and notes. A nickname for several people becomes one contact holding all their addresses, in the category "Eudora group". They go into the main personality's address book on this computer (see <a href="#contacts">Contacts</a>), or into a Microsoft 365, Google, or CardDAV address book you choose. A nickname whose addresses are all in that address book already is left out.</p>
+<h2>Other settings</h2>
+<ul>
+<li><b>Signatures</b> from the <code>Sigs</code> folder, each personality's own signature as its default, the main one's for any other address. A signature with the same name as one already here is left as it is.</li>
+<li><b>Label names and colors</b> from eudora.ini (they replace the label list in <span class="ui">Settings ▸ Mail</span>).</li>
+<li><b>Not brought in:</b> stationery (Eleonora has none; a filter that replies with a stationery file still reads it from classic's folder), and classic's window positions, fonts, and other settings of its own look.</li>
+</ul>
+<p>Programs can do the same through the API (<code>v1.accounts.classic_settings</code> lists what's in a folder, <code>v1.accounts.classic_import</code> imports what's chosen), and the command line through <code>eleonora-cli call</code> (see <a href="#api">the API</a>).</p>
 </section>
 
 <section id="import" data-title="Importing old mail" data-index="import; classic Eudora; mbx; mbox; eml; Open File; personalities; merge accounts; old attachments; Eudora 6; Eudora 7; import again; new mail since import; classic Eudora still open; compact mailboxes; import only adds; 2 GB; big mailbox; In.mbx.001; In.mbx.002; mailbox backups; InOutBackups">
@@ -181,7 +270,7 @@
 <h1>The main window</h1>
 <p>The main window has four parts:</p>
 <ul>
-<li><b>The toolbar</b> at the top: Check Mail, New, Reply, Reply All, Forward, Transfer, Delete, Contacts, the search box, the look menu, and the light / dark switch. In Eleonora the buttons are icons only: rest the pointer on one to see its name and shortcut (<span class="ui">Settings ▸ General ▸ Large toolbar buttons, with their names</span> shows the names beside them). In the other looks the buttons drop their labels when the window is narrow.</li>
+<li><b>The toolbar</b> at the top: Check Mail, New, Reply, Reply All, Forward, Send Again, Transfer, Delete, Contacts, the search box, the look menu, and the light / dark switch. In Eleonora the buttons are icons only: rest the pointer on one to see its name and shortcut (<span class="ui">Settings ▸ General ▸ Large toolbar buttons, with their names</span> shows the names beside them). In the other looks the buttons drop their labels when the window is narrow.</li>
 <li><b>The sidebar</b> on the left: your mailboxes and folders, the Views, Calendar, Contacts, and To Do. See <a href="#sidebar">The sidebar</a>. <span class="ui">Tools ▸ Mailboxes</span> shows or hides it.</li>
 <li><b>The message list</b>: the messages in what you've chosen. See <a href="#message-list">The message list</a>.</li>
 <li><b>The reading pane</b>: the selected message. Drag the bar between the list and the message to give either more room. See <a href="#reading-pane">Reading a message</a>.</li>
