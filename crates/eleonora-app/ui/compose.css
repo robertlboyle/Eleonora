@@ -37,6 +37,8 @@ body.compose { display: flex; flex-direction: column; user-select: auto; }
 .c-sug { display: flex; gap: 10px; align-items: baseline; padding: 5px 10px; border-radius: 4px; cursor: pointer; }
 .c-sug.on, .c-sug:hover { background: var(--hover); }
 .c-sug-name { font-weight: 600; white-space: nowrap; }
+.c-sug-remove { margin-left: auto; padding: 0 6px; border-radius: 4px; color: var(--muted, #888); font-size: 1.1em; line-height: 1.2; }
+.c-sug-remove:hover { background: var(--line-strong); color: var(--text); }
 .c-sug-address { color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
 /* each look's touch on the message window */

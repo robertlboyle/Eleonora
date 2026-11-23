@@ -319,6 +319,8 @@ const COLUMN_CATALOG = {
   subject: { title: "Subject", width: "1fr" },
   preview: { title: "Preview (first words)", width: "minmax(120px, 30%)", text: (r) => r.snippet },
   folders: { title: "Folders", width: "minmax(100px, 16%)", text: (r) => [...new Set((r.labels || []).map((l) => l[1]))].join(", ") },
+  // where each message is: its account and folder path (shown by itself in search results)
+  mailbox: { title: "Mailbox (account and folder)", head: "Mailbox", width: "minmax(140px, 20%)", text: (r) => mailboxOf(r) },
   account: { title: "Account", width: "minmax(100px, 14%)", text: (r) => [...new Set((r.labels || []).map((l) => state.folders.find((f) => f.id === l[0])?.account).filter(Boolean))].join(", ") },
   list: { title: "Mailing list", width: "minmax(100px, 14%)", text: (r) => r.list_id || "" },
   msgid: { title: "Message-ID", width: "minmax(120px, 18%)", text: (r) => r.message_id },
@@ -336,15 +338,41 @@ function autoCheck() {
   return state.list?.kind === "search" && !ownColumns().some(([k]) => k === "check");
 }
 
-/** The columns shown: the look's, with the check boxes first in search results. */
+/** Whether the list shown gets the Mailbox column by itself (search results without the
+ *  Folders column). */
+function autoFolders() {
+  return state.list?.kind === "search" && !ownColumns().some(([k]) => k === "mailbox" || k === "folders");
+}
+
+/** A message's mailboxes: "account › folder" for each place it's in (the account left out
+ *  when the library has only one), the Online Archive's folders shown as the mailbox's own. */
+function mailboxOf(r) {
+  const accounts = new Set(state.folders.map((f) => f.account_id));
+  const places = (r.labels || []).map(([id, name]) => {
+    const f = state.folders.find((x) => x.id === id);
+    if (!f) return name;
+    const path = shownPath(f.path) || f.path;
+    return accounts.size > 1 && f.account ? `${f.account} › ${path}` : path;
+  });
+  return [...new Set(places)].join(", ");
+}
+
+/** The columns shown: the look's, with the check boxes first and the mailbox (before the date)
+ *  in search results. */
 function listColumns() {
-  const own = ownColumns();
-  return autoCheck() ? [["check", COLUMN_CATALOG.check.width], ...own] : own;
+  let columns = ownColumns();
+  if (autoFolders()) {
+    const at = columns.findIndex(([k]) => k === "date");
+    const mailbox = ["mailbox", COLUMN_CATALOG.mailbox.width];
+    columns = at < 0 ? [...columns, mailbox] : [...columns.slice(0, at), mailbox, ...columns.slice(at)];
+  }
+  return autoCheck() ? [["check", COLUMN_CATALOG.check.width], ...columns] : columns;
 }
 
 function saveColumns(columns) {
   // (check boxes the search results showed by themselves aren't kept for every list)
   if (autoCheck()) columns = columns.filter(([k]) => k !== "check");
+  if (autoFolders()) columns = columns.filter(([k]) => k !== "mailbox");
   store.set(`columns:${state.skin}`, columns);
   headerCache.clear();
   applySkin();
@@ -846,7 +874,7 @@ function labelList() {
 }
 
 /** One sidebar line. `view`: what a click opens (none: the line only opens and closes). */
-function sideItem({ key, depth, name, iconName, count, unread, tip, children, view, cls, scope }) {
+function sideItem({ key, depth, name, iconName, count, unread, tip, children, view, cls, scope, pin }) {
   const open = state.open.has(key);
   const item = el("div", `folder${cls ? " " + cls : ""}`);
   item.style.setProperty("--depth", depth);
@@ -878,6 +906,7 @@ function sideItem({ key, depth, name, iconName, count, unread, tip, children, vi
   }
   item.append(twist, icon(iconName));
   if (scope) item.append(searchToggle(scope, name));
+  if (pin) item.append(pinToggle(pin, name));
   item.append(el("span", "f-name", name), count_);
   item.title = tip || name;
   $("folders").append(item);
@@ -916,6 +945,76 @@ function fitCountsSoon() {
 }
 new ResizeObserver(fitCountsSoon).observe($("folders"));
 new MutationObserver(fitCountsSoon).observe($("folders"), { childList: true });
+
+// ------------------------------------------------------------------ mailboxes shown at the top
+
+/** Mailboxes shown at the top. Kept as each
+ *  folder's account address and path (setting `pinned-folders`), so they carry to the other
+ *  computers and survive a library rebuilt. */
+state.pinned = [];
+const PIN_SVG = `<svg viewBox="0 0 16 16" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 13.5V2.8"/><path d="M3.4 7.2L8 2.6l4.6 4.6"/></svg>`;
+const pinKey = (address, path) => `${(address || "").toLowerCase()}|${path}`;
+function pinned(address, path) {
+  return state.pinned.some((p) => pinKey(p.address, p.path) === pinKey(address, path));
+}
+
+/** A folder row's up arrow: a click shows it at the top, or takes it away from there. */
+function pinToggle(pin, name) {
+  const on = pinned(pin.address, pin.path);
+  const b = el("button", `f-pin${on ? " on" : ""}`);
+  b.type = "button";
+  b.innerHTML = PIN_SVG;
+  b.title = on ? `${name} is shown at the top, below All Mail. Click to take it away from there.` : `Show ${name} at the top, below All Mail`;
+  b.setAttribute("aria-label", `${name}: ${on ? "shown at the top" : "not shown at the top"}`);
+  b.setAttribute("aria-pressed", String(on));
+  for (const ev of ["mousedown", "dblclick"]) b.addEventListener(ev, (e) => e.stopPropagation());
+  b.addEventListener("click", (e) => {
+    e.stopPropagation();
+    setPinned(pin.address, pin.path, !on, name);
+  });
+  return b;
+}
+
+async function setPinned(address, path, on, name) {
+  const key = pinKey(address, path);
+  state.pinned = state.pinned.filter((p) => pinKey(p.address, p.path) !== key);
+  if (on) state.pinned.push({ address, path });
+  try { await invoke("set_setting", { key: "pinned-folders", value: JSON.stringify(state.pinned) }); }
+  catch (err) { showError("Showing it at the top", err); }
+  renderSidebar();
+  status(on ? `${name} is shown at the top, below All Mail.` : `${name} isn't shown at the top any more.`);
+}
+
+async function loadPinned() {
+  try { state.pinned = JSON.parse((await invoke("setting", { key: "pinned-folders" })) || "[]"); } catch { state.pinned = []; }
+  if (!Array.isArray(state.pinned)) state.pinned = [];
+  renderSidebar();
+}
+
+/** The pinned mailboxes, each found in its account's tree: rows just below All Mail. */
+function renderPinned() {
+  const rows = [];
+  for (const p of state.pinned) {
+    const a = (state.accounts?.accounts || []).find((x) => (x.address || "").toLowerCase() === (p.address || "").toLowerCase());
+    if (!a) continue;
+    let node = folderTree(a);
+    for (const part of p.path.split("/")) node = node?.children.get(part);
+    if (!node?.folders.length) continue;
+    rows.push({ a, node });
+  }
+  // the folder's name, with its account's when two shown have the same name
+  const names = rows.map(({ node }) => node.name.toLowerCase());
+  for (const { a, node } of rows) {
+    const twice = names.filter((n) => n === node.name.toLowerCase()).length > 1;
+    sideItem({
+      key: `pin:${node.key}`, depth: 0, name: twice ? `${node.name} (${a.shown})` : node.name, iconName: folderIcon(node.name, false),
+      count: node.messages, unread: node.unread, cls: "pinned",
+      pin: { address: a.address, path: node.path },
+      tip: `${a.shown} › ${node.path}\n${number.format(node.messages)} messages (shown at the top: the up arrow takes it away)`,
+      view: { kind: "folder", folders: node.folders, title: `${a.shown}: ${node.path}` },
+    });
+  }
+}
 
 // ------------------------------------------------------------------ which mailboxes search looks in
 
@@ -1045,6 +1144,8 @@ function renderSidebar() {
     view: { kind: "filtered", folders: [], title: "All Mail - Filtered" },
   });
   sideItem({ key: "all", depth: 0, name: "All Mail", iconName: "layer-group", count: total, cls: "all", tip: `Every message in every account, once: ${number.format(total)}`, view: { kind: "all", folders: [], title: "All Mail" } });
+  // the mailboxes shown at the top, just below All Mail
+  renderPinned();
 
   if (state.organize === "labels") {
     for (const label of labelList()) {
@@ -1131,6 +1232,7 @@ function renderAccount(a, depth, withViews) {
           key: child.key, depth, name: child.name, iconName: folderIcon(child.name, childOpen && child.children.size),
           count: shownCount, unread: shownUnread, children: child.children.size > 0,
           scope: child.folders.length ? { keys: child.folders.map((f) => `folder:${f}`), searched: !child.folders.every((f) => state.searchExcluded.has(f)) } : null,
+          pin: child.folders.length && a.address ? { address: a.address, path: child.path } : null,
           tip: `${a.shown} › ${child.key.slice(child.key.indexOf("/") + 1)}\n${number.format(child.messages)} messages here, ${number.format(child.total)} with the folders inside`,
           view: child.folders.length ? { kind: "folder", folders: child.folders, title: `${a.shown}: ${child.path}` } : null,
         });
@@ -1206,6 +1308,11 @@ $("folders").addEventListener("contextmenu", async (e) => {
     const account = Number(fm[1]);
     const path = fm[2] || "";
     items.push([path ? "New Mailbox Inside…" : "New Mailbox…", () => newMailboxIn(account, path)]);
+    const whole = !path && state.accounts?.accounts.find((x) => x.id === account);
+    if (whole && whole.kind !== "graph-shared" && whole.kind !== "dav") {
+      if (whole.kind === "imap" || whole.kind === "pop3") items.push(["Account Settings…", () => openAccount(whole.address)]);
+      items.push(["Remove Account…", () => removeAccount(whole)]);
+    }
     const own = path && state.folders.find((f) => f.account_id === account && f.path === path);
     if (own && !specialFolder(path)) {
       items.push(["Rename…", () => renameMailbox(own, key)]);
@@ -1276,6 +1383,29 @@ async function deleteMailbox(f, key) {
     if (state.list?.key === key) openView(to ? `#${f.account_id}/${to}` : "filtered");
     status(to ? `${f.path} is now in ${to}${serverNote(f.account_id)}.` : `${f.path} removed (it was empty, in the Trash).`);
   } catch (err) { showError("Deleting the mailbox", err); }
+}
+
+/** Takes an account out of Eleonora, after asking; the download removes its copies in the
+ *  background. Nothing changes on the server. (Shared mailboxes: their own list.) */
+async function removeAccount(a) {
+  if (a.kind === "graph-shared") return sharedTick({ address: a.address }, { checked: false });
+  const name = a.address || a.name;
+  const n = a.messages || 0;
+  const server = { imap: "the IMAP server", pop3: "the POP3 server", graph: "Microsoft's server", gmail: "Google's server" }[a.kind];
+  const forgets = a.kind === "imap" || a.kind === "pop3"
+    ? " Its server settings and saved passwords are forgotten on this computer."
+    : a.kind === "graph" || a.kind === "gmail" ? " This computer is signed out of it." : "";
+  const text = `It leaves the sidebar now, and ${n ? `the copies of its ${number.format(n)} message${n === 1 ? "" : "s"}` : "its mail"} on this computer ${n === 1 ? "is" : "are"} removed in the background (mail that's also in another of your accounts stays there).${forgets} `
+    + (server ? `Nothing changes on ${server}: add the account again any time to download its mail again.` : "This account's mail exists only on this computer (imported files): it's gone for good unless you import it again or restore a backup.");
+  if (!(await askYesNo(`Remove ${name} from Eleonora?`, text, "Remove it"))) return;
+  try {
+    await invoke("account_remove", { account: a.id });
+    status(`${name} is being removed from Eleonora; Activity shows how far it is.${server ? ` Its mail stays on ${server}.` : ""}`);
+  } catch (err) { showError("Removing the account", err); return; }
+  if (state.list?.key?.startsWith(`#${a.id}`)) openView("filtered");
+  await loadAccounts();
+  renderSidebar();
+  if ($("prefs").open) openPrefs();
 }
 
 /** A shared mailbox made active or inactive. */
@@ -2774,11 +2904,14 @@ function renderFromTools(m) {
 function renderMessage() {
   const m = current;
   // a fraud (phishing): said plainly; its links and pictures are off and can't be turned on
+  // a draft in a Drafts folder (written here, in Outlook, or on the phone): written on from here
+  $("m-draft").hidden = !m.draft;
   $("m-fraud").hidden = !m.warning;
   $("m-fraud").querySelector("span").textContent = m.warning || "";
   $("message-empty").hidden = true;
   $("message").hidden = false;
   $("m-subject").textContent = m.subject || "(no subject)";
+  $("m-subject").title = m.original_subject != null ? `Originally: ${m.original_subject || "(no subject)"}` : "";
   $("m-from").textContent = people(m.from) || "(no sender)";
   renderFromTools(m);
   $("m-to").textContent = people(m.to);
@@ -3372,6 +3505,12 @@ function openPrefs(page) {
   invoke("setting", { key: "keep-exchange-exports" }).then((v) => { $("p-keep-originals").checked = v !== "off"; }).catch(() => {});
   showKeep();
   showClassicMirror();
+  loadAttachmentFiles();
+  invoke("setting", { key: "edit-subjects" }).then((v) => {
+    $("p-edit-subjects").checked = String(v || "").replace(/"/g, "") === "on";
+    document.body.classList.toggle("edit-subjects", $("p-edit-subjects").checked);
+  }).catch(() => {});
+  fillSpellLanguages($("p-spell-language"));
   invoke("setting", { key: "reply-quoting" }).then((v) => {
     const classic = String(v || "").replace(/"/g, "") === "classic";
     for (const r of document.querySelectorAll('input[name="p-quoting"]')) r.checked = (r.value === "classic") === classic;
@@ -3397,6 +3536,14 @@ function openPrefs(page) {
       change.title = "Servers (incoming and SMTP), user names, passwords";
       change.addEventListener("click", () => openAccount(a.address));
       pics.append(change);
+    }
+    // any account can be removed;
+    // contacts-and-calendars servers have their own list below, shared mailboxes theirs
+    if (a.kind !== "dav") {
+      const remove = el("button", "p-change p-remove", "Remove…");
+      remove.title = "Take this account out of Eleonora on this computer (its mail stays on the server)";
+      remove.addEventListener("click", () => removeAccount(a));
+      pics.append(remove);
     }
     // how often it's checked for new mail, account by account; accounts made from files have
     // no server to check
@@ -3450,9 +3597,14 @@ function openPrefs(page) {
     }
   }).catch(() => {});
   invoke("setting", { key: "completion" }).then((json) => {
-    const c = Object.assign({ sent: true, received: true }, JSON.parse(json || "{}"));
+    const saved = JSON.parse(json || "{}");
+    const c = Object.assign({ sent: true, received: false, days: 730 }, saved);
+    // (saved before the period existed: people who only wrote to you were suggested by default)
+    if (saved.days === undefined) c.received = false;
     $("p-comp-sent").checked = c.sent;
     $("p-comp-received").checked = c.received;
+    $("p-comp-days").value = String(c.days);
+    $("p-comp-days").dataset.was = String(c.days);
   }).catch(() => {});
   for (const r of document.querySelectorAll('input[name="p-pic-keep"]')) r.checked = r.value === pictures.keep;
   renderSafeSenders();
@@ -3553,7 +3705,12 @@ async function savePrefs() {
   pictures.keep = document.querySelector('input[name="p-pic-keep"]:checked')?.value || "fetch";
   try { await savePictureSettings(); } catch (err) { showError("Saving the picture settings", err); }
   try {
-    await invoke("set_setting", { key: "completion", value: JSON.stringify({ sent: $("p-comp-sent").checked, received: $("p-comp-received").checked }) });
+    await invoke("set_setting", { key: "completion", value: JSON.stringify({ sent: $("p-comp-sent").checked, received: $("p-comp-received").checked, days: Number($("p-comp-days").value) }) });
+    // a longer period: the people from the older mail are added now (in the background)
+    if ($("p-comp-days").value !== $("p-comp-days").dataset.was) {
+      $("p-comp-days").dataset.was = $("p-comp-days").value;
+      invoke("rebuild_contacts").catch(() => {});
+    }
   } catch (err) { showError("Saving the completion settings", err); }
   for (const input of $("p-accounts").querySelectorAll("input")) {
     const a = state.accounts.accounts.find((x) => String(x.id) === input.dataset.id);
@@ -3968,7 +4125,7 @@ function accountConfig() {
     smtp_username: $("a-smtp-username").value.trim(),
     smtp_auth: $("a-smtp-auth").checked,
     server_writes: $("a-writes").checked,
-    pop_delete_after_days: $("a-pop-now").checked ? 0 : $("a-pop-days").value === "" ? null : Number($("a-pop-days").value),
+    pop_delete_after_days: $("a-pop-now").checked ? 0 : $("a-pop-never").checked || $("a-pop-days").value === "" ? null : Number($("a-pop-days").value),
     pop_skip_over_mb: $("a-pop-mb").value === "" ? null : Number($("a-pop-mb").value),
   };
 }
@@ -3998,14 +4155,25 @@ function guessServers() {
   $("a-hint").textContent = preset?.hint || defaultHint();
 }
 
-// POP3: "delete as soon as it's downloaded" = 0 days; the days box waits while it's ticked
-function popNowChanged() {
-  const now = $("a-pop-now").checked;
-  $("a-pop-days").disabled = now;
-  if (now) $("a-pop-days").value = "0";
-  else if ($("a-pop-days").value === "0") $("a-pop-days").value = "";
+// POP3: "Never delete" = no days, "delete as soon as it's downloaded" = 0 days; either one sets
+// the days box and grays it out until it's unticked (the two exclude each other). Unticked with
+// no number left in the box, it offers 30 days, selected to type over.
+function popNowChanged(e) {
+  const days = $("a-pop-days");
+  if (e?.target === $("a-pop-now") && $("a-pop-now").checked) $("a-pop-never").checked = false;
+  if (e?.target === $("a-pop-never") && $("a-pop-never").checked) $("a-pop-now").checked = false;
+  const now = $("a-pop-now").checked, never = $("a-pop-never").checked;
+  days.disabled = now || never;
+  if (now) days.value = "0";
+  else if (never) days.value = "";
+  else if (e && (days.value === "" || days.value === "0")) {
+    days.value = "30";
+    days.focus();
+    days.select();
+  }
 }
 $("a-pop-now").addEventListener("change", popNowChanged);
+$("a-pop-never").addEventListener("change", popNowChanged);
 
 function showProtocol() {
   const pop = protocol() === "pop3";
@@ -4050,6 +4218,9 @@ async function checkSignIns() {
   if (password) openAccount(password.address);
 }
 
+/** The protocol of the account being changed (null: a new account): a switch asks first. */
+let editingProtocol = null;
+
 async function openAccount(address) {
   editingImap = address || null;
   addressHost = null;
@@ -4069,9 +4240,10 @@ async function openAccount(address) {
   $("a-name").value = c.name;
   for (const r of document.querySelectorAll('input[name="a-protocol"]')) {
     r.checked = r.value === (c.protocol || "imap");
-    // (an account stays IMAP or POP3: they'd be different folders)
-    r.disabled = !!have;
+    // (IMAP and POP3 switch in place: the rest of the settings are the same)
+    r.disabled = false;
   }
+  editingProtocol = have ? (c.protocol || "imap") : null;
   showProtocol();
   $("a-server").value = c.server;
   $("a-security").value = c.security || "tls";
@@ -4086,6 +4258,7 @@ async function openAccount(address) {
   $("a-writes").checked = c.server_writes !== false;
   $("a-pop-days").value = c.pop_delete_after_days ?? "";
   $("a-pop-now").checked = c.pop_delete_after_days === 0;
+  $("a-pop-never").checked = c.pop_delete_after_days == null;
   popNowChanged();
   $("a-pop-mb").value = c.pop_skip_over_mb ?? "";
   $("a-tls-level").value = c.tls_level || "high";
@@ -4131,8 +4304,21 @@ $("a-port").addEventListener("input", () => { portTouched = !!$("a-port").value;
 $("a-smtp-port").addEventListener("input", () => { smtpPortTouched = !!$("a-smtp-port").value; });
 for (const r of document.querySelectorAll('input[name="a-protocol"]')) {
   r.addEventListener("change", () => {
+    const now = protocol();
+    const before = now === "pop3" ? "imap" : "pop3";
+    // A port or server that is the other protocol's usual one follows the switch, even on a saved
+    // account (an account switched to POP3 that kept IMAP's 993 talked POP3 to the IMAP server);
+    // one the user typed for themselves stays.
+    const port = Number($("a-port").value);
+    if (!portTouched || Object.values(DEFAULT_PORTS[before]).includes(port)) {
+      $("a-port").value = DEFAULT_PORTS[now][$("a-security").value];
+    }
+    const server = $("a-server").value.trim().toLowerCase();
+    const domain = $("a-address").value.trim().split("@")[1]?.toLowerCase() || "";
+    const preset = SERVER_PRESETS[domain];
+    const otherNames = [preset?.[before], ...(before === "imap" ? ["imap", "imap4"] : ["pop", "pop3"]).map((h) => `${h}.${domain}`)];
+    if (domain && otherNames.filter(Boolean).includes(server)) serverTouched = false;
     showProtocol();
-    if (!portTouched) $("a-port").value = DEFAULT_PORTS[protocol()][$("a-security").value];
     showPorts();
     guessServers();
   });
@@ -4153,7 +4339,7 @@ function showPorts() {
  *  sending: the submission ports), unless the port was set by hand to something unusual. */
 function followPort(select, port, ports, typed) {
   select.addEventListener("change", () => {
-    // (a port typed by hand is the)
+    // (a port typed by hand stays as typed: only the "standard" note beside it changes)
     if (!$(port).value || !typed()) $(port).value = ports()[select.value];
     showPorts();
   });
@@ -4197,11 +4383,21 @@ $("a-save").addEventListener("click", async () => {
   if (!config.address.includes("@")) return accountResult("Type the account's email address.", true);
   if (!config.server) return accountResult("Type the incoming mail server's name.", true);
   if (!editingImap && !password) return accountResult("Type the password (it stays on this computer).", true);
+  const switched = editingImap && editingProtocol && config.protocol !== editingProtocol;
+  if (switched) {
+    const toPop = config.protocol === "pop3";
+    const ok = await askYesNo(`Switch ${config.address} to ${toPop ? "POP3" : "IMAP"}?`,
+      toPop
+        ? "The mail already here stays where it is. From now on Eleonora downloads only the server's Inbox, into this account's Inbox, and changes you make (moves, read marks, deletes) stay on this computer. Changes still waiting for the IMAP server are dropped. Messages already here aren't kept twice."
+        : "The mail already here stays where it is. From now on Eleonora downloads every folder on the server and makes your changes (moves, read marks, deletes) there too. Messages already here aren't kept twice.",
+      `Switch to ${toPop ? "POP3" : "IMAP"}`);
+    if (!ok) return;
+  }
   try {
     await invoke("imap_save", { config, password: password || null, smtpPassword: $("a-smtp-password").value || null });
     $("account-box").close();
     await invoke("check_mail").catch(() => {});
-    status(`${config.address} ${editingImap ? "changed" : "added"}${editingImap ? "." : ": its mail is on the way (Check Mail started)."}`);
+    status(`${config.address} ${switched ? `switched to ${config.protocol === "pop3" ? "POP3" : "IMAP"}: its mail is on the way (Check Mail started).` : editingImap ? "changed." : "added: its mail is on the way (Check Mail started)."}`);
     await askLocalOnlyForNew();
     await loadAccounts();
     renderSidebar();
@@ -4779,16 +4975,24 @@ function needMessage() {
 }
 
 /** Shift or Ctrl held while clicking Reply or Reply to All (a toolbar button, a menu item, or
- *  the message's own button): that reply quotes the other way than Settings ▸ Mail says
- * . Noted on the way down to the button, used once by `compose`. */
+ *  the message's own button): that reply quotes the other way than Settings ▸ Mail says.
+ *  Noted on the way down to the button, used once by `compose`. */
 let swapQuoting = false;
+/** Shift or Ctrl held while clicking Send Again: the message starts with no one on it, to send
+ *  it to other people as a new message. */
+let blankAgain = false;
 document.addEventListener("click", (e) => {
   swapQuoting = !!(e.shiftKey || e.ctrlKey || e.metaKey) && !!e.target.closest?.('[data-act="reply"], [data-act="reply-all"]');
+  blankAgain = !!(e.shiftKey || e.ctrlKey || e.metaKey) && !!e.target.closest?.('[data-act="send-again"]');
 }, true);
+
+$("m-draft-continue").addEventListener("click", () => compose("continue"));
 
 async function compose(mode) {
   const quoting = swapQuoting && (mode === "reply" || mode === "replyAll") ? "swap" : null;
   swapQuoting = false;
+  if (mode === "again" && blankAgain) mode = "againNew";
+  blankAgain = false;
   if (mode === "forward" && selectionCount() > 1) {
     const items = await selectedItems();
     if (items.length > 100 && !(await askYesNo("Forward many messages", `Forward ${number.format(items.length)} messages, each attached to one new message?`, "Forward them"))) return;
@@ -5394,6 +5598,23 @@ function askNewMailbox(title) {
 }
 
 /** Mailbox ▸ New… (classic's) and Transfer ▸ New… (makes it, then moves the selection there). */
+/** The menu's Rename / Delete Mailbox and Remove Account: they act
+ *  on the mailbox (or account) open in the list. */
+function openMailboxDo(what) {
+  const m = /^#(\d+)(?:\/(.+))?$/.exec(state.list?.key || "");
+  const account = m && state.accounts?.accounts.find((x) => x.id === Number(m[1]));
+  if (what === "remove") {
+    if (account && account.kind !== "dav") return removeAccount(account);
+    // (nothing of an account open: Settings ▸ Accounts lists every account with its Remove… button)
+    return openPrefs("accounts");
+  }
+  const path = m?.[2] || "";
+  const f = account && path && !path.startsWith("#") && state.folders.find((x) => x.account_id === account.id && x.path === path);
+  if (!f) { status(`Open the mailbox first (click it in the list of mailboxes on the left), then choose ${what === "rename" ? "Rename" : "Delete"} again.`); return; }
+  if (specialFolder(path)) { status(`${path} is one of the server's own mailboxes: it can't be ${what === "rename" ? "renamed" : "deleted"}.`); return; }
+  return what === "rename" ? renameMailbox(f, state.list.key) : deleteMailbox(f, state.list.key);
+}
+
 async function newMailbox(thenMove) {
   if (thenMove && (!state.list || selectionCount() === 0)) { status("Choose a message first."); return; }
   const made = await askNewMailbox(thenMove ? "Transfer to a New Mailbox" : "New Mailbox");
@@ -5669,7 +5890,7 @@ async function openFilters(newRule) {
     filters.rules.push(newRule);
     filters.at = filters.rules.length - 1;
   }
-  options($("f-imp-account"), state.accounts.accounts.filter((a) => a.address).map((a) => [a.address, `${a.shown} (${a.kind_name})`]),
+  options($("f-imp-account"), [["", "each message's own account"], ...state.accounts.accounts.filter((a) => a.address).map((a) => [a.address, `${a.shown} (${a.kind_name})`])],
     state.accounts.accounts.find((a) => a.kind === "eudora")?.address || "");
   if (!$("f-fields")) {
     const dl = el("datalist");
@@ -5683,6 +5904,11 @@ async function openFilters(newRule) {
   } catch {
     $("f-arriving-on").checked = false;
   }
+  try {
+    $("f-make-mailboxes").checked = await invoke("rules_make_mailboxes");
+  } catch {
+    $("f-make-mailboxes").checked = false;
+  }
   renderRuleList();
   renderEditor();
   if (!$("filters").open) $("filters").showModal();
@@ -5694,6 +5920,17 @@ $("f-arriving-on").addEventListener("change", async () => {
     $("f-report").textContent = $("f-arriving-on").checked
       ? "Rules marked “Mail arrives” now run on new mail as the download brings it in."
       : "Rules no longer run on arriving mail.";
+  } catch (err) {
+    $("f-report").textContent = `Not changed: ${err}`;
+  }
+});
+
+$("f-make-mailboxes").addEventListener("change", async () => {
+  try {
+    await invoke("rules_make_mailboxes_set", { on: $("f-make-mailboxes").checked });
+    $("f-report").textContent = $("f-make-mailboxes").checked
+      ? "A rule now makes a mailbox it names when it isn't there (under its plain name: “Business.fol/Clients” becomes Business/Clients)."
+      : "Rules no longer make mailboxes: a message whose mailbox isn't there stays where it is.";
   } catch (err) {
     $("f-report").textContent = `Not changed: ${err}`;
   }
@@ -6017,6 +6254,127 @@ $("bk-go").addEventListener("click", async () => {
 });
 $("bk-stop").addEventListener("click", () => invoke("job_cancel"));
 $("bk-cancel").addEventListener("click", () => $("backup-box").close());
+
+// ------------------------------------------------------------------ Copy to a Phone
+
+/** File ▸ Copy to a Phone: a QR code the phone scans, then this library streamed to it. */
+async function openPhoneSend() {
+  const box = $("phone-box");
+  const running = await invoke("job_state").catch(() => null);
+  const sending = running?.running && running.kind === "send";
+  $("ph-start").hidden = sending;
+  $("ph-offer").hidden = !sending || !$("ph-qr").firstChild;
+  $("ph-progress").hidden = !sending;
+  $("ph-go").hidden = sending;
+  $("ph-go").disabled = false;
+  box.showModal();
+  if (sending) { followJob("ph", phoneSendEnded); return; }
+  fillPhoneNetworks();
+  try {
+    const s = (await invoke("backup_info")).sizes;
+    $("ph-indexes-label").textContent = `Include the search indexes (${gbText(s.indexes)} more, ${gbText(s.messages + s.database + s.other + s.indexes)} in all; the phone can search at once instead of building them, which takes long on a big library)`;
+  } catch { /* the plain label */ }
+}
+
+/** The networks the phone may reach this computer on; a choice only when there's more than one. */
+async function fillPhoneNetworks() {
+  const sel = $("ph-net");
+  const nets = await invoke("phone_networks").catch(() => []);
+  sel.replaceChildren();
+  if (nets.length > 1) {
+    const all = document.createElement("option");
+    all.value = "";
+    all.textContent = "Every network (the phone uses the first it reaches)";
+    sel.append(all);
+  }
+  for (const n of nets) {
+    const o = document.createElement("option");
+    o.value = n.ip;
+    const device = n.device && n.device !== n.name ? ` (${n.device})` : "";
+    const note = n.phone ? ": the phone's USB tethering (fastest)" : n.usual ? ": usual" : n.direct ? ": cable straight to a phone" : "";
+    o.textContent = `${n.name}${device}: ${n.ip}${note}`;
+    sel.append(o);
+  }
+  $("ph-net-row").hidden = nets.length < 2;
+  const note = $("ph-net-note");
+  note.hidden = nets.length < 2;
+  note.textContent = "This computer is on more than one network. With the phone on a USB cable (USB tethering on Android, Personal Hotspot on an iPhone) or a USB Ethernet cable, choose that one: it's faster and doesn't use the Wi-Fi. An iPhone plugged in also gets the copy over its cable with no network at all.";
+}
+
+function phoneSendEnded() {
+  $("ph-offer").hidden = true;
+  $("ph-qr").replaceChildren();
+  $("ph-go").hidden = false;
+  $("ph-go").textContent = "Show a New Code";
+  $("ph-start").hidden = false;
+}
+
+/** Copy to a Phone on Windows: when the firewall would keep the phone out, offer to open it for
+ *  this copy only. Windows asks once; Eleonora's helper closes it again when the copy ends. */
+async function openFirewallForPhone() {
+  status("Checking whether the firewall lets the phone in…");
+  const state = await invoke("phone_firewall").catch(() => "closed");
+  status("");
+  if (!["closed", "blocked"].includes(state)) return;
+  const yes = await askYesNo(
+    "Open the firewall for this copy?",
+    (state === "blocked"
+      ? "Windows' firewall has a rule blocking Eleonora (made when Windows asked about Eleonora before and the answer was Cancel), so the phone can't reach this computer. "
+      : "Windows' firewall would keep the phone from reaching this computer. ")
+      + "Eleonora can let phones on this network in to Eleonora only, for this copy: Windows asks you to allow the change, and Eleonora closes the firewall again by itself when the copy ends, is stopped, or Eleonora closes."
+      + (state === "blocked" ? " The rule blocking Eleonora is switched off during the copy and back on after it." : ""),
+    "Open It for This Copy",
+    "Not Now",
+  );
+  if (!yes) return;
+  status("Waiting for Windows: allow the change in its permission prompt…");
+  try {
+    await invoke("phone_firewall_open");
+    status("The firewall lets the phone in until this copy ends.");
+  } catch (err) {
+    status("");
+    showError("Opening the firewall", `${err}. The phone may still reach this computer over a USB cable; otherwise Windows' firewall needs to let Eleonora in.`);
+  }
+}
+
+$("ph-go").addEventListener("click", async () => {
+  $("ph-go").disabled = true;
+  await openFirewallForPhone();
+  let offer;
+  try {
+    offer = await invoke("phone_send_start", { indexes: $("ph-indexes").checked, address: $("ph-net").value || null });
+  } catch (err) {
+    $("ph-go").disabled = false;
+    showError("Copy to a Phone", err);
+    return;
+  }
+  // (an SVG made by Eleonora itself, holding only the code)
+  $("ph-qr").innerHTML = offer.qr;
+  $("ph-address").textContent = offer.address;
+  $("ph-code").textContent = offer.code;
+  $("ph-start").hidden = true;
+  $("ph-go").hidden = true;
+  $("ph-offer").hidden = false;
+  followJob("ph", phoneSendEnded);
+});
+
+async function stopPhoneSend() {
+  const j = await invoke("job_state").catch(() => null);
+  if (!j?.running || j.kind !== "send") return true;
+  const sending = j.total > 0;
+  const ok = await askYesNo(sending ? "Stop sending to the phone?" : "Stop waiting for the phone?",
+    sending ? "The phone is part way through: what it has so far is thrown away there, and the code stops working." : "The code stops working: show a new one to try again.",
+    "Stop", "Keep Going");
+  if (ok) await invoke("job_cancel");
+  return ok;
+}
+
+$("ph-stop").addEventListener("click", () => { stopPhoneSend(); });
+$("ph-cancel").addEventListener("click", async () => { if (await stopPhoneSend()) $("phone-box").close(); });
+$("phone-box").addEventListener("cancel", async (e) => {
+  e.preventDefault();
+  if (await stopPhoneSend()) $("phone-box").close();
+});
 
 // ------------------------------------------------------------------ views: which mailboxes
 
@@ -6353,13 +6711,13 @@ const CLASSIC_ICONS = {
   transfer: "transfer", "find-text": "find-text", find: "find-messages",
 };
 
-/** Classic Eudora 7.1's toolbar, in its order (mainfrm.cpp's buttons[]); "|" = a gap. The
- *  Address Book button comes with the contacts phase. */
+/** Classic Eudora 7.1's toolbar, in its order (mainfrm.cpp's buttons[]); "|" = a gap, plus Send
+ *  Again after Forward. The Address Book button comes with the contacts phase. */
 const CLASSIC_TOOLBAR = [
   ["delete", "Delete (Ctrl+D)"], "|",
   ["mailbox-in", "In (Ctrl+1)"], ["outbox", "Out (Ctrl+0)"], "|",
   ["check", "Check Mail (Ctrl+M)"], "|",
-  ["new", "New Message (Ctrl+N)"], ["reply", "Reply (Ctrl+R)"], ["reply-all", "Reply to All (Ctrl+Shift+R)"], ["forward", "Forward"], "|",
+  ["new", "New Message (Ctrl+N)"], ["reply", "Reply (Ctrl+R)"], ["reply-all", "Reply to All (Ctrl+Shift+R)"], ["forward", "Forward"], ["send-again", "Send Again"], "|",
   ["previous", "Previous Message"], ["next", "Next Message"], "|",
   ["attach", "Attach File (Ctrl+H)"], "|",
   ["find", "Find Messages (Ctrl+F)"], "|",
@@ -6488,7 +6846,7 @@ function printMessage() {
   frame.tabIndex = -1;
   frame.setAttribute("sandbox", "allow-same-origin allow-modals");
   frame.style.cssText = "position: fixed; width: 0; height: 0; border: 0; left: -9999px";
-  frame.srcdoc = m.html ? sandboxed(m.html) : `<!doctype html><meta charset="utf-8"><pre style="white-space: pre-wrap; font: 13px 'Segoe UI', sans-serif">${esc(m.text || "")}</pre>`;
+  frame.srcdoc = m.html ? sandboxed(m.html) : `<!doctype html><meta charset="utf-8"><style>body{cursor:${IBEAM}}</style><pre style="white-space: pre-wrap; font: 13px 'Segoe UI', sans-serif">${esc(m.text || "")}</pre>`;
   frame.addEventListener("load", () => {
     const doc = frame.contentDocument;
     if (!doc?.body) return;
@@ -6524,6 +6882,343 @@ for (const b of document.querySelectorAll("[data-browse]")) {
   });
 }
 
+// ------------------------------------------------------------------ address suggestions
+
+/** Settings ▸ General ▸ Address completion ▸ Edit the List. */
+const completionList = { timer: 0 };
+
+async function openCompletionList() {
+  $("cl-find").value = "";
+  $("completion-box").showModal();
+  await renderCompletionList();
+  $("cl-find").focus();
+}
+
+async function renderCompletionList() {
+  let r, banned;
+  try {
+    [r, banned] = await Promise.all([invoke("completion_list", { query: $("cl-find").value, limit: 500 }), invoke("completion_banned")]);
+  } catch (err) { showError("Reading the suggestions", err); return; }
+  $("cl-count").textContent = r.total > r.people.length
+    ? `${number.format(r.people.length)} of ${number.format(r.total)} shown: find to narrow it`
+    : `${number.format(r.total)} ${r.total === 1 ? "person" : "people"}`;
+  const list = $("cl-list");
+  list.replaceChildren(...r.people.map((p) => {
+    const row = el("div", "cl-row");
+    row.setAttribute("role", "listitem");
+    const name = el("input");
+    name.type = "text";
+    name.value = p.name;
+    name.placeholder = "(no name)";
+    name.setAttribute("aria-label", `Name suggested for ${p.address}`);
+    name.addEventListener("change", async () => {
+      try { await invoke("completion_set", { address: p.address, name: name.value }); status(`${p.address} is suggested as “${name.value || p.address}”.`); }
+      catch (err) { showError("Changing the name", err); }
+    });
+    const when = p.last ? new Date(p.last * 1000).toLocaleDateString() : "";
+    const remove = el("button", "", "×");
+    remove.title = `Don't suggest ${p.address} again`;
+    remove.setAttribute("aria-label", `Don't suggest ${p.address} again`);
+    remove.addEventListener("click", async () => {
+      try { await invoke("completion_ban", { address: p.address }); await renderCompletionList(); }
+      catch (err) { showError("Taking it out", err); }
+    });
+    row.append(name, el("span", "cl-addr", p.address), el("span", "cl-when", `${p.sent ? `written to ${number.format(p.sent)}×` : "never written to"}${when ? `, ${when}` : ""}`), remove);
+    return row;
+  }));
+  if (!r.people.length) list.append(el("p", "p-note", $("cl-find").value ? "No one matches." : "No one yet: everyone you write to is added."));
+  const out = $("cl-banned");
+  out.replaceChildren(...banned.map((a) => {
+    const row = el("div", "cl-row");
+    row.setAttribute("role", "listitem");
+    const back = el("button", "", "Allow Again");
+    back.setAttribute("aria-label", `Allow ${a} in the suggestions again`);
+    back.addEventListener("click", async () => {
+      try { await invoke("completion_unban", { address: a }); await renderCompletionList(); }
+      catch (err) { showError("Allowing it again", err); }
+    });
+    row.append(el("span", "cl-addr", a), back);
+    return row;
+  }));
+  if (!banned.length) out.append(el("p", "p-note", "None: × beside a suggestion (or Shift+Delete) puts an address here."));
+}
+
+$("p-comp-edit").addEventListener("click", () => openCompletionList());
+$("cl-find").addEventListener("input", () => { clearTimeout(completionList.timer); completionList.timer = setTimeout(renderCompletionList, 200); });
+$("cl-add").addEventListener("click", async () => {
+  const address = $("cl-new-address").value.trim();
+  if (!address.includes("@")) { status("Type the address to add."); $("cl-new-address").focus(); return; }
+  try {
+    await invoke("completion_set", { address, name: $("cl-new-name").value });
+    $("cl-new-name").value = $("cl-new-address").value = "";
+    $("cl-find").value = address;
+    await renderCompletionList();
+  } catch (err) { showError("Adding them", err); }
+});
+$("cl-close").addEventListener("click", () => $("completion-box").close());
+
+// ------------------------------------------------------------------ Import from Classic Eudora
+
+/** One window for everything in a classic Eudora folder, each part ticked or not: mailboxes one by one, personalities as accounts, filters, nicknames, signatures,
+ *  labels. A job (the window holds its download while the mail comes in). */
+const classicSettings = { read: null };
+
+function openClassicSettings(path = "") {
+  classicSettings.read = null;
+  $("cs-found").hidden = true;
+  $("cs-progress").hidden = true;
+  $("cs-go").disabled = true;
+  $("cs-note").textContent = "";
+  if (path) $("cs-path").value = path;
+  $("classic-settings-box").showModal();
+  if (path) return readClassicSettings();
+  $("cs-path").focus();
+}
+
+function csMailCount() {
+  const ticks = [...$("cs-mailboxes").querySelectorAll("input[type=checkbox]")];
+  const on = ticks.filter((t) => t.checked);
+  const bytes = on.reduce((n, t) => n + Number(t.dataset.bytes || 0), 0);
+  $("cs-mail-count").textContent = `${on.length} of ${ticks.length} mailboxes, ${bigSize(bytes)}`;
+  $("cs-mail").checked = on.length > 0;
+}
+
+async function readClassicSettings() {
+  const path = $("cs-path").value.trim();
+  if (!path) { $("cs-note").textContent = "Choose classic Eudora's folder first."; return; }
+  const done = working($("cs-note"), "Reading classic Eudora's folder…");
+  let s;
+  try {
+    s = await invoke("classic_settings_read", { path });
+  } catch (err) {
+    done();
+    $("cs-note").textContent = `Couldn't read it: ${err}`;
+    return;
+  }
+  done();
+  classicSettings.read = s;
+  // mail: every mailbox, ticked
+  const boxes = $("cs-mailboxes");
+  boxes.replaceChildren();
+  for (const m of s.mailboxes) {
+    const label = el("label", "p-row");
+    const tick = el("input");
+    tick.type = "checkbox";
+    tick.checked = true;
+    tick.dataset.folder = m.folder;
+    tick.dataset.bytes = m.bytes;
+    tick.addEventListener("change", csMailCount);
+    label.append(tick, ` ${m.shown}`, el("span", "p-note", ` ${bigSize(m.bytes)}${m.folder && m.folder !== m.shown ? ` (${m.folder})` : ""}`));
+    boxes.append(label);
+  }
+  if (!s.mailboxes.length) boxes.append(el("p", "p-note", "No mailboxes in this folder."));
+  $("cs-mail-title").textContent = `Mail (${s.mailboxes.length} mailboxes)`;
+  csMailCount();
+  $("cs-mail").disabled = !s.mailboxes.length;
+  $("cs-attach-label").textContent = `Attachments and pictures in the Attach and Embedded folders (${number.format(s.attachment_files)} files)`;
+  $("cs-attach").checked = s.attachment_files > 0;
+  // personalities
+  const list = $("cs-accounts");
+  list.replaceChildren();
+  for (const p of s.personalities) {
+    const c = p.config;
+    const row = el("div", "cs-account");
+    const label = el("label", "p-row");
+    const tick = el("input");
+    tick.type = "checkbox";
+    tick.checked = !p.exists;
+    tick.disabled = p.exists;
+    tick.dataset.address = p.address;
+    const kind = c.protocol === "pop3" ? "POP3" : "IMAP";
+    label.append(tick, ` ${p.persona === "Dominant" ? "Main personality" : p.persona}: ${p.address} (${kind}, ${c.server || "no server"}${c.server ? `:${c.port}` : ""}${p.exists ? "; already in Eleonora, left as it is" : ""})`);
+    row.append(label);
+    if (!p.exists) {
+      const pw = el("input");
+      pw.type = "password";
+      pw.autocomplete = "off";
+      pw.placeholder = "password";
+      pw.dataset.password = p.address;
+      pw.setAttribute("aria-label", `Password for ${p.address}`);
+      row.append(pw);
+    }
+    for (const n of p.notes) row.append(el("div", "p-note", n));
+    list.append(row);
+  }
+  if (!s.personalities.length) list.append(el("p", "p-note", "No personalities with an email address in eudora.ini."));
+  $("cs-check-label").textContent = s.check_minutes > 0
+    ? `Check for mail as often as classic Eudora did (every ${s.check_minutes} minutes)`
+    : "Check for mail as often as classic Eudora did (it checked only when asked: Eleonora's usual 5 minutes stays)";
+  $("cs-check").checked = s.check_minutes > 0;
+  // filters
+  $("cs-filters-title").textContent = `Filters (${number.format(s.filters)} in Filters.pce)`;
+  $("cs-filters").checked = s.filters > 0;
+  $("cs-filters").disabled = s.filters === 0;
+  options($("cs-filters-into"), [["", "each message's own account (each personality's mail in its own mailboxes)"],
+    ...s.personalities.map((p) => [p.address, p.address])], "");
+  // nicknames
+  $("cs-nicks-title").textContent = `Nicknames (${number.format(s.nicknames)})`;
+  $("cs-nicks").checked = s.nicknames > 0;
+  $("cs-nicks").disabled = s.nicknames === 0;
+  const { targets } = await contactTargets();
+  options($("cs-nicks-into"), [["", "the main personality (on this computer)"],
+    ...targets.map((t) => [String(t.account), `${t.address} (${t.service})`])], "");
+  // other settings
+  $("cs-sigs-label").textContent = s.signatures.length ? `Signatures (${s.signatures.join(", ")})` : "Signatures (none in Sigs)";
+  $("cs-sigs").checked = s.signatures.length > 0;
+  $("cs-sigs").disabled = !s.signatures.length;
+  $("cs-labels-label").textContent = s.labels.length ? `Label names and colors (${s.labels.map((l) => l.name).join(", ")})` : "Label names and colors (classic's own seven)";
+  $("cs-labels").checked = s.labels.length > 0;
+  $("cs-labels").disabled = !s.labels.length;
+  // what's missing or can't be read: said here, and those parts are simply left out
+  const left = [...s.missing];
+  if (s.stationery) left.push(`${number.format(s.stationery)} stationery files aren't brought in (Eleonora has no stationery; a filter that replies with one still reads it from classic's folder).`);
+  const leftBox = $("cs-left");
+  leftBox.replaceChildren();
+  if (left.length) {
+    leftBox.append(el("div", "", "Won't be imported:"));
+    const ul = el("ul");
+    for (const l of left) ul.append(el("li", "", l));
+    leftBox.append(ul);
+  }
+  $("cs-found").hidden = false;
+  $("cs-go").disabled = false;
+  $("cs-note").textContent = `Found ${s.mailboxes.length} mailboxes, ${s.personalities.length} ${s.personalities.length === 1 ? "personality" : "personalities"}, ${number.format(s.filters)} filters, and ${number.format(s.nicknames)} nicknames. Untick anything you don't want, then Import.`;
+}
+
+$("p-classic-settings").addEventListener("click", () => openClassicSettings());
+$("im-classic-settings").addEventListener("click", (e) => { e.preventDefault(); const p = $("im-paths").value.split("|")[0].trim(); $("import-box").close(); openClassicSettings(p); });
+$("cs-read").addEventListener("click", () => readClassicSettings());
+$("cs-path").addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); readClassicSettings(); } });
+$("cs-all").addEventListener("click", () => { for (const t of $("cs-mailboxes").querySelectorAll("input")) t.checked = true; csMailCount(); });
+$("cs-none").addEventListener("click", () => { for (const t of $("cs-mailboxes").querySelectorAll("input")) t.checked = false; csMailCount(); });
+$("cs-mail").addEventListener("change", () => {
+  for (const t of $("cs-mailboxes").querySelectorAll("input")) t.checked = $("cs-mail").checked;
+  csMailCount();
+});
+$("cs-cancel").addEventListener("click", () => $("classic-settings-box").close());
+$("cs-stop").addEventListener("click", () => invoke("job_cancel"));
+$("cs-go").addEventListener("click", async () => {
+  const s = classicSettings.read;
+  if (!s) return;
+  const accounts = [...$("cs-accounts").querySelectorAll("input[type=checkbox]:checked:not(:disabled)")].map((t) => ({
+    address: t.dataset.address,
+    password: $("cs-accounts").querySelector(`input[data-password="${CSS.escape(t.dataset.address)}"]`)?.value || null,
+  }));
+  const ticks = [...$("cs-mailboxes").querySelectorAll("input[type=checkbox]")];
+  const chosen = ticks.filter((t) => t.checked).map((t) => t.dataset.folder);
+  const into = $("cs-nicks-into").value;
+  const choice = {
+    accounts,
+    leave_on_server: $("cs-leave").checked,
+    check_every: $("cs-check").checked,
+    filters: $("cs-filters").checked,
+    filters_into: $("cs-filters-into").value || null,
+    replace_rules: $("cs-replace").checked,
+    make_mailboxes: $("cs-make").checked,
+    run_on_arrival: $("cs-arrival").checked,
+    nicknames: $("cs-nicks").checked,
+    nicknames_into: into ? Number(into) : null,
+    mail: chosen.length > 0,
+    mailboxes: chosen.length === ticks.length ? null : chosen,
+    mail_into_personality: $("cs-mail-into").value === "personality",
+    marks: $("cs-marks").checked,
+    attachments: $("cs-attach").checked,
+    signatures: $("cs-sigs").checked,
+    labels: $("cs-labels").checked,
+  };
+  if (choice.replace_rules && choice.filters && !(await askYesNo("Replace your rules?", "The rules already in Eleonora are replaced by classic Eudora's filters.", "Replace Them", "Cancel"))) return;
+  $("cs-note").textContent = "";
+  await workLikeClassic();
+  try {
+    await invoke("classic_import", { path: $("cs-path").value.trim(), choice });
+    followJob("cs", async (j) => {
+      if (!j.failed && /The mail waits for your answer/.test(j.result || "")) {
+        const merge = await ask({
+          title: "That address has an account already",
+          text: `${(j.result || "").replace(/^.*The mail waits for your answer: /, "")}\n\nAdd classic Eudora's mail to it, or keep it as an account of its own?`,
+          buttons: [{ label: "Keep It Apart", value: false }, { label: "Add to It", value: true, primary: true }],
+        });
+        if (merge != null) {
+          // only the mail (and its marks and attachments) again: the settings are done
+          const mailOnly = { ...choice, accounts: [], filters: false, nicknames: false, signatures: false, labels: false, check_every: false, merge_account: merge };
+          try { await invoke("classic_import", { path: $("cs-path").value.trim(), choice: mailOnly }); followJob("cs", () => refresh(true)); } catch (err) { showError("Importing", err); }
+        }
+      }
+      if (j.failed) {
+        if (/already has an account|merge/i.test(j.result || "")) {
+          const merge = await ask({
+            title: "That address has an account already",
+            text: `${j.result}\n\nAdd classic Eudora's mail to it, or keep it as an account of its own?`,
+            buttons: [{ label: "Keep It Apart", value: false }, { label: "Add to It", value: true, primary: true }],
+          });
+          if (merge != null) {
+            try { await invoke("classic_import", { path: $("cs-path").value.trim(), choice: { ...choice, accounts: [], merge_account: merge } }); followJob("cs", () => refresh(true)); } catch (err) { showError("Importing", err); }
+          }
+        }
+        return;
+      }
+      if (choice.accounts.length) invoke("check_mail").catch(() => {});
+      await refresh(true);
+      await loadAccounts(true);
+      renderSidebar();
+      if ($("prefs").open) openPrefs();
+    });
+  } catch (err) { showError("Importing", err); }
+});
+
+/** After mail from a classic Eudora folder came in: the rest of it (its personalities, filters,
+ *  nicknames, signatures, labels) is offered, in the Import from Classic Eudora window. */
+async function offerClassicSettings(paths) {
+  const folder = paths.find((p) => !/\.(mbx|mbox|eml|txt)$/i.test(p));
+  if (!folder) return;
+  let s;
+  try { s = await invoke("classic_settings_read", { path: folder }); } catch { return; }
+  if (!s.personalities.length && !s.filters && !s.nicknames && !s.signatures.length) return;
+  const more = await askYesNo(
+    "Bring in classic Eudora's settings too?",
+    `This folder also has ${s.personalities.length} ${s.personalities.length === 1 ? "personality" : "personalities"}, ${number.format(s.filters)} filters, ${number.format(s.nicknames)} nicknames, and ${s.signatures.length} signatures. Choose which to bring in?`,
+    "Choose What to Bring In",
+    "Not Now",
+  );
+  if (!more) return;
+  $("import-box").close();
+  await openClassicSettings(folder);
+  // (the mail just came in)
+  for (const t of $("cs-mailboxes").querySelectorAll("input")) t.checked = false;
+  csMailCount();
+  $("cs-attach").checked = false;
+}
+
+/** Import from Classic Eudora ▸ Work like classic Eudora: each part
+ *  ticked is put in effect as the import starts. */
+async function workLikeClassic() {
+  if (!$("cs-like").checked) return;
+  const done = [];
+  if ($("cs-like-look").checked) {
+    setSkin("eudora-classic");
+    done.push("the Classic Eudora look and keys");
+  }
+  if ($("cs-like-quote").checked) {
+    try { await invoke("set_setting", { key: "reply-quoting", value: "classic" }); done.push("“>” quoting"); }
+    catch (err) { showError("Setting classic quoting", err); }
+  }
+  if ($("cs-like-attach").checked) {
+    try {
+      const now = await invoke("attachment_files");
+      const o = now.options || {};
+      // (classic's own "Delete attachments when emptying Trash", TidyAttach, comes along)
+      const tidy = !!classicSettings.read?.tidy_attach;
+      await invoke("attachment_files_set", { options: { on: true, min_kb: o.min_kb ?? 0, pictures: o.pictures ?? true, programs: o.programs ?? false, folder: "Attach", delete_on_empty: tidy || !!o.delete_on_empty } });
+      done.push("attachments as files in Attach");
+    } catch (err) { showError("Keeping attachments as files", err); }
+  }
+  if (done.length) status(`Working like classic Eudora: ${done.join(", ")}.`);
+}
+for (const id of ["cs-like-look", "cs-like-quote", "cs-like-attach"]) {
+  $(id).addEventListener("change", () => { $("cs-like").checked = ["cs-like-look", "cs-like-quote", "cs-like-attach"].some((x) => $(x).checked); });
+}
+$("cs-like").addEventListener("change", () => { for (const id of ["cs-like-look", "cs-like-quote", "cs-like-attach"]) $(id).checked = $("cs-like").checked; });
+
 function openImport(paths = "") {
   $("im-progress").hidden = true;
   $("im-go").disabled = false;
@@ -6543,7 +7238,11 @@ $("im-go").addEventListener("click", async () => {
       merge: merge === "merge" ? true : merge === "separate" ? false : null,
     });
     followJob("im", async (j) => {
-      if (!j.failed) { await refresh(true); await loadAccounts(true); renderSidebar(); offerClassic(); }
+      if (!j.failed) {
+        await refresh(true); await loadAccounts(true); renderSidebar();
+        await offerClassicSettings(paths);
+        offerClassic();
+      }
       else if (/already has an account|AccountExists|merge/i.test(j.result || "")) $("im-merge").focus();
     });
   } catch (err) { showError("Importing", err); }
@@ -6658,12 +7357,139 @@ async function saveClassicMirror() {
   }
 }
 $("p-classic-on").addEventListener("change", saveClassicMirror);
+
+/** A spelling language's name in the window's language ("en_GB" → "English (United Kingdom)"). */
+function spellLanguageName(code) {
+  try { return new Intl.DisplayNames([navigator.language || "en"], { type: "language" }).of(code.replace(/_/g, "-")) || code; } catch { return code; }
+}
+
+/** Fills a list with "Default (…)" and every installed spelling language, the chosen one selected
+ *  (setting `spell-language`, this computer only; empty or one no longer installed = the default). */
+async function fillSpellLanguages(select) {
+  let known, chosen;
+  try {
+    [known, chosen] = await Promise.all([invoke("spell_languages"), invoke("setting", { key: "spell-language" }).catch(() => "")]);
+  } catch (err) {
+    select.replaceChildren(el("option", "", "Not available on this computer"));
+    select.disabled = true;
+    return;
+  }
+  chosen = String(chosen || "").replace(/"/g, "");
+  const others = known.installed.filter((c) => c !== known.default).sort((a, b) => spellLanguageName(a).localeCompare(spellLanguageName(b)));
+  const def = el("option", "", `Default (${spellLanguageName(known.default)})`);
+  def.value = "";
+  select.replaceChildren(def, ...others.map((c) => { const o = el("option", "", spellLanguageName(c)); o.value = c; return o; }));
+  select.value = others.includes(chosen) ? chosen : "";
+  select.disabled = false;
+}
+$("p-spell-language").addEventListener("change", (e) => {
+  invoke("set_setting", { key: "spell-language", value: e.target.value })
+    .then(() => status(`Spelling is checked in ${e.target.selectedOptions[0].textContent}.`))
+    .catch((err) => showError("Saving the spelling language", err));
+});
+// Settings ▸ Mail ▸ Subjects: Let me edit the subjects of messages (this computer only)
+$("p-edit-subjects").addEventListener("change", (e) => {
+  invoke("set_setting", { key: "edit-subjects", value: e.target.checked ? "on" : "off" })
+    .then(() => document.body.classList.toggle("edit-subjects", e.target.checked))
+    .then(() => status(e.target.checked ? "You can edit subjects now: click the subject above a message." : "Subjects can no longer be edited (the ones you changed stay as they are)."))
+    .catch((err) => showError("Saving Subjects", err));
+});
+
+// Settings ▸ Library ▸ Attachments as files (setting attachments-as-files; this computer only):
+// attachments written once each into Attachments/<year>/<month>, the message files without them;
+// the download moves new mail's out, and older mail's when asked, a batch each round
+let filesTimer = null;
+function showAttachmentFiles(v) {
+  const o = v.options;
+  $("p-files-on").checked = !!o.on;
+  $("p-files-min").value = String(o.min_kb || 0);
+  $("p-files-pictures").checked = !!o.pictures;
+  $("p-files-programs").checked = !!o.programs;
+  $("p-files-trash").checked = !!o.delete_on_empty;
+  if (document.activeElement !== $("p-files-folder")) $("p-files-folder").value = o.folder;
+  $("p-files-example").textContent = `For example: ${v.example}. A file that came in several messages is kept once, where the first one put it; changing the folder applies to files written from then on.`;
+  const vars = $("p-files-vars");
+  if (!vars.childElementCount) for (const [name, what] of v.variables) vars.append(el("li", "", `${name}: ${what}`));
+  for (const id of ["p-files-min", "p-files-pictures", "p-files-programs", "p-files-folder"]) $(id).disabled = !o.on;
+  const job = v.job;
+  const running = !!job.kind;
+  $("p-files-out").disabled = running || !o.on;
+  $("p-files-back").disabled = running || v.detached === 0;
+  $("p-files-stop").hidden = !running;
+  const bar = $("p-files-progress");
+  bar.hidden = !running;
+  const total = Math.max(job.total, job.done);
+  if (running) { bar.max = Math.max(total, 1); bar.value = job.done; }
+  const kept = `${number.format(v.detached)} message${v.detached === 1 ? "" : "s"} have their attachments as files: ${number.format(v.files)} file${v.files === 1 ? "" : "s"}, ${sizeText(v.bytes)}.`;
+  let line;
+  if (running) {
+    line = `${job.kind === "out" ? "Moving attachments out of older mail" : "Putting attachments back"}: message ${number.format(job.done)} of ${number.format(total)} (${total ? Math.floor((job.done * 100) / total) : 0}%), newest first. ${number.format(job.changed)} written again so far. It goes on in the background while you work; closing Eleonora pauses it.`;
+  } else if (job.finished && job.last === "out") {
+    line = `Older mail done ${new Date(job.finished * 1000).toLocaleString()}: ${number.format(job.changed)} message${job.changed === 1 ? "" : "s"} written again, ${number.format(job.files)} file${job.files === 1 ? "" : "s"} written. ${kept} Maintenance gives back the space in the message files.`;
+  } else if (job.finished && job.last === "back") {
+    line = `Attachments put back ${new Date(job.finished * 1000).toLocaleString()}: ${number.format(job.changed)} message${job.changed === 1 ? "" : "s"} whole again. The files in the Attachments folder are still there; delete them yourself if you don't want them.`;
+  } else if (job.finished && job.last === "stop") {
+    line = `Stopped. ${kept}`;
+  } else {
+    line = o.on ? `On for new mail. ${kept}` : (v.detached ? `Off for new mail. ${kept}` : "Off.");
+  }
+  $("p-files-state").textContent = line;
+  clearTimeout(filesTimer);
+  if (running && $("prefs").open) filesTimer = setTimeout(loadAttachmentFiles, 2000);
+}
+async function loadAttachmentFiles() {
+  try { showAttachmentFiles(await invoke("attachment_files")); } catch {}
+}
+async function saveAttachmentFiles() {
+  const options = {
+    on: $("p-files-on").checked,
+    min_kb: Math.max(0, parseInt($("p-files-min").value, 10) || 0),
+    pictures: $("p-files-pictures").checked,
+    programs: $("p-files-programs").checked,
+    delete_on_empty: $("p-files-trash").checked,
+    folder: $("p-files-folder").value.trim(),
+  };
+  try {
+    showAttachmentFiles(await invoke("attachment_files_set", { options }));
+    status(options.on ? "Attachments of new mail are kept as files from now on." : "Attachments of new mail stay inside their messages.");
+  } catch (err) { showError("Saving Attachments as files", err); loadAttachmentFiles(); }
+}
+for (const id of ["p-files-on", "p-files-min", "p-files-pictures", "p-files-programs", "p-files-folder", "p-files-trash"]) $(id).addEventListener("change", saveAttachmentFiles);
+async function runAttachmentFiles(kind) {
+  try {
+    showAttachmentFiles(await invoke("attachment_files_run", { kind }));
+    if (kind !== "stop") status(kind === "out" ? "Moving attachments out of older mail: Settings ▸ Library and Tools ▸ Activity show how far it is." : "Putting attachments back: Settings ▸ Library and Tools ▸ Activity show how far it is.");
+  } catch (err) { showError("Attachments as files", err); }
+}
+$("p-files-out").addEventListener("click", async () => {
+  const sure = await askYesNo(
+    "Move attachments out of older mail?",
+    "Eleonora will write each attachment of your older mail as a file in the Attachments folder, once each, and write its message again without it, newest mail first. Nothing changes on your mail servers, and every message still reads exactly as it came. With a large library this takes hours; it goes on in the background while Eleonora is open, and Stop ends it at any time. The space in the message files comes back at the next maintenance.",
+    "Move Them Out",
+    "Not Now",
+  );
+  if (sure) runAttachmentFiles("out");
+});
+$("p-files-back").addEventListener("click", async () => {
+  const sure = await askYesNo(
+    "Put attachments back into their messages?",
+    "Eleonora will write every message whose attachments are files whole again, with its attachments inside it, newest first, in the background. The files in the Attachments folder stay where they are.",
+    "Put Them Back",
+    "Not Now",
+  );
+  if (sure) runAttachmentFiles("back");
+});
+$("p-files-stop").addEventListener("click", () => runAttachmentFiles("stop"));
 $("p-classic-folder").addEventListener("change", () => { if ($("p-classic-on").checked) saveClassicMirror(); });
-/** File ▸ Open File: mailbox or message files, brought in under Imports (classic's Open). */
+/** File ▸ Open File: messages, calendar files (.ics, .cal), and contact files open in windows of
+ *  their own; mailbox files are brought in under Imports (classic's Open). */
 async function openFile() {
   let chosen;
-  try { chosen = await invoke("pick_paths", { what: "files", title: "Open mailbox or message files", kind: "mail" }); } catch (err) { showError("Choosing files", err); return; }
-  if (chosen.length) openImport(chosen.join(" | "));
+  try { chosen = await invoke("pick_paths", { what: "files", title: "Open messages, mailboxes, calendar or contact files", kind: "open" }); } catch (err) { showError("Choosing files", err); return; }
+  if (!chosen.length) return;
+  let rest = chosen;
+  try { rest = await invoke("open_paths", { paths: chosen }); } catch (err) { showError("Opening the files", err); return; }
+  if (rest.length) openImport(rest.join(" | "));
 }
 
 // ------------------------------------------------------------------ Optimize, Forget Sign-ins, Work Offline, Activity
@@ -7249,7 +8075,7 @@ async function runPlugin(id, command, title) {
     if (out.html) {
       $("pv-title").textContent = title;
       // its page shows without scripts, pictures from the web or links that open anything
-      $("pv-frame").srcdoc = `<!doctype html><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src data:">${out.html}`;
+      $("pv-frame").srcdoc = `<!doctype html><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src data:"><style>body{cursor:${IBEAM}}</style>${out.html}`;
       $("plugin-view-box").showModal();
     }
   } catch (err) { showError(title, err); }
@@ -7379,6 +8205,48 @@ async function loadLabels() {
 function labelColor(name) {
   return state.labelDefs?.find((l) => l.name.toLowerCase() === name.toLowerCase())?.color || "#808080";
 }
+
+/** Message ▸ Edit Subject… (and a click on the subject above the message, when Settings ▸ Mail
+ *  lets subjects be edited): a subject of the user's own, in Eleonora only; empty = the
+ *  original again. */
+async function editSubject() {
+  const m = current;
+  if (!m) { status("Choose a message first."); return; }
+  if (m.id < 0) { status("A message opened from a file isn't in your library, so its subject can't be changed."); return; }
+  const on = String((await invoke("setting", { key: "edit-subjects" }).catch(() => "")) || "").replace(/"/g, "") === "on";
+  if (!on) {
+    const yes = await askYesNo(
+      "Edit subjects?",
+      "Editing the subjects of messages is off. Turn it on? You can turn it off again in Settings ▸ Mail ▸ Subjects.",
+      "Turn It On",
+      "Not Now",
+    );
+    if (!yes) return;
+    try { await invoke("set_setting", { key: "edit-subjects", value: "on" }); } catch (err) { showError("Turning on subject editing", err); return; }
+    if ($("p-edit-subjects")) $("p-edit-subjects").checked = true;
+    document.body.classList.add("edit-subjects");
+  }
+  const note = m.original_subject != null ? ` It came with “${m.original_subject || "(no subject)"}”.` : "";
+  const text = await askText("Edit Subject", `A subject of your own, in Eleonora only. Leave it empty to go back to the one the message came with.${note}`, m.subject, "Save");
+  if (text == null) return;
+  try {
+    const now = await invoke("change_subject", { id: m.id, subject: text.trim() || null });
+    if (current?.id === m.id) {
+      const original = m.original_subject ?? m.subject;
+      current.original_subject = now === original ? null : original;
+      current.subject = now;
+      $("m-subject").textContent = now || "(no subject)";
+      $("m-subject").title = current.original_subject != null ? `Originally: ${current.original_subject || "(no subject)"}` : "";
+    }
+    patchRows([m.id], (row) => { row.subject = now; });
+    status(`Subject changed to “${now}” (in Eleonora only).`);
+  } catch (err) { showError("Editing the subject", err); }
+}
+$("m-subject").addEventListener("click", async () => {
+  if (!current || current.id < 0) return;
+  const on = String((await invoke("setting", { key: "edit-subjects" }).catch(() => "")) || "").replace(/"/g, "") === "on";
+  if (on) editSubject();
+});
 
 /** The rows shown with these ids changed by `change` (a row object), drawn again. */
 function patchRows(ids, change) {
@@ -8382,7 +9250,7 @@ async function editCard(r, person = null) {
   // on the one used last time, else the main Microsoft account)
   let accountSel = null;
   if (!r) {
-    if (!targets.targets.length) { tell("No address book", "Contacts go into a Microsoft 365, Outlook.com, Google, or CardDAV address book. Add one of those accounts in Settings ▸ Accounts."); return; }
+    if (!targets.targets.length) { tell("No address book", "Contacts go into a Microsoft 365, Outlook.com, Google, or CardDAV address book, or an IMAP / POP3 account's address book on this computer. Add an account in Settings ▸ Accounts."); return; }
     accountSel = el("select");
     for (const t of targets.targets) {
       const o = el("option", "", targetLabel(t));
@@ -8744,6 +9612,7 @@ const ACTIONS = {
   "show-headers": toggleHeaders,
   "open-file": openFile,
   import: () => openImport(),
+  "import-classic": () => openClassicSettings(),
   optimize: openOptimize,
   "forget-sign-ins": forgetSignIns,
   "work-offline": toggleOffline,
@@ -8754,9 +9623,13 @@ const ACTIONS = {
   forward: () => compose("forward"),
   redirect: () => compose("redirect"),
   "send-again": () => compose("again"),
+  "edit-subject": editSubject,
   transfer,
   "copy-to": copyTo,
   "new-mailbox": () => newMailbox(false),
+  "rename-mailbox": () => openMailboxDo("rename"),
+  "delete-mailbox": () => openMailboxDo("delete"),
+  "remove-account": () => openMailboxDo("remove"),
   "transfer-new": () => newMailbox(true),
   delete: deleteSelected,
   "to-trash": deleteSelected,
@@ -8788,6 +9661,7 @@ const ACTIONS = {
   "advanced-search": () => window.openAdvancedSearch?.(),
   check: checkMail,
   backup: openBackup,
+  "phone-send": openPhoneSend,
   stats: () => openStats(),
   outbox: openOutbox,
   "send-queued": sendQueued,
@@ -9319,6 +10193,7 @@ window.__TAURI__.webviewWindow.getCurrentWebviewWindow().listen("menu", (e) => {
 // ------------------------------------------------------------------ start
 
 async function start() {
+  invoke("setting", { key: "edit-subjects" }).then((v) => document.body.classList.toggle("edit-subjects", String(v || "").replace(/"/g, "") === "on")).catch(() => {});
   fillIcons();
   nameThings();
   setupSplitters();
@@ -9430,6 +10305,7 @@ The library you had opens as it was.`);
     setInterval(loadCardCounts, 10 * 60 * 1000);
     // which mailboxes search leaves out (the magnifying glasses in the tree)
     loadSearchScope();
+    loadPinned();
     // accounts added since the window last asked (on the command line, say): changes on the
     // server or kept here (the first time, those already here count as asked)
     if (state.accounts.accounts.length) askLocalOnlyForNew();
@@ -9481,7 +10357,7 @@ async function offerClassic() {
   store.set("classicOffered", true);
   const classic = await ask({
     title: "Classic Eudora found",
-    text: `Eleonora found ${found}.\n\nClassic mode looks and works like the Eleonora you know: its menus, shortcuts and icons. Modern mode is Eleonora updated for today.`,
+    text: `Eleonora found ${found}.\n\nClassic mode looks and works like the Eudora you know: its menus, shortcuts and icons. Modern mode is Eleonora updated for today.`,
     detail: "You can switch any time in the look list or Settings ▸ General.",
     buttons: [
       { label: "No: use Modern Eleonora mode", value: false },
@@ -10009,23 +10885,55 @@ async function showSpeechChoice(listNatural = true) {
   if (engine === "system" && !window.speechSynthesis) note.textContent = "This system's speech isn't available here: Eleonora's speech library is used.";
   else if (voices.length) note.textContent = `${voices.length} ${voices.length === 1 ? "voice" : "voices"}.`;
 }
-$("p-speech-engine").addEventListener("change", () => { stopSpeaking(); store.set("speechEngine", $("p-speech-engine").value); showSpeechChoice(); });
+/** The engine before Natural Voices was chosen while they weren't downloaded: the one to go back
+ *  to if their download is declined, stopped, or fails. */
+let speechBefore = null;
+$("p-speech-engine").addEventListener("change", async () => {
+  stopSpeaking();
+  const chosen = $("p-speech-engine").value;
+  const was = speech.engine();
+  if (chosen === "natural") {
+    const s = await invoke("voices_status", { askServer: false }).catch(() => ({ installed: false }));
+    if (!s.installed) {
+      if (!(await getNaturalVoices())) {
+        // declined (or not on the server): the engine it was
+        $("p-speech-engine").value = was === "natural" ? "library" : was;
+        store.set("speechEngine", $("p-speech-engine").value);
+        showSpeechChoice();
+        return;
+      }
+      speechBefore = was === "natural" ? "library" : was;
+    }
+  }
+  store.set("speechEngine", chosen);
+  showSpeechChoice();
+});
 $("p-speech-voice").addEventListener("change", () => store.set(`speechVoice:${speech.engine()}`, $("p-speech-voice").value));
 $("p-speech-speed").addEventListener("change", () => store.set("speechSpeed", Number($("p-speech-speed").value) || 1));
 $("p-speech-try").addEventListener("click", () => speak("You have new mail from Eleonora. This is how messages are read aloud."));
 
-// the natural voices' download: asked first with its size, counted in MB, stoppable
-$("p-voices-get").addEventListener("click", async () => {
+// the natural voices' download: asked first with its size, counted in MB, stoppable. Returns
+// whether it started (false: declined, or not on the server).
+async function getNaturalVoices() {
   const s = await invoke("voices_status", { askServer: true }).catch((err) => ({ unavailable: String(err) }));
-  if (s.unavailable) { tell("Natural voices", s.unavailable); return; }
+  if (s.unavailable) { tell("Natural voices", s.unavailable); return false; }
   if (!(await askYesNo(
     "Download the natural voices?",
     `They're ${mb(s.download)}: a speech program of Eleonora's own and the Kokoro voice model. They run on this computer only: nothing you read is sent anywhere. Eleonora itself stays as it is; Remove takes them away again.`,
     "Download",
-  ))) return;
+  ))) return false;
   $("p-voices-get").hidden = true;
   $("p-voices-stop").hidden = false;
-  try { await invoke("voices_download"); } catch (err) { showError("Downloading the natural voices", err); }
+  try { await invoke("voices_download"); } catch (err) { showError("Downloading the natural voices", err); return false; }
+  return true;
+}
+$("p-voices-get").addEventListener("click", async () => {
+  if (await getNaturalVoices()) {
+    speechBefore = speech.engine() === "natural" ? "library" : speech.engine();
+    store.set("speechEngine", "natural");
+    $("p-speech-engine").value = "natural";
+    showSpeechChoice(false);
+  }
 });
 $("p-voices-stop").addEventListener("click", () => invoke("voices_download_stop"));
 window.__TAURI__.event.listen("voices-progress", (e) => {
@@ -10042,6 +10950,14 @@ window.__TAURI__.event.listen("voices-progress", (e) => {
   } else if (p.finished) {
     status("The natural voices are downloaded.");
     store.set("speechEngine", "natural");
+    speechBefore = null;
+  } else if (!p.refresh && (p.canceled || p.error) && speechBefore) {
+    // the download didn't finish: back to the engine before, until the voices are here
+    store.set("speechEngine", speechBefore);
+    speechBefore = null;
+  }
+  if (p.finished) {
+    // (said above)
   } else if (p.refresh && (p.canceled || p.error)) {
     // (an update in the background that didn't finish: tried again next start, said quietly)
     status(`The natural voices' update didn't finish${p.error ? `: ${p.error}` : ""}. Eleonora tries again next time it starts.`);

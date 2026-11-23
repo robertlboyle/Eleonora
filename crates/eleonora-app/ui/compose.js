@@ -69,6 +69,11 @@ applySkin();
 window.applySkin = applySkin; // (the main window calls it for the messages inside it)
 window.addEventListener("storage", (e) => { if (e.key === "eudora.skin") applySkin(); });
 if (!embedded) TAURI.event.listen("skin", (e) => applySkin(e.payload));
+// how putting this draft in Drafts on the server went (Save Draft; `put_draft_copy`)
+TAURI.event.listen("draft-copy", (e) => {
+  if (e.payload?.draft !== state.draftId) return;
+  say(`Draft saved at ${state.savedAt || "this time"}; ${e.payload.text}.`, !e.payload.ok);
+});
 
 /** Between recipients: Outlook-style looks use semicolons, the others commas. */
 function separator() {
@@ -86,7 +91,10 @@ function suggestBox() {
     document.body.append(suggest.box);
     suggest.box.addEventListener("mousedown", (e) => {
       const row = e.target.closest(".c-sug");
-      if (row) { e.preventDefault(); accept(Number(row.dataset.i)); }
+      if (!row) return;
+      e.preventDefault();
+      if (e.target.closest(".c-sug-remove")) forget(Number(row.dataset.i));
+      else accept(Number(row.dataset.i));
     });
   }
   return suggest.box;
@@ -127,6 +135,11 @@ function showSuggestions(field, items) {
     row.setAttribute("aria-selected", String(i === 0));
     row.setAttribute("aria-label", s.name && s.name !== s.address ? `${s.name}, ${s.address}` : s.address);
     row.append(el("span", "c-sug-name", s.name || s.address), el("span", "c-sug-address", s.name ? s.address : ""));
+    // × takes it out of the suggestions for good (a typo, an old address); Shift+Delete too
+    const x = el("span", "c-sug-remove", "×");
+    x.title = `Don't suggest ${s.address} again (Shift+Delete)`;
+    x.setAttribute("aria-hidden", "true");
+    row.append(x);
     return row;
   }));
   field.setAttribute("aria-expanded", "true");
@@ -137,6 +150,44 @@ function showSuggestions(field, items) {
   box.style.top = `${r.bottom + 2}px`;
   box.style.width = `${Math.max(r.width * 0.7, 320)}px`;
   box.hidden = false;
+}
+
+/** Takes a suggestion out for good: never suggested or added again until allowed back in
+ *  Settings ▸ General ▸ Address completion ▸ Edit the List. */
+async function forget(i) {
+  const s = suggest.items[i];
+  const field = suggest.field;
+  if (!s || !field) return;
+  try {
+    await invoke("completion_ban", { address: s.address });
+  } catch (err) { say(`Couldn't take it out: ${err}`); return; }
+  const rest = suggest.items.filter((_, k) => k !== i);
+  say(`${s.address} won't be suggested again.`);
+  showSuggestions(field, rest);
+}
+
+/** Addresses typed bare get the full name known for them. */
+async function nameBare(field) {
+  const entries = field.value.split(/[,;]/).map((e) => e.trim()).filter(Boolean);
+  const bare = entries.filter((e) => /^[^\s<>"]+@[^\s<>"]+$/.test(e));
+  if (!bare.length) return;
+  let named;
+  try { named = await invoke("full_names", { addresses: bare }); } catch { return; }
+  if (!named.length) return;
+  const byAddress = new Map(named.map(([a, n]) => [a.toLowerCase(), n]));
+  let changed = false;
+  const parts = field.value.split(/([,;])/).map((part) => {
+    const t = part.trim();
+    const name = byAddress.get(t.toLowerCase());
+    if (!name || t.includes("<")) return part;
+    changed = true;
+    const lead = part.match(/^\s*/)[0];
+    return `${lead}${name.includes(",") ? `"${name}"` : name} <${t}>`;
+  });
+  if (changed) {
+    field.value = parts.join("");
+    state.dirty = true;
+  }
 }
 
 function accept(i) {
@@ -192,9 +243,12 @@ for (const id of ["c-to", "c-cc", "c-bcc"]) {
     } else if (e.key === "Escape") {
       e.stopPropagation();
       hideSuggestions();
+    } else if (e.key === "Delete" && e.shiftKey) {
+      e.preventDefault();
+      forget(suggest.at);
     }
   });
-  field.addEventListener("blur", () => setTimeout(hideSuggestions, 150));
+  field.addEventListener("blur", () => { setTimeout(hideSuggestions, 150); nameBare(field); });
 }
 
 function setTitle(subject) {
@@ -254,6 +308,8 @@ function draft() {
     sender: null,
     origin: state.origin || null,
     redirect_of: state.redirectOf || null,
+    // (a draft opened from the server's Drafts: its place there, until the first save records it)
+    server_copy: state.serverCopy || null,
   };
 }
 
@@ -375,6 +431,7 @@ function load(d) {
   $("c-to").value = d.to || "";
   $("c-cc").value = d.cc || "";
   $("c-bcc").value = d.bcc || "";
+  if (d.bcc) $("c-bcc-row").hidden = false;
   $("c-subject").value = d.subject || "";
   $("c-body").innerHTML = d.html || "";
   linesNotParagraphs($("c-body"));
@@ -397,7 +454,7 @@ async function start() {
     // both at once
     const [, { seed, identities }] = await Promise.all([
       loadSignatures(),
-      invoke("compose_seed", { mode: mode === "draft" ? "new" : mode, id: mode === "draft" ? null : sourceId, ids: sourceIds, quoting: params.get("quoting") || null }),
+      invoke("compose_seed", { mode: mode === "draft" ? "new" : mode === "againNew" ? "again" : mode, id: mode === "draft" ? null : sourceId, ids: sourceIds, quoting: params.get("quoting") || null }),
     ]);
     const from = $("c-from");
     for (const i of identities) {
@@ -419,9 +476,12 @@ async function start() {
       const kind = { reply: "reply", replyAll: "reply", forward: "forward", redirect: "redirect" }[mode];
       state.origin = kind && sourceId ? { message: sourceId, kind } : null;
       state.bottom = !!seed.bottom;
-      load({ ...seed, from: pick?.address });
+      // Send Again with Shift or Ctrl held: the same message for other people, no one on it yet
+      load(mode === "againNew" ? { ...seed, to: "", cc: "", bcc: "", from: pick?.address } : { ...seed, from: pick?.address });
+      state.serverCopy = seed.server_copy || null;
       // a redirect passes the message on as it is: no signature
-      if (mode !== "redirect") useSignature(signatureFor(pick?.address));
+      // (a draft being continued has its signature already)
+      if (mode !== "redirect" && mode !== "continue") useSignature(signatureFor(pick?.address));
     }
     // a mailto: link clicked in a message: its address (and subject, when it has one)
     if (params.get("to")) $("c-to").value = params.get("to");
@@ -446,13 +506,13 @@ async function start() {
       $("c-body").prepend(document.createElement("br"), block);
     }
     if (!usable.length) say("No account can send yet: sign in to Microsoft 365 (eudora-cli graph login --archive).", true);
-    (["new", "forward", "redirect"].includes(mode) ? $("c-to") : $("c-body")).focus();
+    (["new", "forward", "redirect", "againNew"].includes(mode) ? $("c-to") : $("c-body")).focus();
     // classic quoting: written below the original, so the cursor waits under it
     const here = state.bottom && $("c-body").querySelector(".eudora-reply-here");
     if (here) {
       placeCaretAtStart(here);
       here.scrollIntoView({ block: "nearest" });
-    } else if (!["new", "forward", "redirect", "again"].includes(mode)) placeCaretAtStart($("c-body"));
+    } else if (!["new", "forward", "redirect", "again", "againNew", "continue"].includes(mode)) placeCaretAtStart($("c-body"));
   } catch (err) {
     say(`Couldn't start the message: ${err}`, true);
   }
@@ -469,6 +529,8 @@ function placeCaretAtStart(node) {
 
 async function send() {
   if (state.sending) return;
+  // bare addresses get their full names first (quick: one look in the library each)
+  await Promise.all(["c-to", "c-cc", "c-bcc"].map((id) => nameBare($(id)).catch(() => {})));
   const d = draft();
   if (!d.to.trim() && !d.cc.trim() && !d.bcc.trim()) { say("Who is it to? (To, Cc or Bcc)", true); $("c-to").focus(); return; }
   if (!d.subject.trim() && !(await askYesNo("No subject", "Send it without a subject?", "Send without a subject", "Add a subject"))) { $("c-subject").focus(); return; }
@@ -515,6 +577,7 @@ async function queueLater() {
   try {
     await invoke("queue_message", { draft: d, sendAt: Math.floor(when.getTime() / 1000) });
     if (state.draftId != null) await invoke("delete_draft", { id: state.draftId }).catch(() => {});
+    else if (state.serverCopy) await invoke("draft_copy_remove", { copy: state.serverCopy }).catch(() => {});
     state.dirty = false;
     const at = when.toLocaleString([], { weekday: "short", month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
     say(`Queued for ${at} (Mailbox ▸ Out).`);
@@ -528,10 +591,13 @@ async function queueLater() {
 
 async function save() {
   try {
-    state.draftId = await invoke("save_draft", { id: state.draftId, draft: draft() });
+    // (Save Draft also keeps it in Drafts on the account's server; autosave keeps it here only)
+    state.draftId = await invoke("save_draft", { id: state.draftId, draft: draft(), server: true });
+    state.serverCopy = null; // (recorded with the draft now)
     state.dirty = false;
     state.keptByUser = true;
-    say(`Draft saved at ${new Date().toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}.`);
+    state.savedAt = new Date().toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+    say(`Draft saved at ${state.savedAt}; putting it in Drafts on the server…`);
   } catch (err) {
     say(`The draft wasn't saved: ${err}`, true);
   }
@@ -667,6 +733,7 @@ setInterval(async () => {
   state.autosaving = true;
   try {
     state.draftId = await invoke("save_draft", { id: state.draftId, draft: draft() });
+    state.serverCopy = null; // (recorded with the draft now)
     state.dirty = false;
     state.autosaved = true;
   } catch (err) {
@@ -691,7 +758,8 @@ async function close() {
     });
     if (choice === "keep" || choice === null) return;
     if (choice === "save") await save();
-    if (choice === "discard" && onlyAutosaved && state.draftId != null) await invoke("delete_draft", { id: state.draftId }).catch(() => {});
+    // (a draft opened from the server's Drafts stays there: only this computer's copy goes)
+    if (choice === "discard" && onlyAutosaved && state.draftId != null) await invoke("delete_draft", { id: state.draftId, keepServer: mode === "continue" }).catch(() => {});
   }
   closeWindow();
 }
@@ -745,7 +813,7 @@ function useSignature(sig) {
   box.innerHTML = sig.html;
   const first = body.firstElementChild;
   // (a reply written below the original, classic Eudora's way: the signature at the end too)
-  if (mode === "new" || mode === "again" || state.bottom || !first) body.append(box);
+  if (mode === "new" || mode === "again" || mode === "againNew" || state.bottom || !first) body.append(box);
   else first.after(box);
 }
 
@@ -777,17 +845,37 @@ function spellNodes() {
   return nodes;
 }
 
+/** The spelling language chosen (setting `spell-language`, this computer only): an installed one,
+ *  or "" = the computer's default. Fills the window's list the first time. */
+async function spellLanguage() {
+  const chosen = String((await invoke("setting", { key: "spell-language" }).catch(() => "")) || "").replace(/"/g, "");
+  const list = $("c-spell-lang");
+  if (!list.options.length) {
+    try {
+      const known = await invoke("spell_languages");
+      const name = (c) => { try { return new Intl.DisplayNames([navigator.language || "en"], { type: "language" }).of(c.replace(/_/g, "-")) || c; } catch { return c; } };
+      const others = known.installed.filter((c) => c !== known.default).sort((a, b) => name(a).localeCompare(name(b)));
+      const def = el("option", "", `Default (${name(known.default)})`);
+      def.value = "";
+      list.replaceChildren(def, ...others.map((c) => { const o = el("option", "", name(c)); o.value = c; return o; }));
+    } catch { list.closest("label").hidden = true; }
+  }
+  list.value = [...list.options].some((o) => o.value === chosen) ? chosen : "";
+  return list.value;
+}
+
 async function checkSpelling() {
   const nodes = spellNodes();
   const subject = $("c-subject");
   let found;
-  try { found = await invoke("spell_check", { texts: [subject.value, ...nodes.map((n) => n.nodeValue)] }); } catch (err) { say(`Spelling: ${err}`, true); return; }
+  const language = await spellLanguage();
+  try { found = await invoke("spell_check", { texts: [subject.value, ...nodes.map((n) => n.nodeValue)], language: language || null }); } catch (err) { say(`Spelling: ${err}`, true); return; }
   spelling.items = [];
   found.forEach((list, i) => {
     for (const m of list) spelling.items.push({ ...m, node: i === 0 ? null : nodes[i - 1] });
   });
   spelling.at = -1;
-  if (!spelling.items.length) { say("No spelling mistakes found."); return; }
+  if (!spelling.items.length) { if ($("c-spell-box").open) $("c-spell-box").close(); say("No spelling mistakes found."); return; }
   if (!$("c-spell-box").open) $("c-spell-box").showModal();
   nextMistake();
 }
@@ -849,6 +937,11 @@ $("c-spell-add").addEventListener("click", async () => {
   nextMistake();
 });
 $("c-spell-done").addEventListener("click", () => $("c-spell-box").close());
+// another language: kept for next time (Settings ▸ Mail ▸ Spelling too), then the whole message checked again
+$("c-spell-lang").addEventListener("change", async (e) => {
+  try { await invoke("set_setting", { key: "spell-language", value: e.target.value }); } catch (err) { say(`Spelling language: ${err}`, true); }
+  checkSpelling();
+});
 $("c-spell").addEventListener("click", checkSpelling);
 // Dictate: the system's voice typing types where the cursor is, so the button keeps the cursor
 // where it was (in a field or the text), else puts it in the text, then starts it
@@ -870,9 +963,10 @@ window.composeAction = (id) => ({
   "send-later": showLater,
   "pop-out": popOut,
   "select-all": selectAll,
-  // (Ctrl+Z is the menu's: it undoes the typing, pasting, or formatting where the cursor is)
-  undo: () => document.execCommand("undo"),
-  redo: () => document.execCommand("redo"),
+  // (Ctrl+Z is the menu's too: it undoes the typing, pasting, or formatting where the cursor is;
+  // the message window's own keys get there first, `textHistory` below)
+  undo: () => textHistory.fromMenu(-1),
+  redo: () => textHistory.fromMenu(1),
   "paste-plain": pastePlain,
   // (the Outlook, Gmail, and Yahoo looks' Ctrl+Shift+V is Move to Folder; a message being
   // written can't be moved, so there it pastes as plain text)
@@ -921,6 +1015,173 @@ if (!embedded) {
 document.addEventListener("keydown", (e) => {
   if (e.key === "Escape" && !e.defaultPrevented && !$("c-spell-box").open && suggest.box?.hidden !== false) close();
 });
+
+// ------------------------------------------------------------------ undo and redo
+
+/** The message text's own undo history. The web view's own undo was lost whenever Eleonora changed the text
+ *  itself (a signature, the quoted original, a pasted picture), and Ctrl+Z went through the menu
+ *  bar, which could send it to another window's search box. So the text keeps its own steps: one
+ *  for each word typed, one before every deletion of a selection, cut, paste, drop, or format
+ *  change, and one after a pause; Ctrl+Z / Ctrl+Y / Ctrl+Shift+Z are handled here first, and the
+ *  menu's Undo / Redo use the same steps. The To, Cc, Bcc, and Subject fields keep their own. */
+const textHistory = (() => {
+  const body = $("c-body");
+  const back = [];
+  const ahead = [];
+  const LIMIT = 300;
+  let last = 0; // when the last step was kept
+  let lastKind = "";
+  let keyAt = 0; // a key did it: the menu's copy of the same key is left alone
+  let lastEditor = body;
+
+  /** Where the caret is, as a count of characters into the text (and the selection's end). */
+  function caret() {
+    const sel = document.getSelection();
+    if (!sel || !sel.rangeCount || !body.contains(sel.anchorNode)) return null;
+    const r = sel.getRangeAt(0);
+    const count = (node, offset) => {
+      const range = document.createRange();
+      range.setStart(body, 0);
+      try { range.setEnd(node, offset); } catch { return 0; }
+      return range.toString().length;
+    };
+    return { start: count(r.startContainer, r.startOffset), end: count(r.endContainer, r.endOffset) };
+  }
+
+  function placeCaret(at) {
+    if (!at) { body.focus(); return; }
+    const walker = document.createTreeWalker(body, NodeFilter.SHOW_TEXT);
+    const find = (want) => {
+      let seen = 0, node;
+      while ((node = walker.nextNode())) {
+        if (seen + node.length >= want) return [node, want - seen];
+        seen += node.length;
+      }
+      return [body, body.childNodes.length];
+    };
+    const [sn, so] = find(at.start);
+    walker.currentNode = body;
+    const [en, eo] = find(at.end);
+    const range = document.createRange();
+    try { range.setStart(sn, so); range.setEnd(en, eo); } catch { return; }
+    body.focus();
+    const sel = document.getSelection();
+    sel.removeAllRanges();
+    sel.addRange(range);
+  }
+
+  const snapshot = () => ({ html: body.innerHTML, at: caret() });
+
+  /** Keeps the text as it is now as a step back (unless it's the same as the last one). */
+  function keep() {
+    const now = snapshot();
+    if (back.length && back[back.length - 1].html === now.html) return;
+    back.push(now);
+    if (back.length > LIMIT) back.shift();
+    ahead.length = 0;
+    last = Date.now();
+  }
+
+  function restore(step) {
+    restoring = true;
+    body.innerHTML = step.html;
+    placeCaret(step.at);
+    state.dirty = true;
+    body.dispatchEvent(new Event("input", { bubbles: true }));
+  }
+
+  function undo() {
+    const now = snapshot();
+    // the newest step may be the text as it is (kept just before a change that didn't come)
+    while (back.length && back[back.length - 1].html === now.html) back.pop();
+    const step = back.pop();
+    if (!step) { say("Nothing to undo in the message text."); return; }
+    ahead.push(now);
+    restore(step);
+    lastKind = "";
+  }
+
+  function redo() {
+    const step = ahead.pop();
+    if (!step) { say("Nothing to redo."); return; }
+    back.push(snapshot());
+    restore(step);
+    lastKind = "";
+  }
+
+  // a step before each change worth its own: words, deletions of a selection, pastes, formats
+  body.addEventListener("beforeinput", (e) => {
+    const t = e.inputType || "";
+    userEdit = true;
+    if (t === "historyUndo" || t === "historyRedo") {
+      userEdit = false;
+      e.preventDefault();
+      (t === "historyUndo" ? undo : redo)();
+      return;
+    }
+    const sel = document.getSelection();
+    const selected = sel && !sel.isCollapsed;
+    const kind = t.startsWith("delete") ? "delete" : t.startsWith("format") ? "format" : t;
+    const wordStart = t === "insertText" && /\s/.test(lastChar) && e.data && !/\s/.test(e.data[0]);
+    if (selected || kind !== lastKind || wordStart || Date.now() - last > 1500 || /paste|drop|Cut|Replacement|Link|format/i.test(t)) keep();
+    lastKind = kind;
+    lastChar = t === "insertText" && e.data ? e.data.slice(-1) : t.startsWith("insert") ? " " : lastChar;
+  });
+  let lastChar = " ";
+  // the text changed by Eleonora itself (Paste as Plain Text, a picture, a signature swapped):
+  // the text before it is a step of its own (never the empty message before the window filled
+  // it). `shadow` is the text as last seen, `userEdit` marks a change the person typed.
+  let shadow = body.innerHTML;
+  let userEdit = false;
+  let restoring = false;
+  const watch = new MutationObserver(() => {
+    const now = body.innerHTML;
+    if (!restoring && !userEdit && shadow !== now && shadow.trim() && (!back.length || back[back.length - 1].html !== shadow)) {
+      back.push({ html: shadow, at: null });
+      if (back.length > LIMIT) back.shift();
+      ahead.length = 0;
+      last = 0;
+    }
+    shadow = now;
+    userEdit = false;
+    restoring = false;
+  });
+  watch.observe(body, { childList: true, subtree: true, characterData: true });
+
+  document.addEventListener("focusin", (e) => {
+    const t = e.target;
+    if (t === body || t.tagName === "INPUT" || t.tagName === "TEXTAREA") lastEditor = t;
+  });
+
+  /** Undo (-1) or Redo (1) where the cursor is, or was last: the text's own steps, a field's own. */
+  function act(dir) {
+    const at = body.contains(document.activeElement) || document.activeElement === body ? body : (["INPUT", "TEXTAREA"].includes(document.activeElement?.tagName) ? document.activeElement : lastEditor);
+    if (at === body) { dir < 0 ? undo() : redo(); return; }
+    at.focus();
+    document.execCommand(dir < 0 ? "undo" : "redo");
+  }
+
+  // the keys, here first (whatever the menu bar does with them)
+  document.addEventListener("keydown", (e) => {
+    if (!(e.ctrlKey || e.metaKey) || e.altKey) return;
+    const k = e.key.toLowerCase();
+    const dir = k === "z" ? (e.shiftKey ? 1 : -1) : k === "y" && !e.shiftKey ? 1 : 0;
+    if (!dir) return;
+    e.preventDefault();
+    e.stopPropagation();
+    keyAt = Date.now();
+    act(dir);
+  }, true);
+
+  return {
+    keep,
+    /** The menu's Undo / Redo: the same, unless a key in this window just did it. */
+    fromMenu(dir) {
+      if (Date.now() - keyAt < 500) return;
+      act(dir);
+    },
+  };
+})();
 
 start();
 

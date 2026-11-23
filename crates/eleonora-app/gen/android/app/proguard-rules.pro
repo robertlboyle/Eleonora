@@ -16,6 +16,15 @@
 -keep class net.planet.eleonora.SecretBox { *; }
 -keep class net.planet.eleonora.DocumentPicker { *; }
 
+# WorkManager (the background mail check) and its Room database are made by reflection: without
+# these the shrinker removed WorkDatabase_Impl's constructor and 2.0.2 crashed at start
+# ("NoSuchMethodException: androidx.work.impl.WorkDatabase_Impl.<init>")
+-keep class * extends androidx.room.RoomDatabase { <init>(); }
+-keep class androidx.work.impl.WorkDatabase_Impl { *; }
+-keep class * extends androidx.work.ListenableWorker { <init>(android.content.Context, androidx.work.WorkerParameters); }
+-keep class * extends androidx.work.InputMerger { <init>(); }
+-keep class * implements androidx.startup.Initializer { <init>(); }
+
 # If your project uses WebView with JS, uncomment the following
 # and specify the fully qualified class name to the JavaScript interface
 # class:

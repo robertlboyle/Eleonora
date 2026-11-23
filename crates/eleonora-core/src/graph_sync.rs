@@ -1004,10 +1004,26 @@ pub fn download(library: &mut Library, mut client: Option<&mut GraphClient>, opt
                     Ok(None) => {}
                     Err(e) => progress.event(&format!("Removing a shared mailbox paused ({e}); trying again.")),
                 }
+                // accounts taken out of Eleonora: their copies removed, a batch a round
+                match library.remove_account_step(2000) {
+                    Ok(Some((name, done, 0))) => {
+                        crate::activity::did("account-remove", "Removing accounts", done, &format!("{name} removed from Eleonora"));
+                        progress.event(&format!("{name} is removed from Eleonora (its mail stays on the server)."));
+                    }
+                    Ok(Some((name, done, left))) => crate::activity::did("account-remove", "Removing accounts", done, &format!("{name}: {} removed, {} to go", thousands(done), thousands(left))),
+                    Ok(None) => {}
+                    Err(e) => progress.event(&format!("Removing an account paused ({e}); trying again.")),
+                }
                 // a picture the message shows (a logo) is no longer counted as an attachment
                 match if held.contains("attachments") { Ok(0) } else { library.recount_attachments(500) } {
                     Ok(done) => crate::activity::did("attachments", "Recounting attachments", done, &n(done, "message recounted", "messages recounted")),
                     Err(e) => progress.event(&format!("Recounting attachments paused ({e}); trying again.")),
+                }
+                // attachments kept as files: new mail's, and older mail's when asked
+                match if held.contains("attachment-files") { Ok(None) } else { library.attachment_files_step(200) } {
+                    Ok(Some((done, said))) => crate::activity::did("attachment-files", "Attachments as files", done, &said),
+                    Ok(None) => {}
+                    Err(e) => progress.event(&format!("Keeping attachments as files paused ({e}); trying again.")),
                 }
                 match if held.contains("views") { Ok(0) } else { library.tag_views(2000) } {
                     Ok(done) => crate::activity::did("views", "Sorting mail into Views", done, &n(done, "message sorted", "messages sorted")),

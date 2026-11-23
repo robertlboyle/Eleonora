@@ -43,6 +43,16 @@ if (-not $Debug -and -not ($env:ELEONORA_ANDROID_SIGNING -and (Test-Path $env:EL
 $env:CARGO_PROFILE_RELEASE_DEBUG = 'false'
 $env:CARGO_PROFILE_RELEASE_STRIP = 'symbols'
 
+# Tauri links each build's library into jniLibs and never removes old ones: a library left from
+# an earlier name (Eudora's libeudora_app_lib.so, a 770 MB debug build) went into the APK too
+$jni = Join-Path $root 'crates\eleonora-app\gen\android\app\src\main\jniLibs'
+Get-ChildItem $jni -Recurse -Filter '*.so' -ErrorAction SilentlyContinue |
+    Where-Object { $_.Name -ne 'libeleonora_app_lib.so' } | ForEach-Object { Remove-Item -LiteralPath $_.FullName }
+
+# (no Gradle daemon: one left running keeps this script's redirected output open, so a build run
+# in the background never finished)
+$env:GRADLE_OPTS = '-Dorg.gradle.daemon=false'
+
 Write-Output 'Step 2 of 3: building (Rust, then Gradle)'
 $version = (Select-String -Path (Join-Path $root 'Cargo.toml') -Pattern '^version\s*=\s*"([^"]+)"' | Select-Object -First 1).Matches[0].Groups[1].Value
 Push-Location (Join-Path $root 'crates\eleonora-app')

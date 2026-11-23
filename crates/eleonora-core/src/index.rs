@@ -339,7 +339,7 @@ fn read_query(parser: &QueryParser, fields: &Fields, query: &str) -> Result<(Box
 /// Reads a search; one with a syntax error (often a search still being typed) is read as far
 /// as it can be, and says what was left out.
 /// How many changes make `a` into `b`: a letter added, left out, or replaced, or two side by side
-/// swapped ("semaru" → "semrau" is one). (The optimal string alignment distance.)
+/// swapped ("kestaru" → "kestrau" is one). (The optimal string alignment distance.)
 pub(crate) fn edits(a: &str, b: &str) -> usize {
     let a: Vec<char> = a.chars().collect();
     let b: Vec<char> = b.chars().collect();

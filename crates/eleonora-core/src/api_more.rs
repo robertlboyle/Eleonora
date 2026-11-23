@@ -59,9 +59,13 @@ pub const MORE: &[Method] = &[
     m("v1.library.restore_describe", P::LibraryManage, false, "{path}", "What a backup holds"),
     m("v1.library.restore_destination", P::LibraryManage, false, "{dest}", "What a restore's folder holds: empty, an Eleonora library (replace: true replaces it), or other files"),
     m("v1.library.restore", P::LibraryManage, true, "{path, dest?, password?, replace?: bool}", "Restores a backup into an empty folder (else the usual place), or in place of the Eleonora library there (replace); it becomes the library Eleonora opens from then on; never inside Dropbox, OneDrive or another sync folder"),
+    m("v1.accounts.classic_import", P::AccountsManage, true, "{path, …the choices of classic_settings_apply, mail?, mailboxes?: [folder..], mail_into_personality?, merge_account?, marks?, attachments?, signatures?, labels?, check_every?}", "Imports what's chosen of a classic Eudora folder, all in one: personalities as accounts, mailboxes (each by its folder as classic_settings lists it; none = all), each message's status / priority / label from the .toc files, the attachments in Attach / Embedded, filters, nicknames, signatures, labels, and the check interval"),
     m("v1.library.import", P::LibraryManage, true, "{paths: [..], into?, account?, merge?: bool}", "Imports mailbox files, messages or a classic Eudora folder"),
     m("v1.library.optimize", P::LibraryManage, true, "{vacuum?: bool}", "Optimize Library: gives back the space of deleted mail"),
     m("v1.library.export_classic", P::LibraryManage, true, "{dest, accounts?: [ids], folders?: [ids], rules?: bool, contacts?: bool}", "Export to Classic Eudora: a folder classic Eudora 7 opens as its mail folder (.mbx / .toc mailboxes, descmap.pce, Filters.pce, NNdbase.txt, eudora.ini, Attach); an earlier export there is brought up to date. A report of what was left out is written beside the mail"),
+    m("v1.library.attachment_files", P::StatusRead, false, "{}", "Keep attachments as files: the options, how many messages and files, and the job moving older mail (progress)"),
+    m("v1.library.attachment_files_set", P::LibraryManage, true, "{on?: bool, min_kb?, pictures?: bool, programs?: bool, folder?, delete_on_empty?: bool}", "Keep attachments as files (new mail from then on): the smallest size, whether pictures shown in messages and programs go too, whether Empty Trash moves files no message uses any more to the Recycle Bin, and the folder inside the library, with variables (%year% %month% %day% %week% %account% %mailbox% %sender% %recipient% %filetype%)"),
+    m("v1.library.attachment_files_run", P::LibraryManage, true, "{kind: out | back | stop}", "Moves older mail's attachments out into files (out), puts every one back into its message (back), or stops; the download does it, with progress in v1.library.attachment_files"),
     m("v1.library.classic_mirror", P::StatusRead, false, "{}", "The classic Eudora copy kept current: on or off, its folder and accounts"),
     m("v1.library.classic_mirror_set", P::LibraryManage, true, "{on: bool, folder?, accounts?: [ids], rules?: bool, contacts?: bool}", "Keeps a classic Eudora copy current (one way: changes made in classic Eudora don't come back), or stops"),
     m("v1.library.old_attachments", P::LibraryManage, true, "{folders?: [..]}", "Finds classic Eudora's attachment files still missing"),
@@ -74,7 +78,11 @@ pub const MORE: &[Method] = &[
     m("v1.plugins.enable", P::LibraryManage, true, "{id, on: bool}", "Switches a plugin on or off"),
     m("v1.plugins.remove", P::LibraryManage, true, "{id}", "Removes a plugin and its permissions"),
     m("v1.plugins.run", P::LibraryManage, true, "{id, command, context?}", "Runs a plugin's command (it sees only what it was granted)"),
-    m("v1.rules.import_classic", P::LibraryManage, false, "{path, account}", "Reads classic Eudora's Filters.pce: its rules (not saved)"),
+    m("v1.rules.import_classic", P::LibraryManage, false, "{path, account?}", "Reads classic Eudora's Filters.pce: its rules (not saved); account: the address whose mailboxes they file into (none: each message's own account)"),
+    m("v1.rules.make_mailboxes", P::RulesRead, false, "{}", "Whether the rules make a mailbox they name that isn't there: {on}"),
+    m("v1.rules.make_mailboxes_set", P::RulesWrite, true, "{on: bool}", "Lets the rules make a mailbox they name that isn't there (under its plain name: \"Business.fol/Clients\" = \"Business/Clients\"), or not"),
+    m("v1.accounts.classic_settings", P::LibraryManage, false, "{path}", "Reads a classic Eudora folder's settings without its mail: each personality as the account it would become (servers, ports, leave mail on server; exists = already here), how many filters and nicknames"),
+    m("v1.accounts.classic_settings_apply", P::AccountsManage, true, "{path, accounts: [{address, password?}], leave_on_server?, check_every?, filters?, filters_into?, replace_rules?, make_mailboxes?, run_on_arrival?, nicknames?, nicknames_into?, signatures?, labels?}", "Brings in what's chosen of a classic Eudora folder's settings, without its mail: personalities as IMAP / POP3 accounts, Filters.pce as rules (filters_into: an account's address, else each message's own account), the nicknames into an address book (an account id), signatures, labels; classic's files are only read (classic_import also brings the mail)"),
     // accounts
     m("v1.accounts.identities", P::AccountsRead, false, "{}", "Every address mail can be sent from"),
     m("v1.accounts.sign_ins", P::AccountsRead, false, "{}", "Which sign-ins and passwords this computer keeps (names only, never the secrets)"),
@@ -100,6 +108,7 @@ pub const MORE: &[Method] = &[
     m("v1.accounts.shared_list", P::AccountsRead, false, "{}", "Settings ▸ Accounts ▸ Shared mailboxes: every mailbox the user can open (as last checked) and every one in Eleonora, with which are shown, active, new, no longer open, or being removed"),
     m("v1.accounts.shared_check", P::AccountsManage, true, "{}", "Checks again which Microsoft 365 mailboxes the user can open (about a minute): the list kept, ones no longer open marked; returns the new ones"),
     m("v1.accounts.shared_show", P::AccountsManage, true, "{address}", "Shows a shared mailbox in Eleonora (inactive: brought up to date when opened), or calls off its removal"),
+    m("v1.accounts.remove", P::AccountsManage, true, "{account}", "Takes an account out of Eleonora: its server settings and password (IMAP / POP3) or its sign-in (Microsoft, Google) forgotten on this computer, its copies removed by the download in the background (nothing changes on the server); returns how many messages it held"),
     m("v1.accounts.shared_remove", P::AccountsManage, true, "{address}", "Takes a shared mailbox out of Eleonora; the download removes its copies in the background (nothing changes on the server); returns how many messages it held"),
     m("v1.accounts.microsoft_sign_in", P::AccountsManage, true, "{address?}", "Opens Microsoft's sign-in in the browser (the user signs in there); `address`: the account meant"),
     m("v1.accounts.google_sign_in", P::AccountsManage, true, "{address?}", "Opens Google's sign-in in the browser (the user signs in there): Gmail, contacts, calendars"),
@@ -178,6 +187,7 @@ pub const MORE: &[Method] = &[
     m("v1.mail.pictures", P::BodiesRead, false, "{id, keep?: bool}", "A message's pictures from the web (fetched by Eleonora)"),
     // changing mail
     m("v1.mail.copy", P::Change, true, "{ids, to}", "Copies messages into another folder"),
+    m("v1.mail.subject", P::Change, true, "{id, subject?}", "Gives a message a subject of your own, in Eleonora only (the message keeps the one it came with; none or empty = that one again); returns the subject it has now"),
     m("v1.folders.unread", P::HeadersRead, false, "{}", "Unread messages per folder: [[folder, count]]"),
     m("v1.folders.mark_read", P::Change, true, "{folders: [..]}", "Marks every unread message in these folders read (the servers told in the background)"),
     m("v1.folders.create", P::Change, true, "{account, path}", "Makes a new mailbox, here and on the server"),
@@ -188,14 +198,21 @@ pub const MORE: &[Method] = &[
     m("v1.trash.empty", P::Delete, true, "{accounts: [..]}", "Empty Trash (Microsoft 365: deleted on the server too)"),
     // writing mail
     m("v1.compose.start", P::Compose, false, "{mode: new | reply | replyAll | forward | redirect | again | forwardMany, id?, ids?, quoting?: classic | modern | swap}", "What a new message, reply, forward… starts with"),
-    m("v1.compose.spell", P::Compose, false, "{texts: [..]}", "Spelling mistakes in these texts, with suggestions"),
+    m("v1.compose.spell", P::Compose, false, "{texts: [..], language?}", "Spelling mistakes in these texts, with suggestions (in an installed language; none = the system's default)"),
+    m("v1.compose.spell_languages", P::Compose, false, "{}", "The spell checker's default language and the installed ones"),
     m("v1.compose.spell_add", P::Compose, true, "{word}", "Adds a word to the user's dictionary"),
     m("v1.compose.directory", P::Compose, false, "{typed}", "People in the organization's directory (Microsoft 365) whose name or address starts with what's typed"),
     m("v1.compose.complete", P::Compose, false, "{typed}", "People matching what's typed in an address field"),
+    m("v1.compose.completion_list", P::SettingsRead, false, "{query?, limit?}", "The people address completion suggests (name, address, messages each way, latest), and how many match: {people, total}"),
+    m("v1.compose.completion_set", P::SettingsWrite, true, "{address, name}", "Adds someone to the suggestions, or changes the name suggested for them"),
+    m("v1.compose.completion_ban", P::SettingsWrite, true, "{address}", "Takes an address out of the suggestions for good (never suggested or added again until allowed back)"),
+    m("v1.compose.completion_unban", P::SettingsWrite, true, "{address}", "Allows a taken-out address again"),
+    m("v1.compose.completion_banned", P::SettingsRead, false, "{}", "The addresses taken out of the suggestions"),
+    m("v1.compose.full_names", P::Compose, false, "{addresses: [..]}", "The full name known for each address (from the suggestions, the mail, or the Address Book): [[address, name]..]"),
     m("v1.compose.rebuild_contacts", P::Compose, true, "{}", "Rebuilds the address suggestions from the mail"),
     m("v1.drafts.list", P::Compose, false, "{}", "The saved drafts"),
-    m("v1.drafts.save", P::Compose, true, "{id?, draft}", "Saves a draft (new, or over draft id)"),
-    m("v1.drafts.delete", P::Compose, true, "{id}", "Deletes a draft"),
+    m("v1.drafts.save", P::Compose, true, "{id?, draft, server?: bool}", "Saves a draft (new, or over draft id); with server, also in its account's Drafts folder on the server (the copy there replaced): {id, server_copy}"),
+    m("v1.drafts.delete", P::Compose, true, "{id}", "Deletes a draft, and its copy in Drafts on the server"),
     m("v1.outbox.list", P::Send, false, "{}", "The Out mailbox: messages waiting to be sent"),
     m("v1.outbox.unqueue", P::Send, true, "{id}", "Takes a message out of Out, back into Drafts"),
     m("v1.outbox.reschedule", P::Send, true, "{id, send_at}", "When a waiting message goes (unix seconds)"),
@@ -460,6 +477,7 @@ impl Library {
                     passwords: false,
                     agreed: String::new(),
                     part_size: p.0["part_gb"].as_f64().filter(|g| *g > 0.0).map(|g| (g * 1e9) as u64),
+                    have: Default::default(),
                 };
                 if let Some(dir) = dest.parent() {
                     std::fs::create_dir_all(dir).map_err(|e| bad(format!("can't make {}: {e}", dir.display())))?;
@@ -513,6 +531,18 @@ impl Library {
                 })?;
                 (r, format!("imported {shown}"))
             }
+            "v1.accounts.classic_import" => {
+                whole()?;
+                let path = PathBuf::from(p.str("path")?.trim());
+                let choice: crate::classic_settings::ClassicChoice = serde_json::from_value(p.0.clone()).map_err(|e| bad(e.to_string()))?;
+                let r = host.exclusive(&mut || {
+                    let mut l = open_writer(&root)?;
+                    let r = crate::classic_settings::import_all(&mut l, &path, &choice, &crate::Silent);
+                    l.close(&crate::Silent)?;
+                    Ok(serde_json::to_value(r?)?)
+                })?;
+                (r, format!("imported from classic Eudora: {}", path.display()))
+            }
             "v1.library.export_classic" => {
                 whole()?;
                 let dest = PathBuf::from(p.str("dest")?.trim());
@@ -525,6 +555,27 @@ impl Library {
                 let r = crate::classic_export::export(self, &dest, &options, &crate::Silent)?;
                 let said = crate::classic_export::said(&r);
                 (to(r)?, format!("exported to classic Eudora in {}: {said}", dest.display()))
+            }
+            "v1.library.attachment_files" => (to(self.attachment_files_status()?)?, "attachments kept as files".into()),
+            "v1.library.attachment_files_set" => {
+                whole()?;
+                let saved = self.attachment_file_options();
+                let options = crate::detach::Options {
+                    on: p.bool("on", saved.on),
+                    min_kb: p.opt_i64("min_kb").map(|n| n.max(0) as u64).unwrap_or(saved.min_kb),
+                    pictures: p.bool("pictures", saved.pictures),
+                    programs: p.bool("programs", saved.programs),
+                    folder: p.opt_str("folder").unwrap_or(saved.folder),
+                    delete_on_empty: p.bool("delete_on_empty", saved.delete_on_empty),
+                };
+                self.set_attachment_file_options(&options)?;
+                (to(&options)?, if options.on { "attachments kept as files".into() } else { "attachments no longer kept as files for new mail".into() })
+            }
+            "v1.library.attachment_files_run" => {
+                whole()?;
+                let kind = p.str("kind")?;
+                self.request_attachment_files(&kind)?;
+                (to(self.attachment_files_status()?)?, format!("attachments as files: {kind} asked for"))
             }
             "v1.library.classic_mirror" => (to(self.classic_mirror_saved()?)?, "classic Eudora copy settings".into()),
             "v1.library.classic_mirror_set" => {
@@ -617,10 +668,28 @@ impl Library {
                 let context = if p.0["context"].is_null() { json!({}) } else { p.0["context"].clone() };
                 (to(self.plugin_run(&id, &command, &context)?)?, format!("ran plugin {id} {command}"))
             }
+            "v1.rules.make_mailboxes" => (json!({ "on": self.rules_make_mailboxes()? }), "rules making mailboxes".into()),
+            "v1.rules.make_mailboxes_set" => {
+                let on = p.bool("on", false);
+                self.set_rules_make_mailboxes(on)?;
+                (json!({}), format!("rules make missing mailboxes: {}", if on { "on" } else { "off" }))
+            }
+            "v1.accounts.classic_settings" => {
+                let path = p.str("path")?;
+                (to(self.classic_settings(std::path::Path::new(&path))?)?, format!("read classic Eudora's settings in {path}"))
+            }
+            "v1.accounts.classic_settings_apply" => {
+                whole()?;
+                let path = p.str("path")?;
+                let choice: crate::classic_settings::ClassicChoice = serde_json::from_value(p.0.clone()).map_err(|e| bad(e.to_string()))?;
+                let done = self.apply_classic_settings(std::path::Path::new(&path), &choice)?;
+                let what = format!("from classic Eudora: {} accounts, {} rules, {} contacts", done.accounts.len(), done.rules, done.contacts);
+                (to(done)?, what)
+            }
             "v1.rules.import_classic" => {
-                let (path, account) = (p.str("path")?, p.str("account")?);
+                let (path, account) = (p.str("path")?, p.opt_str("account").filter(|a| !a.trim().is_empty()));
                 let bytes = std::fs::read(&path).map_err(|e| bad(format!("{path}: {e}")))?;
-                let rules = crate::rules::import_classic(&crate::parse::decode_8bit(&bytes), &account)?;
+                let rules = crate::rules::import_classic_with(&crate::parse::decode_8bit(&bytes), account.as_deref(), &Default::default())?;
                 let n = rules.len();
                 (to(rules)?, format!("read {n} classic rules from {path}"))
             }
@@ -734,6 +803,12 @@ impl Library {
                 let address = p.str("address")?;
                 self.show_shared_mailbox(&address)?;
                 (json!({ "shown": address }), format!("{address} shown in Eleonora"))
+            }
+            "v1.accounts.remove" => {
+                let account = p.i64("account")?;
+                accounts_ok(&[account])?;
+                let messages = self.remove_account(account)?;
+                (json!({ "removing": account, "messages": messages }), format!("account {account} being removed from Eleonora"))
             }
             "v1.accounts.shared_remove" => {
                 let address = p.str("address")?;
@@ -1277,6 +1352,13 @@ impl Library {
                 let to = self.delete_folder(folder)?;
                 (json!({ "path": to }), format!("deleted mailbox {folder}"))
             }
+            "v1.mail.subject" => {
+                let id = p.i64("id")?;
+                messages(&[id])?;
+                let subject = p.opt_str("subject");
+                let now = self.change_subject(id, subject.as_deref())?;
+                (json!({ "subject": now }), format!("message {id}'s subject is now “{now}”"))
+            }
             "v1.mail.copy" => {
                 let ids = p.ids("ids")?;
                 messages(&ids)?;
@@ -1338,8 +1420,10 @@ impl Library {
             }
             "v1.compose.spell" => {
                 let texts = p.strings("texts");
-                (to(crate::spell::check(&texts)?)?, format!("checked spelling of {} texts", texts.len()))
+                let language = p.opt_str("language");
+                (to(crate::spell::check_in(&texts, language.as_deref())?)?, format!("checked spelling of {} texts", texts.len()))
             }
+            "v1.compose.spell_languages" => (to(crate::spell::languages()?)?, "listed the spelling languages".to_string()),
             "v1.compose.spell_add" => {
                 let word = p.str("word")?;
                 crate::spell::add_word(&word)?;
@@ -1353,10 +1437,32 @@ impl Library {
             }
             "v1.compose.complete" => {
                 let typed = p.str("typed")?;
-                let c: Value = self.setting("completion")?.and_then(|j| serde_json::from_str(&j).ok()).unwrap_or(json!({}));
-                let found = self.complete_address(&typed, c["sent"].as_bool().unwrap_or(true), c["received"].as_bool().unwrap_or(true), 8)?;
+                let c = self.completion_settings()?;
+                let found = self.complete_address(&typed, c.sent, c.received, 8)?;
                 (to(found.into_iter().map(|(name, address)| json!({ "name": name, "address": address })).collect::<Vec<_>>())?, "address suggestions".into())
             }
+            "v1.compose.completion_list" => {
+                let limit = p.opt_i64("limit").unwrap_or(500).clamp(1, 5000) as usize;
+                let (people, total) = self.completion_list(&p.opt_str("query").unwrap_or_default(), limit)?;
+                (json!({ "people": people, "total": total }), "the address suggestions".into())
+            }
+            "v1.compose.completion_set" => {
+                let address = p.str("address")?;
+                self.set_listed_person(&address, &p.opt_str("name").unwrap_or_default())?;
+                (json!({}), format!("suggestion for {address} set"))
+            }
+            "v1.compose.completion_ban" => {
+                let address = p.str("address")?;
+                self.ban_completion(&address)?;
+                (json!({}), format!("{address} taken out of the suggestions"))
+            }
+            "v1.compose.completion_unban" => {
+                let address = p.str("address")?;
+                self.unban_completion(&address)?;
+                (json!({}), format!("{address} allowed in the suggestions again"))
+            }
+            "v1.compose.completion_banned" => (to(self.completion_banned()?)?, "addresses taken out of the suggestions".into()),
+            "v1.compose.full_names" => (to(self.full_names(&p.strings("addresses"))?)?, "full names".into()),
             "v1.compose.rebuild_contacts" => {
                 let mine: Vec<String> = self.identities()?.into_iter().map(|i| i.address).collect();
                 let n = self.rebuild_contacts(&mine)?;
@@ -1370,11 +1476,23 @@ impl Library {
             "v1.drafts.save" => {
                 let draft: crate::compose::Draft = p.de("draft")?;
                 let id = self.save_draft(p.opt_i64("id"), &serde_json::to_string(&draft).map_err(Error::from)?)?;
-                (json!({ "id": id }), format!("saved draft {id}"))
+                // (with "server": true, also in its account's Drafts folder on the server)
+                let mut on_server = serde_json::Value::Null;
+                if p.0["server"].as_bool() == Some(true) {
+                    if let Some(job) = self.draft_copy_job(id)? {
+                        let (copy, _) = job.put()?;
+                        self.set_draft_server_copy(id, &copy)?;
+                        on_server = serde_json::to_value(&copy).map_err(Error::from)?;
+                    }
+                }
+                (json!({ "id": id, "server_copy": on_server }), format!("saved draft {id}"))
             }
             "v1.drafts.delete" => {
                 let id = p.i64("id")?;
-                self.delete_draft(id)?;
+                // (its copy in Drafts on the server too)
+                if let Some(copy) = self.delete_draft(id)? {
+                    self.draft_removal(copy)?.run()?;
+                }
                 (json!({}), format!("deleted draft {id}"))
             }
             "v1.outbox.list" => (to(self.outbox()?)?, "the Out mailbox".into()),

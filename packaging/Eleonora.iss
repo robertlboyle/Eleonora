@@ -110,17 +110,24 @@ Root: HKA; Subkey: "Software\Classes\Eleonora.ics\DefaultIcon"; ValueType: strin
 Root: HKA; Subkey: "Software\Classes\Eleonora.ics\shell\open\command"; ValueType: string; ValueName: ""; ValueData: """{app}\eleonora.exe"" ""%1"""
 Root: HKA; Subkey: "Software\Classes\.eml\OpenWithProgids"; ValueType: string; ValueName: "Eleonora.eml"; ValueData: ""; Flags: uninsdeletevalue
 Root: HKA; Subkey: "Software\Classes\.ics\OpenWithProgids"; ValueType: string; ValueName: "Eleonora.ics"; ValueData: ""; Flags: uninsdeletevalue
+; (.cal and .ical are calendar files too)
+Root: HKA; Subkey: "Software\Classes\.cal\OpenWithProgids"; ValueType: string; ValueName: "Eleonora.ics"; ValueData: ""; Flags: uninsdeletevalue
+Root: HKA; Subkey: "Software\Classes\.ical\OpenWithProgids"; ValueType: string; ValueName: "Eleonora.ics"; ValueData: ""; Flags: uninsdeletevalue
 Root: HKA; Subkey: "Software\Classes\.msg\OpenWithProgids"; ValueType: string; ValueName: "Eleonora.msg"; ValueData: ""; Flags: uninsdeletevalue
 Root: HKA; Subkey: "Software\Classes\Applications\eleonora.exe\SupportedTypes"; ValueType: string; ValueName: ".eml"; ValueData: ""; Flags: uninsdeletekey
 Root: HKA; Subkey: "Software\Classes\Applications\eleonora.exe"; ValueType: string; ValueName: "FriendlyAppName"; ValueData: "Eleonora"
 Root: HKA; Subkey: "Software\Classes\Applications\eleonora.exe\shell\open\command"; ValueType: string; ValueName: ""; ValueData: """{app}\eleonora.exe"" ""%1"""
 Root: HKA; Subkey: "Software\Classes\Applications\eleonora.exe\SupportedTypes"; ValueType: string; ValueName: ".ics"; ValueData: ""
+Root: HKA; Subkey: "Software\Classes\Applications\eleonora.exe\SupportedTypes"; ValueType: string; ValueName: ".cal"; ValueData: ""
+Root: HKA; Subkey: "Software\Classes\Applications\eleonora.exe\SupportedTypes"; ValueType: string; ValueName: ".ical"; ValueData: ""
 Root: HKA; Subkey: "Software\Classes\Applications\eleonora.exe\SupportedTypes"; ValueType: string; ValueName: ".msg"; ValueData: ""
 Root: HKA; Subkey: "Software\Planet Networks\Eleonora\Capabilities"; ValueType: string; ValueName: "ApplicationName"; ValueData: "Eleonora"; Flags: uninsdeletekey
 Root: HKA; Subkey: "Software\Planet Networks\Eleonora\Capabilities"; ValueType: string; ValueName: "ApplicationDescription"; ValueData: "Mail for decades of messages"
 Root: HKA; Subkey: "Software\Planet Networks\Eleonora\Capabilities\FileAssociations"; ValueType: string; ValueName: ".eml"; ValueData: "Eleonora.eml"
 Root: HKA; Subkey: "Software\Planet Networks\Eleonora\Capabilities\FileAssociations"; ValueType: string; ValueName: ".ics"; ValueData: "Eleonora.ics"
-; vcf contact cards: add or update each contact
+Root: HKA; Subkey: "Software\Planet Networks\Eleonora\Capabilities\FileAssociations"; ValueType: string; ValueName: ".cal"; ValueData: "Eleonora.ics"
+Root: HKA; Subkey: "Software\Planet Networks\Eleonora\Capabilities\FileAssociations"; ValueType: string; ValueName: ".ical"; ValueData: "Eleonora.ics"
+; .vcf contact cards: add or update each contact
 Root: HKA; Subkey: "Software\Classes\Eleonora.vcf"; ValueType: string; ValueName: ""; ValueData: "Contact card"; Flags: uninsdeletekey
 Root: HKA; Subkey: "Software\Classes\Eleonora.vcf\DefaultIcon"; ValueType: string; ValueName: ""; ValueData: "{app}\eleonora.exe,0"
 Root: HKA; Subkey: "Software\Classes\Eleonora.vcf\shell\open\command"; ValueType: string; ValueName: ""; ValueData: """{app}\eleonora.exe"" ""%1"""
@@ -533,11 +540,56 @@ end;
   (FileExts\.msg\UserChoice = Eudora.msg) and lets no program change it, so a type deleted left
   that choice pointing nowhere, and one left as it was went on starting the old Eudora. Pointed at
   Eleonora, every choice the user made keeps working, with Eleonora's icon. }
+{ The program an Eudora.<kind> type starts, when that program is gone (a development copy deleted): such a type is pointed at Eleonora even without
+  Eudora's own key, since nothing else can be using it. }
+function EudoraTypeOrphaned(Root: Integer; Kind: String): Boolean;
+var
+  Command, Target: String;
+  P: Integer;
+begin
+  Result := False;
+  if not RegQueryStringValue(Root, 'Software\Classes\Eudora.' + Kind + '\shell\open\command', '', Command) then exit;
+  Target := Trim(Command);
+  if (Length(Target) > 0) and (Target[1] = '"') then
+  begin
+    Delete(Target, 1, 1);
+    P := Pos('"', Target);
+    if P > 0 then Target := Copy(Target, 1, P - 1);
+  end;
+  Result := (Target <> '') and not FileExists(Target);
+end;
+
+procedure RepointOrphanedEudoraTypesIn(Root: Integer);
+var
+  Kind, Exe: String;
+  I: Integer;
+begin
+  Exe := ExpandConstant('{app}\eleonora.exe');
+  for I := 0 to 3 do
+  begin
+    case I of
+      0: Kind := 'eml';
+      1: Kind := 'msg';
+      2: Kind := 'ics';
+    else
+      Kind := 'mailto';
+    end;
+    if EudoraTypeOrphaned(Root, Kind) then
+    begin
+      RegWriteStringValue(Root, 'Software\Classes\Eudora.' + Kind + '\DefaultIcon', '', Exe + ',0');
+      RegWriteStringValue(Root, 'Software\Classes\Eudora.' + Kind + '\shell\open\command', '', '"' + Exe + '" "%1"');
+      if Kind <> 'mailto' then
+        RegDeleteValue(Root, 'Software\Classes\.' + Kind + '\OpenWithProgids', 'Eudora.' + Kind);
+    end;
+  end;
+end;
+
 procedure CarryOverEudoraRegistrationsIn(Root: Integer);
 var
   Kind, Exe: String;
   I: Integer;
 begin
+  RepointOrphanedEudoraTypesIn(Root);
   if not RegKeyExists(Root, 'Software\Planet Networks\Eudora') then exit;
   Exe := ExpandConstant('{app}\eleonora.exe');
   for I := 0 to 3 do

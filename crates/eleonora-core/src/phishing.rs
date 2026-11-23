@@ -94,7 +94,7 @@ fn claimed_brand(text: &str, from_org: &str) -> Option<&'static Brand> {
 }
 
 /// The fraud checks for one message. `own_names`: the user's own organizations' names
-/// ("example", "planet"), from their domains; `trusted`: the sender is on the whitelist.
+/// ("example", "corp"), from their domains; `trusted`: the sender is on the whitelist.
 ///
 /// `text`: the start of the message's text: its lures count too, and a brand it names next to a
 /// lure.

@@ -8,11 +8,14 @@ function sandboxed(html) {
   const policy = "default-src 'none'; img-src data:; style-src 'unsafe-inline'; font-src data:";
   const head = `<meta http-equiv="Content-Security-Policy" content="${policy}">` +
     `<style>body{font:14px/1.45 system-ui,-apple-system,"Segoe UI",sans-serif;margin:12px 16px;color:#1d1d1f;background:#fff;word-wrap:break-word}img{max-width:100%;height:auto}` +
+    // (the text cursor: black with a white outline, visible on any background; see base.css)
+    `body{cursor:${IBEAM}}a{cursor:pointer}` +
     `@media screen and (prefers-color-scheme: dark){html{background:${DARK_PAGE}}body{color:${DARK_TEXT};background:${DARK_PAGE}}a{color:#8ab4f8}}</style>`;
   return `<!doctype html><html><head>${head}</head><body>${html}</body></html>`;
 }
 
 const DARK_PAGE = "#1e1d1b";
+const IBEAM = `url("data:image/svg+xml;utf8,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='24' viewBox='0 0 16 24'%3E%3Cpath d='M4.5 3.5h7M8 3.5v17M4.5 20.5h7' fill='none' stroke='white' stroke-width='3.6' stroke-linecap='round'/%3E%3Cpath d='M4.5 3.5h7M8 3.5v17M4.5 20.5h7' fill='none' stroke='black' stroke-width='1.4' stroke-linecap='round'/%3E%3C/svg%3E") 8 12, text`;
 const DARK_TEXT = "#e6e4e0";
 
 /** A message in dark mode, as Outlook shows it: the email's own colors flipped, light backgrounds made dark and dark

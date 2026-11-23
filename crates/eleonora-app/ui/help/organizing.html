@@ -41,9 +41,10 @@
 <h1>Making, renaming, and deleting mailboxes</h1>
 <ul>
 <li><b>Make one</b>: <span class="ui">Mailbox ▸ New Mailbox…</span>, or right-click an account (<span class="ui">New Mailbox…</span>) or a folder (<span class="ui">New Mailbox Inside…</span>). Type "/" in the name for levels, such as <code>Projects/2026</code>.</li>
-<li><b>Rename</b>: right-click the folder, <span class="ui">Rename…</span>.</li>
-<li><b>Delete</b>: right-click the folder, <span class="ui">Delete…</span>. The folder, its mail, and its folders go into Deleted Items (or Trash), as Outlook does. A folder already in the Trash is removed only when it's empty.</li>
+<li><b>Rename</b>: open the folder and choose <span class="ui">Mailbox ▸ Rename Mailbox…</span>, or right-click the folder, <span class="ui">Rename…</span>.</li>
+<li><b>Delete</b>: open the folder and choose <span class="ui">Mailbox ▸ Delete Mailbox…</span>, or right-click the folder, <span class="ui">Delete…</span>. The folder, its mail, and its folders go into Deleted Items (or Trash), as Outlook does. A folder already in the Trash is removed only when it's empty.</li>
 </ul>
+<p>On a Mac, right-clicking is Control-click (or a two-finger click on a trackpad); the Mailbox menu does the same without it. In the Lookout looks these are in the Folder menu, in Thunderbird-style in the File menu. To take a whole account out of Eleonora, see <a href="#remove-account">Removing an account</a>.</p>
 <p>Each change is made on the server too (Microsoft 365, IMAP, Gmail labels). The server's own folders (Inbox, Sent, Drafts, Deleted Items, Junk, Archive) and the Online Archive's can't be renamed or deleted. A folder renamed in Outlook or on your phone takes its new name in Eleonora too.</p>
 <p class="note">Some folders Microsoft 365 keeps for itself hold no mail: <b>PersonMetadata</b> (the People app's data about your contacts), <b>ExternalContacts</b>, and <b>Yammer Root</b> (Viva Engage). Eleonora neither downloads nor shows them. Outlook on the web may still list them.</p>
 </section>
@@ -60,6 +61,22 @@
 <p>Edit the list in <span class="ui">Settings ▸ Mail ▸ Labels</span> (or <span class="ui">Edit Labels…</span> in the Change Label window). Renaming a label renames it on its messages. The list travels to your other computers.</p>
 </section>
 
+<section id="edit-subject" data-title="Editing a message's subject" data-index="Edit Subject; change subject; rename message; retitle; subject line; original subject; Let me edit the subjects of messages">
+<h1>Editing a message's subject</h1>
+<p>A message whose subject says nothing ("Re: hi", "Question") is easier to find with a subject that says what it's about, as classic Eudora allowed. Turn on <span class="ui">Settings ▸ Mail ▸ Subjects ▸ Let me edit the subjects of messages</span> (off at first, this computer only). Then:</p>
+<ul>
+<li>Click the subject above a message (it underlines as you point at it), or choose <span class="ui">Message ▸ Edit Subject…</span> (<span class="ui">Message ▸ Change ▸ Subject…</span> in Classic Eudora; right-click a message for it too). If editing is off, Eleonora asks whether to turn it on.</li>
+<li>Type the new subject and click <span class="ui">Save</span>. Leave it empty to give the message back the subject it came with.</li>
+<li>Pointing at an edited subject shows the one the message came with.</li>
+</ul>
+<h2>What changes and what doesn't</h2>
+<ul>
+<li><b>Changes, in Eleonora:</b> the message list, the heading above the message, sorting by subject, search (within seconds, once the download brings the index up to date), and your rules.</li>
+<li><b>Doesn't change:</b> the message itself. Its copy on your mail server, what you forward, redirect, or send again, and what you save as .eml or .msg or export keep the subject it came with. Mail servers don't let a program change a received message's subject, and an exact original matters for records. Your other computers keep the original too.</li>
+</ul>
+<p class="note">A rule's <span class="ui">Change subject</span> action does the same, whether or not this setting is on. Programs can use <span class="ui">v1.mail.subject</span>.</p>
+</section>
+
 <section id="trash" data-title="Emptying the Trash" data-index="Empty Trash; delete forever; Deleted Items; Recoverable Items; purge">
 <h1>Emptying the Trash</h1>
 <p><span class="ui">Special ▸ Empty Trash…</span> lists each account's Trash with how many messages it holds, and asks before doing anything.</p>
@@ -72,8 +89,8 @@
 <p>Messages that were only in the Trash leave the library. Their space comes back at the next <a href="#maintenance">maintenance</a>.</p>
 </section>
 
-<section id="open-files" data-title="Opening .eml, .msg, .ics, and .vcf files, and mail links" data-index="eml; msg; vcf; .vcf; vCard; contact card; contact file; add contact from file; update contact; .msg; Outlook msg; Outlook message file; message viewer; open msg; view msg; ics; mailto; mail links; email links; default email program; open file; Ctrl+O; double-click; default mail program; calendar file; msg-to-eml">
-<h1>Opening .eml, .msg, .ics, and .vcf files, and mail links</h1>
+<section id="open-files" data-title="Opening .eml, .msg, .ics, .cal, and .vcf files, and mail links" data-index="eml; msg; vcf; cal; .cal; ical; .ical; .ics; iCalendar; add event from file; add to calendar; .vcf; vCard; contact card; contact file; add contact from file; update contact; .msg; Outlook msg; Outlook message file; message viewer; open msg; view msg; ics; mailto; mail links; email links; default email program; open file; Ctrl+O; double-click; default mail program; calendar file; msg-to-eml">
+<h1>Opening .eml, .msg, .ics, .cal, and .vcf files, and mail links</h1>
 <p>Double-click a <b>.eml</b> message or an Outlook <b>.msg</b> file and it opens in Eleonora's <b>message viewer</b>: a small program of its own, so it shows in about half a second, whether or not Eleonora's window is open, and never waits for your library or its downloading. Each file opens in a viewer of its own; close it with <kbd>Esc</kbd>. The file isn't added to your library (to add files, use <a href="#import">Import</a>).</p>
 <p>The viewer shows the message with its sender, recipients, date, and attachments, and has tabs for the <b>Text</b>, the <b>Headers</b>, and the <b>Source</b> (for a .msg, the internet message Eleonora made of it). Its buttons:</p>
 <ul>
@@ -84,8 +101,8 @@
 </ul>
 <p><b>The same safety as Eleonora's window:</b> the message can't run scripts or load anything from the internet. Pictures from the web show only when you click <b>Show pictures</b>, or by themselves for senders on your always-show list (<a href="#pictures">Pictures from the web</a>). A message that looks like a fraud is marked in red, its links don't work, and its pictures and attachments aren't opened, with no way to turn that off. Attachments that are programs are never opened (save one only if you trust it), and every file the viewer saves is marked as downloaded from the internet, so Windows and Office treat it with care. The viewer reads your library's whitelist and always-show list when it can do so at once; when it can't, it trusts no one and asks about pictures every time.</p>
 <p>A .msg is Outlook's own kind of file (properties, not the message as it came). Eleonora turns it back into an internet message: the header block exactly as Outlook kept it, the text, the formatted (HTML) text (also when Outlook kept it only inside rich text), every attachment byte for byte, forwarded messages as messages, and a signed or encrypted message whole. From a command prompt, <code>eleonora-cli msg-to-eml FILE.msg</code> writes the same .eml beside it (<code>--json</code> describes it instead); <code>eudora FILE.msg</code> opens the viewer.</p>
-<p><span class="ui">File ▸ Open File…</span> (<kbd>Ctrl</kbd>+<kbd>O</kbd>) in Eleonora's window opens an .eml in a message window there, as if it were in your library.</p>
-<p>A <b>.ics</b> calendar file opens in a window listing its events: time (in your time zone), place, organizer, people, and notes. <b>Add to my calendar</b> puts an event on one of your calendars without inviting its people.</p>
+<p><span class="ui">File ▸ Open File…</span> (<kbd>Ctrl</kbd>+<kbd>O</kbd>) in Eleonora's window opens messages (.eml in a message window there, as if it were in your library; .msg in the viewer), calendar files, and contact files in their windows; mailbox files you choose there are imported.</p>
+<p>A <b>calendar file</b> (<b>.ics</b>, <b>.cal</b>, or <b>.ical</b>) opens in a window listing its events: time (in your time zone), place, organizer, people, and notes, and asks <b>Add this event to your calendar?</b> Choose <b>which calendar</b> at the top (any calendar you can add to, in any of your accounts; the one you chose last time comes first), then <b>Add to my calendar</b> beside the event, or <b>Add All</b> for a file of several events. The event goes on your calendar only: its people aren't invited or sent anything. A repeating event adds its first meeting. <b>Close</b> adds nothing.</p>
 <p>A <b>.vcf</b> contact card (a vCard, one contact or a whole address book) opens in a window listing each contact in it: name, company, email addresses, phone numbers, and addresses. Eleonora looks for each one in your address book by its email addresses and phone numbers:</p>
 <ul>
 <li><b>Already there:</b> <b>Update</b> it. The contact takes the file's values where the two differ and keeps every email address, phone number, address, and note it already had. Or <b>Add as a new contact</b> anyway.</li>
@@ -93,7 +110,7 @@
 <li>A file of several contacts also has <b>Add all new</b> and <b>Update all already there</b>, each asking first.</li>
 </ul>
 <p>The change is made in Eleonora at once and on the contact's server (Microsoft 365, Google, or CardDAV) with the next check.</p>
-<p>To make Eleonora open these files, on Windows right-click one, choose <span class="ui">Open with ▸ Choose another app ▸ Eleonora ▸ Always</span> once for each kind (.eml, .msg, .ics, .vcf), or set them in <span class="ui">Settings ▸ Apps ▸ Default apps ▸ Eleonora</span> (Windows lets no program make itself the default). On the Mac, use the Finder's <span class="ui">Get Info ▸ Open with ▸ Change All…</span>.</p>
+<p>To make Eleonora open these files, on Windows right-click one, choose <span class="ui">Open with ▸ Choose another app ▸ Eleonora ▸ Always</span> once for each kind (.eml, .msg, .ics, .cal, .vcf), or set them in <span class="ui">Settings ▸ Apps ▸ Default apps ▸ Eleonora</span> (Windows lets no program make itself the default). On the Mac, use the Finder's <span class="ui">Get Info ▸ Open with ▸ Change All…</span>.</p>
 <h2>Mail links (mailto:)</h2>
 <p>Eleonora can be the program that opens <b>mailto:</b> links: an email address you click on a web page or in another program starts a new message in Eleonora, with the address, any Cc and Bcc, the subject, and the text the link carries. Nothing is sent until you choose Send. Links in your mail do the same.</p>
 <p>To choose Eleonora for mail links: on Windows, <span class="ui">Settings ▸ Apps ▸ Default apps ▸ Eleonora</span>, then set <b>MAILTO</b> to Eleonora (Windows lets no program choose itself); on the Mac, <span class="ui">Mail ▸ Settings ▸ General ▸ Default email reader ▸ Eleonora</span>; on Linux, your desktop's default applications settings (Eleonora's .deb and .rpm offer it).</p>

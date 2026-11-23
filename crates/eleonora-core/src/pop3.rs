@@ -19,6 +19,23 @@ fn answer(conn: &mut Conn, what: &str) -> Result<String> {
     }
 }
 
+/// The server's first line. An IMAP server's "* OK" means the port is IMAP's (an account switched
+/// from IMAP that kept 993): said plainly, with POP3's usual ports.
+fn greeting(conn: &mut Conn, port: u16) -> Result<()> {
+    let line = conn.line()?;
+    if line.starts_with("+OK") {
+        return Ok(());
+    }
+    if line.starts_with("* ") {
+        return Err(Error::Other(format!(
+            "port {port} on {} is an IMAP server, not POP3: POP3 is usually port 995 (SSL/TLS) or 110 (STARTTLS). Change the port in Settings ▸ Accounts ▸ Change…",
+            conn.host()
+        )));
+    }
+    let why = line.strip_prefix("-ERR").unwrap_or(&line).trim();
+    Err(Error::Other(format!("{} said no to connecting: {why}", conn.host())))
+}
+
 /// The server's words in a refusal ("… said no to the password: [AUTH] Authentication failed"
 /// → "[AUTH] Authentication failed").
 fn reason(refusal: &str) -> String {
@@ -57,7 +74,7 @@ impl Pop3 {
 
     fn open_with(host: &str, port: u16, security: &str, engine: Engine, user: &str, password: &str) -> Result<Pop3> {
         let mut conn = Conn::open(host, port, security == "tls", engine)?;
-        answer(&mut conn, "connecting")?;
+        greeting(&mut conn, port)?;
         if security == "starttls" {
             conn.command("STLS")?;
             answer(&mut conn, "a secure connection (STLS)")?;
@@ -226,6 +243,19 @@ mod tests {
 
     fn open(port: u16) -> Result<Pop3> {
         Pop3::open("127.0.0.1", port, "none", TlsLevel::High, "ann", "secret")
+    }
+
+    #[test]
+    fn an_imap_server_on_the_port_is_named_with_pop3s_ports() {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        std::thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            let _ = stream.write_all(b"* OK [CAPABILITY IMAP4rev1] Dovecot ready.\r\n");
+            std::thread::sleep(std::time::Duration::from_millis(200));
+        });
+        let err = open(port).err().unwrap().to_string();
+        assert!(err.contains("is an IMAP server, not POP3") && err.contains("995"), "{err}");
     }
 
     #[test]

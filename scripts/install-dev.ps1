@@ -127,6 +127,22 @@ if (Test-Path 'HKCU:\Software\Planet Networks\Eudora') {
     Remove-ItemProperty 'HKCU:\Software\RegisteredApplications' -Name 'Eudora' -ErrorAction SilentlyContinue
     Remove-Key 'HKCU:\Software\Planet Networks\Eudora'
 }
+# an Eudora 1.x type left pointing at a program that's gone (a deleted development copy) opens
+# with Eleonora, whatever else is there
+foreach ($kind in 'eml', 'msg', 'ics', 'mailto') {
+    $command = (Get-ItemProperty "$classes\Eudora.$kind\shell\open\command" -ErrorAction SilentlyContinue).'(default)'
+    if ($command -match '^\s*"([^"]+)"' -and -not (Test-Path $Matches[1])) {
+        Set-Value "$classes\Eudora.$kind\DefaultIcon" '' "$exe,0"
+        Set-Value "$classes\Eudora.$kind\shell\open\command" '' "`"$exe`" `"%1`""
+        if ($kind -ne 'mailto') { Remove-ItemProperty "$classes\.$kind\OpenWithProgids" -Name "Eudora.$kind" -ErrorAction SilentlyContinue }
+    }
+}
+# .cal and .ical are calendar files too
+foreach ($ext in '.cal', '.ical') {
+    Set-Value "$classes\$ext\OpenWithProgids" 'Eleonora.ics' ''
+    Set-Value "$classes\Applications\eleonora.exe\SupportedTypes" $ext ''
+    Set-Value 'HKCU:\Software\Planet Networks\Eleonora\Capabilities\FileAssociations' $ext 'Eleonora.ics'
+}
 foreach ($kind in @(@{ Ext = '.eml'; Name = 'Email message' }, @{ Ext = '.msg'; Name = 'Outlook message' }, @{ Ext = '.ics'; Name = 'Calendar file' }, @{ Ext = '.vcf'; Name = 'Contact card' })) {
     $progId = 'Eleonora' + $kind.Ext
     Set-Value "$classes\$progId" '' $kind.Name

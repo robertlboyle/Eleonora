@@ -1,12 +1,16 @@
 ﻿//! Eleonora's core: the local mail library (packs, database, search index), the import
 //! pipeline and the old-mail cleanup. No user interface code lives here.
 
+pub mod account_remove;
 pub mod activity;
+pub mod draft_copies;
 #[cfg(any(target_os = "android", test))]
 pub mod android_secrets;
 pub mod api;
 pub mod archive_moves;
 pub mod job_log;
+pub mod phone_sync;
+pub mod usbmux;
 #[cfg(target_os = "ios")]
 pub mod web_auth;
 #[cfg(target_os = "ios")]
@@ -21,10 +25,13 @@ pub mod bayes;
 pub mod calendar;
 pub mod cards;
 pub mod classic_export;
+pub mod classic_settings;
 pub mod blocklists;
+pub mod completion;
 pub mod compose;
 pub mod dav;
 pub mod db;
+pub mod detach;
 pub mod error;
 pub mod extract;
 pub mod filing;
@@ -71,6 +78,7 @@ pub mod pop3;
 pub mod progress;
 pub mod remote_images;
 pub mod reputation;
+pub mod recycle;
 pub mod rule_actions;
 pub mod rules;
 pub mod saving;
@@ -81,6 +89,7 @@ pub mod seed;
 pub mod settings_sync;
 pub mod shared_list;
 pub mod signatures;
+pub mod subjects;
 pub mod signins;
 pub mod server_changes;
 pub mod smtp;

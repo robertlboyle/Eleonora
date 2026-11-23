@@ -558,6 +558,52 @@ fn append_to_sent(config: &ImapConfig, message: &[u8]) -> Result<String> {
     Ok(decode_utf7(&folder))
 }
 
+/// Keeps a draft in the account's Drafts folder on the IMAP server (its \Drafts mark, else a
+/// usual name; made if there's none), marked \Draft and read. Returns (the folder's name as the
+/// server writes it, the copy's UID when the server can say: found by its Message-ID).
+pub fn append_draft(config: &ImapConfig, message: &[u8], message_id: &str) -> Result<(String, Option<u32>)> {
+    let (mut session, _) = connect_imap(config, &password(&config.address)?)?;
+    let names = session.list(Some(""), Some("*")).map_err(|e| imap_error("listing the folders", e))?;
+    let marked = names.iter().find(|n| n.attributes().iter().any(|a| format!("{a:?}").contains("Drafts"))).map(|n| n.name().to_string());
+    let usual = ["Drafts", "Draft", "INBOX.Drafts", "INBOX/Drafts", "[Gmail]/Drafts"];
+    let named = names.iter().find(|n| usual.iter().any(|u| n.name().eq_ignore_ascii_case(u))).map(|n| n.name().to_string());
+    drop(names);
+    let folder = match marked.or(named) {
+        Some(f) => f,
+        None => {
+            session.create("Drafts").map_err(|e| imap_error("making the Drafts folder", e))?;
+            "Drafts".to_string()
+        }
+    };
+    session
+        .append(&folder, message)
+        .flag(imap::types::Flag::Seen)
+        .flag(imap::types::Flag::Draft)
+        .finish()
+        .map_err(|e| imap_error(&format!("putting the draft in {folder}"), e))?;
+    let uid = session
+        .select(&folder)
+        .ok()
+        .and_then(|_| session.uid_search(format!("HEADER Message-ID \"{}\"", message_id.replace('"', ""))).ok())
+        .and_then(|found| found.into_iter().max());
+    let _ = session.logout();
+    Ok((folder, uid))
+}
+
+/// Deletes a draft Eleonora kept on the IMAP server (replaced, or sent): marked deleted, then
+/// removed when the server can remove just it (UIDPLUS).
+pub fn delete_draft(config: &ImapConfig, folder: &str, uid: u32) -> Result<()> {
+    let (mut session, _) = connect_imap(config, &password(&config.address)?)?;
+    let uidplus = session.capabilities().map(|c| c.has_str("UIDPLUS")).unwrap_or(false);
+    session.select(folder).map_err(|e| imap_error(&format!("opening {folder}"), e))?;
+    session.uid_store(uid.to_string(), "+FLAGS (\\Deleted)").map_err(|e| imap_error("marking the old draft deleted", e))?;
+    if uidplus {
+        session.uid_expunge(uid.to_string()).map_err(|e| imap_error("removing the old draft", e))?;
+    }
+    let _ = session.logout();
+    Ok(())
+}
+
 /// Where sent copies wait for the download to put them in the library ("<account>-….eml").
 pub const SENT_SPOOL: &str = "spool/sent";
 
@@ -629,9 +675,20 @@ impl crate::Library {
             crate::graph::store_secret(&smtp_secret_name(&config.address), p.as_bytes())?;
         }
         let id = match self.imap_account_id(&config.address)? {
-            // (the kind stays as it was made: IMAP and POP3 copies would be different folders)
+            // IMAP and POP3 switch in place: the mail here stays; the other protocol downloads
+            // the server's copies, which merge with it by Message-ID. Switching to POP3 drops
+            // the changes waiting for the IMAP server (POP3 takes none). Adding it again calls
+            // off a removal.
             Some(id) => {
-                self.conn.execute("UPDATE accounts SET name = ?2 WHERE id = ?1", rusqlite::params![id, config.name])?;
+                let was: String = self.conn.query_row("SELECT kind FROM accounts WHERE id = ?1", [id], |r| r.get(0))?;
+                self.conn.execute(
+                    "UPDATE accounts SET name = ?2, kind = ?3, source = ?4 WHERE id = ?1",
+                    rusqlite::params![id, config.name, config.kind(), format!("{}:{}", config.server, config.port())],
+                )?;
+                if was != config.kind() && config.is_pop3() {
+                    self.drop_waiting_mail(&config.address)?;
+                }
+                self.cancel_account_removal(id)?;
                 id
             }
             None => crate::db::import_account(&self.conn, config.kind(), Some(&config.address), &config.name, &format!("{}:{}", config.server, config.port()), false, crate::library::now())?,

@@ -9,6 +9,10 @@
 // Every row becomes words the search already understands (aqs.rs, search_marks.rs, header search),
 // so nothing here searches by itself. Accessibility: every control is named by its row ("Condition
 // 2: field"), adding or removing a row is announced, and focus goes where the work continues.
+//
+// Groups: Add Group puts a box of conditions among the rows, with its own Match all / any and
+// "Leave out messages that match this group"; it becomes ( … ) in the search, NOT ( … ) when left
+// out. One level deep: a group holds conditions, not groups.
 
 (() => {
   "use strict";
@@ -26,6 +30,7 @@
     { key: "subject", label: "Subject", kind: "text", q: "subject" },
     { key: "body", label: "Body (the message's text)", kind: "text", q: "body" },
     { key: "attachment", label: "Attachment name", kind: "text", q: "attachment" },
+    { key: "filetype", label: "Attachment type", kind: "filetype" },
     { key: "hasattachment", label: "Has attachments", kind: "yesno" },
     { key: "date", label: "Date (received or sent)", kind: "date" },
     { key: "size", label: "Size", kind: "size" },
@@ -43,6 +48,7 @@
     address: [["contains", "contains"], ["not", "doesn't contain"], ["is", "is"], ["isnt", "isn't"], ["starts", "starts with"], ["ends", "ends with (a domain)"]],
     header: [["contains", "contains"], ["not", "doesn't contain"], ["present", "is present"], ["absent", "isn't present"]],
     yesno: [["is", "is"]],
+    filetype: [["is", "is"], ["isnt", "isn't"]],
     date: [["on", "is on"], ["noton", "isn't on"], ["after", "is after"], ["before", "is before"], ["between", "is between"], ["within", "is within"]],
     size: [["greater", "is greater than"], ["less", "is less than"], ["between", "is between"]],
     folder: [["is", "is"], ["isnt", "isn't"]],
@@ -52,6 +58,8 @@
     priority: [["is", "is"], ["isnt", "isn't"]],
   };
 
+  /** Attachment types (search_words filetype:, aqs.rs FILE_KINDS); "other" = an extension typed. */
+  const FILE_TYPES = [["document", "Any document (PDF, Word, text…)"], ["pdf", "PDF"], ["doc,docx,docm", "Word"], ["spreadsheet", "Spreadsheet (Excel, CSV…)"], ["presentation", "Presentation (PowerPoint…)"], ["image", "Picture"], ["archive", "Archive (zip…)"], ["audio", "Audio"], ["video", "Video"], ["calendar", "Calendar invitation (.ics)"], ["contact", "Contact card (.vcf)"], ["email", "Email message (.eml, .msg)"], ["program", "Program or script"], ["other", "Other: type its extension…"]];
   const PERIODS = [["today", "today"], ["yesterday", "yesterday"], ["this week", "this week"], ["last week", "last week"], ["this month", "this month"], ["last month", "last month"], ["this year", "this year"], ["last year", "last year"]];
   const STATUSES = [["unread", "Unread"], ["read", "Read"], ["replied", "Replied"], ["forwarded", "Forwarded"], ["redirected", "Redirected"], ["flagged", "Flagged (To Do)"]];
   const PRIORITIES = [["highest", "Highest"], ["high", "High"], ["normal", "Normal"], ["low", "Low"], ["lowest", "Lowest"], ["none", "None set"]];
@@ -131,6 +139,11 @@
       }
       case "yesno":
         return { t: `hasattachment:${v === "no" ? "no" : "yes"}` };
+      case "filetype": {
+        const kind = v === "other" ? String(r.value2 ?? "").trim().replace(/^\./, "") : v || "document";
+        if (!/^[\p{L}\p{N},]+$/u.test(kind)) return null;
+        return r.verb === "isnt" ? { t: `-filetype:${kind}`, neg: true } : { t: `filetype:${kind}` };
+      }
       case "date": {
         if (r.verb === "within") return { t: `received:${/\s/.test(v || "today") ? phrase(v) : v || "today"}` };
         if (!v) return null;
@@ -174,18 +187,27 @@
     }
   }
 
-  /** The whole search the rows make. Match all: the rows side by side (every one must hold).
-   *  Match any: joined by OR; a "doesn't" row then gets a group of its own ("every message
-   *  except…"), as the search reads `a OR -b` as "a, and not b". The accounts chosen are
-   *  required beside either. */
+  /** A row's words, or a group's: its conditions in parentheses, NOT before them when left out. */
+  function termOf(r) {
+    if (!r.group) return rowTerm(r);
+    const inner = joinTerms(r.rows || [], !!r.any);
+    if (!inner) return null;
+    return r.not ? { t: `NOT ( ${inner} )`, neg: true } : { t: `( ${inner} )` };
+  }
+
+  /** Rows joined. Match all: side by side (every one must hold). Match any: joined by OR; a
+   *  "doesn't" row (or a left-out group) then gets a group of its own ("every message
+   *  except…"), as the search reads `a OR -b` as "a, and not b". */
+  function joinTerms(rows, any) {
+    const terms = rows.map(termOf).filter(Boolean);
+    if (any && terms.length > 1) return terms.map((x) => (x.neg && !x.mark ? `( ${EVERY} ${x.t} )` : x.t)).join(" OR ");
+    return terms.map((x) => x.t).join(" ");
+  }
+
+  /** The whole search the rows make; the accounts chosen are required beside it. */
   function buildQuery() {
-    const terms = model.rows.map(rowTerm).filter(Boolean);
-    let main = "";
-    if (model.any && terms.length > 1) {
-      main = terms.map((x) => (x.neg && !x.mark ? `( ${EVERY} ${x.t} )` : x.t)).join(" OR ");
-    } else {
-      main = terms.map((x) => x.t).join(" ");
-    }
+    const terms = model.rows.map(termOf).filter(Boolean);
+    let main = joinTerms(model.rows, model.any);
     const accounts = model.accounts.filter(Boolean).map((a) => `account:${word(a)}`);
     const scope = accounts.length > 1 ? `( ${accounts.join(" OR ")} )` : accounts[0] || "";
     if (scope && model.any && terms.length > 1) main = `( ${main} )`;
@@ -197,7 +219,7 @@
   /** The value control(s) for a row, by its field. */
   function valueControls(r, n, onChange) {
     const f = fieldOf(r.field);
-    const name = (what) => `Condition ${n}: ${what}`;
+    const name = (what) => `${n}: ${what}`; // (n: "Condition 2" or "Group 1, Condition 2")
     const text = (prop, what, type = "text", placeholder = "") => {
       const i = make("input");
       i.type = type;
@@ -229,6 +251,11 @@
       }
       case "yesno":
         return [pick([["yes", "Yes"], ["no", "No"]], "has attachments", "yes")];
+      case "filetype": {
+        const kinds = pick(FILE_TYPES, "attachment type", "document");
+        kinds.addEventListener("change", () => { focusNext = { row: r, what: "value" }; render(); });
+        return r.value === "other" ? [kinds, text("value2", "extension", "text", "dwg")] : [kinds];
+      }
       case "date":
         if (r.verb === "within") return [pick(PERIODS, "period", "this week")];
         if (r.verb === "between") {
@@ -277,80 +304,158 @@
     return `${f.label} ${verb}`;
   }
 
-  /** Draws the rows; `focusRow` / `focusWhat` = where the keyboard goes after. */
+  /** Where the keyboard goes after the next drawing: a row (or group) object and what in it. */
+  let focusNext = null;
+  const drawn = new WeakMap();
+
+  /** Draws every row and group; `focusRow` / `focusWhat` = where the keyboard goes after (a
+   *  top-level index, for the callers before groups). */
   function render(focusRow, focusWhat = "field") {
+    if (focusRow !== undefined && !focusNext) focusNext = { row: model.rows[Math.min(focusRow, model.rows.length - 1)], what: focusWhat };
     const list = document.getElementById("as-rows");
-    list.replaceChildren();
-    const total = model.rows.length;
-    model.rows.forEach((r, i) => {
+    list.replaceChildren(...drawList(model.rows, model.any, ""));
+    document.getElementById("as-fewer").disabled = model.rows.length === 1;
+    if (focusNext) {
+      const el = drawn.get(focusNext.row);
+      const what = focusNext.what;
+      focusNext = null;
+      const target = what === "verb" ? el?.querySelector(".as-verb") : what === "value" ? el?.querySelector(".as-values input, .as-values select") : what === "group" ? el?.querySelector(".as-group-match") : el?.querySelector(".as-field");
+      target?.focus();
+    }
+  }
+
+  /** One list of rows (the window's, or a group's: `where` = "Group 2, " for its names). */
+  function drawList(rows, any, where) {
+    const out = [];
+    const total = rows.length;
+    rows.forEach((r, i) => {
       const n = i + 1;
+      if (r.group) {
+        out.push(drawGroup(r, rows, i, any));
+        return;
+      }
       const f = fieldOf(r.field);
       if (!VERBS[f.kind].some(([v]) => v === r.verb)) r.verb = VERBS[f.kind][0][0];
       const row = make("div", "as-row");
+      drawn.set(r, row);
       row.setAttribute("role", "group");
-      row.setAttribute("aria-label", `Condition ${n} of ${total}`);
-      const join = make("span", "as-join", i === 0 ? "" : model.any ? "or" : "and");
+      row.setAttribute("aria-label", `${where}Condition ${n} of ${total}`);
+      const join = make("span", "as-join", i === 0 ? "" : any ? "or" : "and");
       join.setAttribute("aria-hidden", "true");
-      const field = selectOf(FIELDS.map((x) => [x.key, x.label]), r.field, `Condition ${n}: field`);
+      const field = selectOf(FIELDS.map((x) => [x.key, x.label]), r.field, `${where}Condition ${n}: field`);
       field.className = "as-field";
       field.addEventListener("change", () => {
         r.field = field.value;
         r.value = "";
         r.value2 = "";
         r.verb = VERBS[fieldOf(r.field).kind][0][0];
-        render(i, "field");
+        focusNext = { row: r, what: "field" };
+        render();
         changed();
       });
-      const verb = selectOf(VERBS[f.kind], r.verb, `Condition ${n}: test`);
+      const verb = selectOf(VERBS[f.kind], r.verb, `${where}Condition ${n}: test`);
       verb.className = "as-verb";
       verb.addEventListener("change", () => {
         const before = r.verb;
         r.verb = verb.value;
         // (between / within and the header's tests change the value's controls)
-        if ([before, r.verb].some((v) => ["between", "within", "present", "absent"].includes(v))) render(i, "verb");
+        if ([before, r.verb].some((v) => ["between", "within", "present", "absent"].includes(v))) { focusNext = { row: r, what: "verb" }; render(); }
         changed();
       });
       const values = make("span", "as-values");
-      values.append(...valueControls(r, n, changed));
+      values.append(...valueControls(r, `${where}Condition ${n}`, changed));
       const add = make("button", "as-add", "+");
       add.type = "button";
-      add.setAttribute("aria-label", `Add a condition after condition ${n}`);
+      add.setAttribute("aria-label", `${where}Add a condition after condition ${n}`);
       add.title = "Add a condition after this one";
-      add.addEventListener("click", () => addRow(i + 1));
+      add.addEventListener("click", () => addRow(i + 1, rows));
       const remove = make("button", "as-remove", "−");
       remove.type = "button";
-      remove.setAttribute("aria-label", `Remove condition ${n}`);
+      remove.setAttribute("aria-label", `${where}Remove condition ${n}`);
       remove.title = "Remove this condition";
       remove.disabled = total === 1;
-      remove.addEventListener("click", () => removeRow(i));
+      remove.addEventListener("click", () => removeRow(i, rows));
       row.append(join, field, verb, values, add, remove);
-      list.append(row);
+      out.push(row);
     });
-    document.getElementById("as-fewer").disabled = total === 1;
-    if (focusRow !== undefined) {
-      const row = list.children[Math.min(focusRow, total - 1)];
-      const target = focusWhat === "verb" ? row?.querySelector(".as-verb") : focusWhat === "value" ? row?.querySelector(".as-values input, .as-values select") : row?.querySelector(".as-field");
-      target?.focus();
-    }
+    return out;
   }
 
-  function addRow(at) {
-    const last = model.rows[at - 1];
+  /** A group: its own Match all / any, Leave out, its conditions, Remove Group. */
+  function drawGroup(g, rows, i, any) {
+    const n = rows.filter((x, k) => x.group && k <= i).length;
+    const name = `Group ${n}`;
+    const box = make("div", "as-group");
+    drawn.set(g, box);
+    box.setAttribute("role", "group");
+    box.setAttribute("aria-label", `${name}${g.not ? ", left out" : ""}`);
+    const head = make("div", "as-group-head");
+    const join = make("span", "as-join", i === 0 ? "" : any ? "or" : "and");
+    join.setAttribute("aria-hidden", "true");
+    const match = selectOf([["all", "matching all of these"], ["any", "matching any of these"]], g.any ? "any" : "all", `${name}: match`);
+    match.className = "as-group-match";
+    match.addEventListener("change", () => { g.any = match.value === "any"; focusNext = { row: g, what: "group" }; render(); changed(); });
+    const lead = make("span", "as-group-lead", "Messages");
+    const notLabel = make("label", "as-group-not");
+    const not = make("input");
+    not.type = "checkbox";
+    not.checked = !!g.not;
+    not.addEventListener("change", () => {
+      g.not = not.checked;
+      box.classList.toggle("left-out", g.not);
+      box.setAttribute("aria-label", `${name}${g.not ? ", left out" : ""}`);
+      changed();
+      say(g.not ? `${name}: messages matching it are left out.` : `${name}: messages must match it.`);
+    });
+    notLabel.append(not, " Leave out messages that match this group (NOT)");
+    const removeGroup = make("button", "as-remove-group", "Remove Group");
+    removeGroup.type = "button";
+    removeGroup.setAttribute("aria-label", `Remove ${name}`);
+    removeGroup.addEventListener("click", () => {
+      if (rows.length === 1) { rows.splice(0, 1, blank()); } else { rows.splice(i, 1); }
+      focusNext = { row: rows[Math.max(0, i - 1)], what: "field" };
+      render();
+      changed();
+      say(`${name} removed.`);
+    });
+    head.append(join, lead, match, notLabel, removeGroup);
+    const inner = make("div", "as-group-rows");
+    if (!Array.isArray(g.rows) || !g.rows.length) g.rows = [blank()];
+    inner.append(...drawList(g.rows, !!g.any, `${name}, `));
+    box.classList.toggle("left-out", !!g.not);
+    box.append(head, inner);
+    return box;
+  }
+
+  function addRow(at, rows = model.rows) {
+    const last = rows[at - 1];
     // (a new row starts like the one before it: several "From contains" rows are common)
     const r = blank();
-    if (last) { r.field = last.field; r.verb = last.verb; }
-    model.rows.splice(at, 0, r);
-    render(at, "value");
+    if (last && !last.group) { r.field = last.field; r.verb = last.verb; }
+    rows.splice(at, 0, r);
+    focusNext = { row: r, what: "value" };
+    render();
     changed();
-    say(`Condition ${at + 1} added: ${describe(r)}. ${model.rows.length} conditions.`);
+    say(`Condition ${at + 1} added: ${describe(r)}. ${rows.length} conditions${rows === model.rows ? "" : " in this group"}.`);
   }
 
-  function removeRow(i) {
-    if (model.rows.length === 1) return;
-    const [r] = model.rows.splice(i, 1);
-    render(Math.max(0, i - 1), "field");
+  function removeRow(i, rows = model.rows) {
+    if (rows.length === 1) return;
+    const [r] = rows.splice(i, 1);
+    focusNext = { row: rows[Math.max(0, i - 1)], what: "field" };
+    render();
     changed();
-    say(`Condition ${i + 1} removed (${describe(r)}). ${model.rows.length} ${model.rows.length === 1 ? "condition" : "conditions"} left.`);
+    say(`Condition ${i + 1} removed${r.group ? "" : ` (${describe(r)})`}. ${rows.length} left.`);
+  }
+
+  /** Add Group: a box of conditions of its own (with two rows to start with). */
+  function addGroup() {
+    const g = { group: true, any: false, not: false, rows: [blank(), blank()] };
+    model.rows.push(g);
+    focusNext = { row: g.rows[0], what: "field" };
+    render();
+    changed();
+    say(`Group added, with two conditions. Choose whether its messages match all or any of them, and whether to leave them out.`);
   }
 
   /** The rows changed: the search text follows them, unless typed over. */
@@ -359,7 +464,11 @@
     if (model.edited) return;
     const q = buildQuery();
     document.getElementById("as-query").value = q;
-    document.querySelectorAll("#as-rows .as-join").forEach((j, i) => { j.textContent = i === 0 ? "" : model.any ? "or" : "and"; });
+    // (the and / or between top-level rows follow Match all / any)
+    [...document.getElementById("as-rows").children].forEach((row, i) => {
+      const j = row.querySelector(":scope > .as-join, :scope > .as-group-head > .as-join");
+      if (j) j.textContent = i === 0 ? "" : model.any ? "or" : "and";
+    });
     document.getElementById("as-go").disabled = !q;
   }
 
@@ -450,6 +559,7 @@
     });
     document.getElementById("as-more").addEventListener("click", () => addRow(model.rows.length));
     document.getElementById("as-fewer").addEventListener("click", () => removeRow(model.rows.length - 1));
+    document.getElementById("as-group").addEventListener("click", addGroup);
     document.getElementById("as-clear").addEventListener("click", () => {
       model.rows = [blank()];
       model.accounts = [];

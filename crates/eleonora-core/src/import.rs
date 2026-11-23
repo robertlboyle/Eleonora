@@ -49,6 +49,13 @@ pub struct ImportOptions {
     /// archive to it, Some(false) keeps it as an account of its own, None asks (the import
     /// stops with `Error::AccountExists` saying so). The same archive again always continues.
     pub merge_account: Option<bool>,
+    /// Only these mailboxes of what's found (by their folder path as found: "Business.fol/Clients",
+    /// "In"); None = all.
+    pub only: Option<Vec<String>>,
+    /// Into this account (its id) instead of one made for the files: classic Eudora's mail into
+    /// the account its main personality became, its mailboxes under their plain names (In =
+    /// the Inbox, "Business.fol" = Business), so mail the server sends again merges with it.
+    pub into_account: Option<i64>,
 }
 
 /// Who a classic Eudora folder belonged to: its main address (the dominant personality's
@@ -105,6 +112,8 @@ impl Default for ImportOptions {
             restart: false,
             account: None,
             merge_account: None,
+            only: None,
+            into_account: None,
         }
     }
 }
@@ -299,7 +308,13 @@ pub fn import(library: &mut Library, paths: &[PathBuf], options: &ImportOptions,
     }
     progress.report(0, 0, "Looking for mailboxes…");
     let discovery = sources::discover(paths)?;
-    let sources = discovery.sources;
+    let mut sources = discovery.sources;
+    if let Some(only) = &options.only {
+        sources.retain(|s| only.iter().any(|o| o == &s.folder));
+        if sources.is_empty() {
+            return Err(Error::Other("none of the mailboxes chosen were found".into()));
+        }
+    }
     // Whose mail: the address given, else a classic Eudora folder's own, else "imported files".
     let eudora = paths.iter().find(|p| p.is_dir()).and_then(|p| eudora_identity(p));
     let (kind, address, account_name) = match (&options.account, &eudora) {
@@ -313,7 +328,7 @@ pub fn import(library: &mut Library, paths: &[PathBuf], options: &ImportOptions,
     };
     // An account of its own holds its folders at the top; "imported files" groups by import.
     let destination = options.destination.clone().unwrap_or_else(|| {
-        if address.is_some() {
+        if address.is_some() || options.into_account.is_some() {
             return String::new();
         }
         let name = paths[0].file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_else(|| "Imported".into());
@@ -332,11 +347,16 @@ pub fn import(library: &mut Library, paths: &[PathBuf], options: &ImportOptions,
     let total: u64 = per_source.iter().sum();
 
     // Folders, and the import row (new, or the unfinished one being resumed).
-    let source_key = serde_json::to_string(&(paths.iter().map(|p| std::fs::canonicalize(p).unwrap_or_else(|_| p.clone())).collect::<Vec<_>>(), &destination))?;
+    let source_key = serde_json::to_string(&(
+        paths.iter().map(|p| std::fs::canonicalize(p).unwrap_or_else(|_| p.clone())).collect::<Vec<_>>(),
+        &destination,
+        &options.only,
+        &options.into_account,
+    ))?;
     let (import_id, checkpoint, folder_ids) = {
         let tx = library.conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
         let mut separate = false;
-        if let Some(address) = &address {
+        if let (None, Some(address)) = (options.into_account, &address) {
             if let Some((id, source)) = db::find_account(&tx, kind, address)? {
                 let same_archive = source.as_deref().is_some_and(|s| s.starts_with(&paths[0].display().to_string()));
                 match options.merge_account {
@@ -358,14 +378,24 @@ pub fn import(library: &mut Library, paths: &[PathBuf], options: &ImportOptions,
                 }
             }
         }
-        let account = db::import_account(&tx, kind, address.as_deref(), &account_name, &account_source, separate, now())?;
+        let account = match options.into_account {
+            Some(id) => id,
+            None => db::import_account(&tx, kind, address.as_deref(), &account_name, &account_source, separate, now())?,
+        };
         let mut folder_ids = Vec::with_capacity(sources.len());
         for source in &sources {
-            let path = match (destination.is_empty(), source.folder.is_empty()) {
+            let plain;
+            let source_folder = if options.into_account.is_some() {
+                plain = if source.folder.is_empty() { "Inbox".to_string() } else { crate::rules::plain_folder_path(&source.folder) };
+                &plain
+            } else {
+                &source.folder
+            };
+            let path = match (destination.is_empty(), source_folder.is_empty()) {
                 (true, true) => "Imported".to_string(),
-                (true, false) => source.folder.clone(),
+                (true, false) => source_folder.clone(),
                 (false, true) => destination.clone(),
-                (false, false) => format!("{destination}/{}", source.folder),
+                (false, false) => format!("{destination}/{}", source_folder),
             };
             folder_ids.push((db::ensure_folder(&tx, account, &path)?, path));
         }
@@ -1138,7 +1168,7 @@ mod tests {
         import(library, &paths, &options, &Silent).unwrap().counts
     }
 
-    /// A slip in a name ("Fred Semaru" for Fred Semrau): the search finds the one
+    /// A slip in a name ("Fred Kestaru" for Fred Kestrau): the search finds the one
     /// message with the slip, and offers the spelling the mail holds, with how many that finds.
     #[test]
     fn a_misspelled_search_offers_the_spelling_the_mail_has() {
@@ -1147,30 +1177,30 @@ mod tests {
         let src = dir.path().join("src");
         std::fs::create_dir_all(&src).unwrap();
         let from = |n: usize, name: &str, body: &str| {
-            format!("From: {name} <fsemrau@example-law.com>\r\nTo: bob@example.com\r\nSubject: Township matter {n}\r\nDate: Mon, {} Jan 2024 10:00:00 +0000\r\nMessage-ID: <s{n}@x>\r\n\r\n{body}\r\n", n + 1)
+            format!("From: {name} <fkestrau@example-law.com>\r\nTo: bob@example.com\r\nSubject: Project update {n}\r\nDate: Mon, {} Jan 2024 10:00:00 +0000\r\nMessage-ID: <s{n}@x>\r\n\r\n{body}\r\n", n + 1)
         };
         // ("free", spelled like "Fred" and in many more messages: a word the mail has, never
         // "corrected")
         let free = |n: usize| format!("From: Shop <deals@example.com>\r\nTo: bob@example.com\r\nSubject: Free shipping {n}\r\nDate: Tue, 2 Jan 2024 10:00:00 +0000\r\nMessage-ID: <f{n}@x>\r\n\r\nFree delivery.\r\n");
         let files: Vec<(String, String)> = (0..5)
-            .map(|n| (format!("{n}.eml"), from(n, "Fred Semrau", "Regards, Fred Semrau, Esq.")))
+            .map(|n| (format!("{n}.eml"), from(n, "Fred Kestrau", "Regards, Fred Kestrau")))
             .chain((0..30).map(|n| (format!("free{n}.eml"), free(n))))
-            .chain(std::iter::once(("typo.eml".to_string(), format!("From: Ann <ann@example.com>\r\nTo: bob@example.com\r\nSubject: Hanover\r\nDate: Mon, 9 Jan 2024 10:00:00 +0000\r\nMessage-ID: <t@x>\r\n\r\nAsk Fred Semaru about it.\r\n"))))
+            .chain(std::iter::once(("typo.eml".to_string(), format!("From: Ann <ann@example.com>\r\nTo: bob@example.com\r\nSubject: Hanover\r\nDate: Mon, 9 Jan 2024 10:00:00 +0000\r\nMessage-ID: <t@x>\r\n\r\nAsk Fred Kestaru about it.\r\n"))))
             .collect();
         let refs: Vec<(&str, String)> = files.iter().map(|(n, t)| (n.as_str(), t.clone())).collect();
         import_files(&mut library, &src, &refs, "Inbox");
-        let (result, _) = library.search("Fred Semaru", 10, crate::SortOrder::Newest).unwrap();
+        let (result, _) = library.search("Fred Kestaru", 10, crate::SortOrder::Newest).unwrap();
         assert_eq!(result.total, 1, "only the message with the slip");
         let s = result.suggestions.first().expect("a spelling offered");
-        assert_eq!(s.query, "Fred Semrau");
-        assert!(s.why.contains("“Semrau”") && s.why.contains("5 messages"), "{}", s.why);
+        assert_eq!(s.query, "Fred Kestrau");
+        assert!(s.why.contains("“Kestrau”") && s.why.contains("5 messages"), "{}", s.why);
         // a field name and lowercase are kept as typed
-        let (result, _) = library.search("from:semaru", 10, crate::SortOrder::Newest).unwrap();
-        assert_eq!(result.suggestions.first().map(|s| s.query.as_str()), Some("from:semrau"));
+        let (result, _) = library.search("from:kestaru", 10, crate::SortOrder::Newest).unwrap();
+        assert_eq!(result.suggestions.first().map(|s| s.query.as_str()), Some("from:kestrau"));
         // a search that finds plenty offers nothing
         let (result, _) = library.search("Township", 10, crate::SortOrder::Newest).unwrap();
         assert!(result.suggestions.is_empty());
-        assert_eq!(crate::index::edits("semaru", "semrau"), 1, "two letters swapped count as one change");
+        assert_eq!(crate::index::edits("kestaru", "kestrau"), 1, "two letters swapped count as one change");
     }
 
     #[test]
@@ -1256,6 +1286,178 @@ mod tests {
         library.set_search_scope(&format!("account:{account}"), Some(true)).unwrap();
         assert!(!library.search_scope().unwrap().contains_key(&format!("account:{account}")));
         assert!(library.set_search_scope("folder:x", Some(true)).is_err());
+    }
+
+    #[test]
+    fn boolean_searches_group_words_and_any_header() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut library = Library::open(&dir.path().join("lib"), Access::Write, &Silent).unwrap();
+        let src = dir.path().join("src");
+        std::fs::create_dir_all(&src).unwrap();
+        let mail = |from: &str, id: &str, subject: &str, ext: Option<&str>| {
+            let ext = ext.map(|e| format!("X-Whatever-Ext-Header: {e}
+")).unwrap_or_default();
+            format!("From: {from}
+To: me@x.com
+Subject: {subject}
+Message-ID: <{id}@x>
+{ext}Date: Fri, 1 Dec 1999 12:00:00 +0000
+
+hello
+")
+        };
+        import_files(
+            &mut library,
+            &src,
+            &[
+                ("1.eml", mail("ann@a.com", "1", "roof", Some("alpha"))),
+                ("2.eml", mail("bob@b.com", "2", "roof", Some("beta"))),
+                ("3.eml", mail("ann@a.com", "3", "paint", Some("alpha"))),
+                ("4.eml", mail("carol@c.com", "4", "roof", None)),
+                ("5.eml", mail("dave@d.com", "5", "gutter contract", None)),
+            ],
+            "Inbox",
+        );
+        while library.update_header_index(10).unwrap() > 0 {}
+        library.commit_header_index().unwrap();
+        let found = |q: &str| {
+            let (_, rows) = library.search(q, 10, crate::SortOrder::Newest).unwrap();
+            let mut ids: Vec<String> = rows.into_iter().map(|r| r.message_id.trim_matches(['<', '>']).split('@').next().unwrap().to_string()).collect();
+            ids.sort();
+            ids.join(",")
+        };
+        assert_eq!(found("x-whatever-ext-header:alpha"), "1,3");
+        assert_eq!(found("x-whatever-ext-header=alpha"), "1,3", "name=value");
+        assert_eq!(found("(subject:roof AND from:ann) OR (subject:paint AND x-whatever-ext-header:alpha)"), "1,3");
+        assert_eq!(found("subject:roof NOT (from:bob OR x-whatever-ext-header:alpha)"), "4");
+        assert_eq!(found("(x-whatever-ext-header=alpha OR x-whatever-ext-header=beta) AND NOT from:bob"), "1,3");
+        assert_eq!(found("subject:roof AND NOT x-whatever-ext-header:*"), "4");
+        assert_eq!(found("(roof AND ann) NOT (roof AND bob)"), "1");
+        // what Advanced Search's groups make
+        assert_eq!(found("from:ann subject:roof NOT ( from:bob subject:roof )"), "1");
+        assert_eq!(found("( X-Whatever-Ext-Header:alpha OR X-Whatever-Ext-Header:beta ) subject:roof"), "1,2");
+        assert_eq!(found("subject:roof OR ( received:>=1970-01-01 NOT ( from:bob ) )"), "1,2,3,4,5");
+        assert_eq!(found("subject:paint OR ( received:>=1970-01-01 NOT ( from:ann ) )"), "2,3,4,5");
+        // nested parentheses, NOT( with no space, + for AND, and = with a phrase
+        assert_eq!(found(r#"((roof+ann) AND NOT(bob+beta)) OR subject="gutter contract""#), "1,5");
+        assert_eq!(found(r#"((roof AND ann) AND NOT(bob AND beta)) OR subject="gutter contract""#), "1,5");
+        assert_eq!(found(r#"((roof OR paint) AND NOT(bob OR carol)) OR subject="gutter contract""#), "1,3,5");
+        assert_eq!(found("(((roof OR paint) NOT carol) NOT (from:bob)) OR (paint AND x-whatever-ext-header=alpha)"), "1,3");
+        // AND before OR, and the operators only in capitals
+        assert_eq!(found("roof AND ann OR paint"), "1,3", "(roof AND ann) OR paint");
+        assert_eq!(found("paint OR roof AND bob"), "2,3");
+        assert_eq!(found("roof AND (ann OR paint)"), "1", "parentheses around the OR: roof with ann, or roof with paint");
+        assert_eq!(found("roof (ann OR bob)"), "1,2");
+        assert_eq!(found("paint OR roof bob"), "2,3");
+        assert_eq!(found("NOT from:bob"), "1,3,4,5");
+        assert_eq!(found("roof and ann"), "", "lowercase and is a word");
+    }
+
+    #[test]
+    fn attachments_are_found_by_name_and_by_type() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut library = Library::open(&dir.path().join("lib"), Access::Write, &Silent).unwrap();
+        let src = dir.path().join("src");
+        std::fs::create_dir_all(&src).unwrap();
+        let mail = |id: &str, files: &[&str]| {
+            let mut m = format!("From: ann@a.com
+To: me@x.com
+Subject: s{id}
+Message-ID: <{id}@x>
+Date: Fri, 1 Dec 1999 12:00:00 +0000
+MIME-Version: 1.0
+Content-Type: multipart/mixed; boundary=\"b\"
+
+--b
+Content-Type: text/plain
+
+hello
+");
+            for f in files {
+                m.push_str(&format!("--b
+Content-Type: application/octet-stream; name=\"{f}\"
+Content-Disposition: attachment; filename=\"{f}\"
+Content-Transfer-Encoding: base64
+
+aGVsbG8=
+"));
+            }
+            m.push_str("--b--
+");
+            m
+        };
+        import_files(
+            &mut library,
+            &src,
+            &[
+                ("1.eml", mail("1", &["Q3 report.pdf"])),
+                ("2.eml", mail("2", &["budget.xlsx", "photo.JPG"])),
+                ("3.eml", mail("3", &["notes.docx"])),
+                ("4.eml", mail("4", &["old.doc"])),
+                ("5.eml", mail("5", &[])),
+            ],
+            "Inbox",
+        );
+        let found = |q: &str| {
+            let (_, rows) = library.search(q, 10, crate::SortOrder::Newest).unwrap();
+            let mut ids: Vec<String> = rows.into_iter().map(|r| r.message_id.trim_matches(['<', '>']).split('@').next().unwrap().to_string()).collect();
+            ids.sort();
+            ids.join(",")
+        };
+        assert_eq!(found("filetype:pdf"), "1");
+        assert_eq!(found("filetype:doc"), "4", "doc isn't docx");
+        assert_eq!(found("ext:.docx"), "3");
+        assert_eq!(found("filetype:document"), "1,3,4");
+        assert_eq!(found("filetype:spreadsheet"), "2");
+        assert_eq!(found("filetype:image"), "2", "any case");
+        assert_eq!(found("filetype:pdf,xlsx"), "1,2");
+        assert_eq!(found("filetype:spreadsheets"), "2");
+        assert_eq!(found("filetype:excel received:1999"), "2", "beside a date word");
+        assert_eq!(found("filetype:document -filetype:pdf"), "3,4");
+        assert_eq!(found("attachment:report"), "1");
+        assert_eq!(found(r#"attachment:"q3 report""#), "1");
+        assert_eq!(found("attachment:budg*"), "2");
+        assert_eq!(found("hasattachment:no"), "5");
+        assert_eq!(found("(filetype:spreadsheet OR attachment:notes) from:ann"), "2,3");
+    }
+
+    #[test]
+    fn a_header_value_with_spaces_and_dots_is_a_phrase_in_quotes() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut library = Library::open(&dir.path().join("lib"), Access::Write, &Silent).unwrap();
+        let src = dir.path().join("src");
+        std::fs::create_dir_all(&src).unwrap();
+        let mail = |id: &str, from: &str, value: &str| {
+            format!("From: {from}\r\nTo: me@x.com\r\nSubject: s{id}\r\nMessage-ID: <{id}@x>\r\nX-Whatever-New-Header: {value}\r\nDate: Fri, 1 Dec 1999 12:00:00 +0000\r\n\r\nhello\r\n")
+        };
+        import_files(
+            &mut library,
+            &src,
+            &[
+                ("1.eml", mail("1", "ann@a.com", "Some Value 3.0")),
+                ("2.eml", mail("2", "bob@b.com", "Some Value 3.0 beta")),
+                ("3.eml", mail("3", "ann@a.com", "Some Value 3.1")),
+                ("4.eml", mail("4", "carol@c.com", "Other Value 3.0")),
+                ("5.eml", mail("5", "dave@d.com", "v 3.05")),
+            ],
+            "Inbox",
+        );
+        while library.update_header_index(10).unwrap() > 0 {}
+        library.commit_header_index().unwrap();
+        let found = |q: &str| {
+            let (_, rows) = library.search(q, 10, crate::SortOrder::Newest).unwrap();
+            let mut ids: Vec<String> = rows.into_iter().map(|r| r.message_id.trim_matches(['<', '>']).split('@').next().unwrap().to_string()).collect();
+            ids.sort();
+            ids.join(",")
+        };
+        assert_eq!(found(r#"x-whatever-new-header="Some Value 3.0""#), "1,2", "the words in that order, anywhere in the value");
+        assert_eq!(found(r#"X-WHATEVER-NEW-HEADER:"some value 3.0""#), "1,2", "any case, : or =");
+        assert_eq!(found(r#"x-whatever-new-header="Some Value 3.0" -x-whatever-new-header=beta"#), "1");
+        assert_eq!(found(r#"(x-whatever-new-header="Some Value 3.0" AND from:ann) OR x-whatever-new-header="other value""#), "1,4");
+        assert_eq!(found("x-whatever-new-header=3.1"), "3");
+        assert_eq!(found("x-whatever-new-header=3.05"), "5");
+        assert_eq!(found("x-whatever-new-header=3.0"), "1,2,4", "never part of a word");
+        assert_eq!(found("x-whatever-new-header:*"), "1,2,3,4,5");
     }
 
     #[test]
@@ -1521,6 +1723,7 @@ mod tests {
                 ("2.eml", mail("Me <me@x.com>", "Ann Smith <ann@a.com>", "2@x")),
                 ("3.eml", mail("Andy Brown <andy@b.com>", "me@x.com", "3@x")),
                 ("4.eml", mail("Me <me@x.com>", "Bob Anders <bob@c.com>", "4@x")),
+                ("5.eml", mail("Me <me@x.com>", "Annie <ann@a.com>", "5@x")),
             ],
             "All",
         );
@@ -1533,6 +1736,18 @@ mod tests {
         assert_eq!(names("an", true, false), vec!["ann@a.com", "bob@c.com"], "only people I wrote to");
         assert_eq!(names("an", false, true), vec!["andy@b.com"], "only people who wrote to me");
         assert!(names("me", true, true).is_empty());
+        // any part of a name or address, and several words each anywhere
+        assert_eq!(names("nders", true, true), vec!["bob@c.com"]);
+        assert_eq!(names("b.co", true, true), vec!["andy@b.com"]);
+        assert_eq!(names("brown and", true, true), vec!["andy@b.com"]);
+        // the full name, not a nickname used once
+        let name_of = |l: &Library, a: &str| l.complete_address(a, true, true, 5).unwrap().into_iter().find(|(_, x)| x == a).map(|(n, _)| n);
+        assert_eq!(name_of(&library, "ann@a.com").as_deref(), Some("Ann Smith"));
+        // once listed, people stay when their mail is gone
+        library.connection().execute_batch("DELETE FROM message_addresses").unwrap();
+        library.rebuild_contacts(&["me@x.com".to_string()]).unwrap();
+        assert_eq!(names("an", true, true), vec!["ann@a.com", "bob@c.com", "andy@b.com"]);
+        assert_eq!(name_of(&library, "ann@a.com").as_deref(), Some("Ann Smith"));
         // a name corrected while writing is offered from then on, and outlasts a rebuild
         let address = "ann@a.com";
         assert_eq!(library.remember_names(&[&format!("Mike Jones <{address}>, bare@x.com"), ""]).unwrap(), 1);

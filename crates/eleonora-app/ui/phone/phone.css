@@ -299,7 +299,7 @@ body.no-tabbar #tabs { bottom: 0; }
 .item .icon { color: var(--accent); }
 .item.red .icon, .item.red .label { color: var(--alert); }
 .item .label { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.item .label .sub { display: block; font-size: 13px; color: var(--text-2); }
+.item .label .sub { display: block; font-size: 13px; color: var(--text-2); white-space: normal; }
 .item .value { color: var(--text-2); font-size: 15px; }
 .item .chev { width: 14px; height: 14px; color: var(--text-2); }
 .item .toggle { margin-left: auto; }
@@ -606,3 +606,17 @@ body.no-tabbar #tabbar { display: none; }
 .form-group .form-row span { flex: none; width: 96px; color: var(--text); }
 .form-group .form-row input { flex: 1; min-width: 0; border: 0; background: none; font-size: 16px; color: inherit; outline: 0; padding: 12px 0; }
 .send-btn.wide { display: block; width: calc(100% - 32px); margin: 8px 16px; }
+
+/* a backup or restore running: the whole status line, wrapped and a little smaller */
+.job-box { display: block; padding: 14px 16px; }
+.job-bar { width: 100%; height: 8px; accent-color: var(--accent, #1a5fd6); }
+.job-pct { margin: 8px 0 2px; font-size: 22px; font-weight: 600; font-variant-numeric: tabular-nums; }
+.job-line { margin: 4px 0; font-size: 13px; line-height: 1.35; white-space: normal; overflow-wrap: anywhere; word-break: break-word; }
+.job-note { margin: 6px 0 0; font-size: 12px; opacity: 0.7; white-space: normal; }
+
+/* Scan the Code */
+.scan-view { position: relative; margin: 12px; border-radius: 14px; overflow: hidden; background: #000; aspect-ratio: 3 / 4; max-height: 62vh; }
+.scan-video { width: 100%; height: 100%; object-fit: cover; display: block; }
+.scan-frame { position: absolute; inset: 18%; border: 3px solid rgba(255, 255, 255, 0.9); border-radius: 16px; box-shadow: 0 0 0 9999px rgba(0, 0, 0, 0.35); pointer-events: none; }
+.scan-say { margin: 4px 16px 12px; font-size: 15px; line-height: 1.4; white-space: normal; }
+.scan-type { display: block; margin: 0 16px 24px; width: calc(100% - 32px); padding: 12px; border-radius: 12px; border: 1px solid currentColor; background: none; color: inherit; font: inherit; }

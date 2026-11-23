@@ -15,6 +15,6 @@ path = "src/main.rs"
 anyhow = "1.0.104"
 chrono = "0.4.45"
 clap = { version = "4.6.7", features = ["derive", "env"] }
-eleonora-core = { version = "2.0.0", path = "../eleonora-core" }
-eleonora-testkit = { version = "2.0.0", path = "../eleonora-testkit" }
+eleonora-core = { version = "2.0.9", path = "../eleonora-core" }
+eleonora-testkit = { version = "2.0.9", path = "../eleonora-testkit" }
 serde_json = "1.0.151"

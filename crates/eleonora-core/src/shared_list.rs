@@ -262,66 +262,10 @@ impl Library {
             self.set_address_list(REMOVING, &left)?;
             return Ok(Some((address, 0, 0)));
         };
-        let folders: Vec<i64> = {
-            let mut stmt = self.conn.prepare("SELECT id FROM folders WHERE account = ?1")?;
-            stmt.query_map(params![account], |r| r.get(0))?.collect::<rusqlite::Result<_>>()?
-        };
-        let list = folders.iter().map(|f| f.to_string()).collect::<Vec<_>>().join(",");
-        let list = if list.is_empty() { "-1".to_string() } else { list };
-        let batch: Vec<i64> = {
-            let mut stmt = self.conn.prepare(&format!("SELECT DISTINCT message FROM locations WHERE folder IN ({list}) LIMIT ?1"))?;
-            stmt.query_map(params![limit as i64], |r| r.get(0))?.collect::<rusqlite::Result<_>>()?
-        };
-        let done = batch.len() as u64;
-        self.in_transaction(|| {
-            for &message in &batch {
-                let elsewhere: bool = self.conn.query_row(
-                    &format!("SELECT EXISTS (SELECT 1 FROM locations WHERE message = ?1 AND folder NOT IN ({list}))"),
-                    params![message],
-                    |r| r.get(0),
-                )?;
-                if elsewhere {
-                    // (also in another mailbox: it stays, without its places here)
-                    self.conn.execute(&format!("DELETE FROM locations WHERE message = ?1 AND folder IN ({list})"), params![message])?;
-                    self.conn.execute(&format!("DELETE FROM server_items WHERE message = ?1 AND folder IN ({list})"), params![message])?;
-                    self.conn.execute(&format!("UPDATE copies SET folder = NULL WHERE message = ?1 AND folder IN ({list})"), params![message])?;
-                } else {
-                    self.purge_message(message)?;
-                }
-            }
-            Ok(())
-        })?;
-        let left: i64 = self.conn.query_row(&format!("SELECT COUNT(DISTINCT message) FROM locations WHERE folder IN ({list})"), [], |r| r.get(0))?;
+        let (done, left) = self.purge_account_batch(account, limit)?;
         if left > 0 {
-            return Ok(Some((address, done, left as u64)));
+            return Ok(Some((address, done, left)));
         }
-        // nothing left in it: everything else that names its folders or the account, then the account
-        self.in_transaction(|| {
-            let tables_with = |column: &str| -> Result<Vec<String>> {
-                let mut stmt = self.conn.prepare(
-                    "SELECT m.name FROM sqlite_master m JOIN pragma_table_info(m.name) p WHERE m.type = 'table' AND p.name = ?1",
-                )?;
-                Ok(stmt.query_map(params![column], |r| r.get(0))?.collect::<rusqlite::Result<_>>()?)
-            };
-            for table in tables_with("folder")? {
-                match table.as_str() {
-                    "copies" => self.conn.execute(&format!("UPDATE copies SET folder = NULL WHERE folder IN ({list})"), [])?,
-                    _ => self.conn.execute(&format!("DELETE FROM \"{table}\" WHERE folder IN ({list})"), [])?,
-                };
-            }
-            // (events belong to calendars, which belong to the account)
-            self.conn.execute("DELETE FROM events WHERE calendar IN (SELECT id FROM calendars WHERE account = ?1)", params![account])?;
-            for table in tables_with("account")? {
-                if table != "folders" && table != "accounts" {
-                    self.conn.execute(&format!("DELETE FROM \"{table}\" WHERE account = ?1"), params![account])?;
-                }
-            }
-            // (folders inside others first, so a parent is never left pointing nowhere)
-            self.conn.execute("UPDATE folders SET parent = NULL WHERE account = ?1", params![account])?;
-            self.conn.execute("DELETE FROM folders WHERE account = ?1", params![account])?;
-            self.conn.execute("DELETE FROM accounts WHERE id = ?1", params![account])?;
-            Ok(())
-        })?;
         let rest: Vec<String> = self.address_list(REMOVING)?.into_iter().filter(|a| lower(a) != key).collect();
         self.set_address_list(REMOVING, &rest)?;
         let no_access: Vec<String> = self.address_list(NO_ACCESS)?.into_iter().filter(|a| lower(a) != key).collect();

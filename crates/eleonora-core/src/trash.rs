@@ -64,6 +64,7 @@ impl Library {
         // mail kept local (`local_only`): emptied here only, its server items kept (so it isn't
         // downloaded again)
         let local = self.local_only_accounts(crate::local_only::Service::Mail)?;
+        let files: std::cell::RefCell<Vec<Vec<u8>>> = std::cell::RefCell::new(Vec::new());
         for account in accounts {
             let Some((folder, _)) = self.existing_trash(*account)? else { continue };
             let kind: String = self.conn.query_row("SELECT kind FROM accounts WHERE id = ?1", params![account], |r| r.get(0))?;
@@ -120,6 +121,8 @@ impl Library {
                         if elsewhere {
                             self.conn.execute("INSERT OR IGNORE INTO index_pending (message) VALUES (?1)", params![id])?;
                         } else {
+                            // (its attachment files: to the Recycle Bin after, when no message uses them)
+                            files.borrow_mut().extend(self.attachment_files_of(*id)?);
                             self.purge_message(*id)?;
                         }
                     }
@@ -127,6 +130,9 @@ impl Library {
                 })?;
             }
         }
+        // classic Eudora's "Delete attachments when emptying Trash": files no message uses any
+        // more, to the Recycle Bin (never one still used by another message)
+        let _ = self.drop_unused_files(&files.into_inner());
         Ok(emptied)
     }
 

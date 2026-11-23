@@ -269,6 +269,17 @@ body.no-mailboxes #folders-pane, body.no-mailboxes .splitter[data-split="folders
 .folder .f-search { flex: none; display: inline-flex; align-items: center; justify-content: center; width: 18px; height: 18px; margin: 0 1px 0 -3px; padding: 0; border: 0; border-radius: 4px; background: transparent; color: inherit; cursor: pointer; }
 .folder .f-search:hover { background: var(--accent-soft, #8882); }
 .folder:has(.f-search.off) .f-name { opacity: 0.6; }
+/* the up arrow that shows a mailbox at the top (light gray, black when on; dark gray and white in dark mode) */
+.folder .f-pin { flex: none; display: inline-flex; align-items: center; justify-content: center; width: 16px; height: 18px; margin: 0 1px 0 -2px; padding: 0; border: 0; border-radius: 4px; background: transparent; color: #c4c4c4; cursor: pointer; position: relative; }
+.folder .f-pin.on { color: #000; }
+.folder .f-pin:hover { background: var(--accent-soft, #8882); color: #555; }
+.folder .f-pin.on:hover { color: #000; }
+.folder .f-pin::after { content: ""; position: absolute; left: 50%; top: 50%; width: 22px; height: 24px; transform: translate(-50%, -50%); }
+@media (prefers-color-scheme: dark) {
+  .folder .f-pin { color: #4a4a4a; }
+  .folder .f-pin.on, .folder .f-pin.on:hover { color: #fff; }
+  .folder .f-pin:hover { color: #9a9a9a; }
+}
 /* beside the search box: include the mailboxes left out (gray), or including them (bold, colored) */
 .search .search-all { flex: none; display: inline-flex; align-items: center; padding: 3px 5px; border: 1px solid transparent; border-radius: 4px; background: transparent; color: var(--muted); opacity: 0.6; cursor: pointer; }
 .search .search-all:hover { opacity: 1; border-color: var(--line); }
@@ -548,6 +559,9 @@ body.skin-eudora:not(.classic) #toolbar .actions .tool { padding: 5px 9px; }
 #message[hidden] { display: none; }
 #message-head { padding: 10px 14px 0; border-bottom: 1px solid var(--line); background: var(--reader-head); user-select: text; }
 #m-subject { margin: 0 0 6px; font-size: 1.25em; font-weight: 600; }
+/* Settings ▸ Mail ▸ Let me edit the subjects of messages: a click on the subject edits it */
+body.edit-subjects #m-subject { cursor: text; }
+body.edit-subjects #m-subject:hover { text-decoration: underline dotted; }
 .m-line { display: flex; gap: 10px; margin: 2px 0; }
 .m-line[hidden] { display: none; }
 .m-label { width: 80px; flex: none; color: var(--muted); text-align: right; }
@@ -637,6 +651,13 @@ body.skin-eudora:not(.classic) #toolbar .actions .tool { padding: 5px 9px; }
 .bk-progress { margin: 8px 0; }
 .bk-progress progress { width: 100%; }
 .bk-failed { color: #c0392b; }
+.ph-offer { display: flex; gap: 18px; align-items: flex-start; margin: 8px 0; }
+.ph-qr { flex: 0 0 auto; width: 220px; height: 220px; background: #fff; border-radius: 8px; padding: 6px; box-sizing: border-box; }
+.ph-qr svg { width: 100%; height: 100%; display: block; }
+.ph-steps { flex: 1; min-width: 0; }
+.ph-steps p { margin: 0 0 8px; }
+.ph-mono { font-family: ui-monospace, Menlo, Consolas, monospace; letter-spacing: 0.04em; user-select: all; overflow-wrap: anywhere; }
+@media (max-width: 560px) { .ph-offer { flex-direction: column; align-items: center; } }
 
 .chip.missing { opacity: 0.6; text-decoration: line-through dotted; }
 
@@ -676,6 +697,7 @@ button.danger { color: #fff; background: #c0392b; border-color: #a93226; }
 .find-bar { display: flex; gap: 6px; align-items: center; padding: 4px 8px; background: var(--panel, #f3f3f3); border-bottom: 1px solid var(--line, #ccc); }
 .find-bar input { flex: 1; max-width: 22em; }
 .find-bar span { min-width: 6em; color: var(--muted, #666); font-size: 12px; }
+.spell-language { display: block; margin-bottom: 8px; }
 .spell-word { font-weight: 600; }
 .spell-context { font-family: var(--mono, monospace); font-size: 12px; color: var(--muted, #555); white-space: pre-wrap; }
 #c-spell-box label { display: flex; gap: 6px; align-items: center; margin: 6px 0; }
@@ -1249,6 +1271,13 @@ dialog.adv-search h2 { margin: 0 0 6px; font-size: 1.25em; }
 .as-rows { display: grid; gap: 6px; padding: 8px; border: 1px solid var(--line); border-radius: 6px; background: var(--list); }
 .as-row { display: grid; grid-template-columns: 2.4em minmax(130px, 1.1fr) minmax(120px, 1fr) minmax(180px, 2fr) auto auto; gap: 6px; align-items: center; }
 .as-join { color: var(--muted); font-size: 0.9em; text-align: right; }
+/* Advanced Search's groups: a box of conditions; a left-out (NOT) group in a red-edged box */
+.as-group { display: grid; gap: 6px; padding: 6px 8px 8px; border: 1px solid var(--line); border-left: 3px solid var(--accent, #1a5fd6); border-radius: 6px; }
+.as-group.left-out { border-left-color: #c42b1c; }
+.as-group-head { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.as-group-head .as-join { min-width: 2.4em; }
+.as-group-rows { display: grid; gap: 6px; padding-left: 1.2em; }
+.as-remove-group { margin-left: auto; }
 .as-values { display: flex; gap: 6px; align-items: center; min-width: 0; }
 .as-values input, .as-values select { flex: 1; min-width: 0; }
 .as-values input[type="number"] { max-width: 9em; }
@@ -1271,6 +1300,12 @@ dialog.adv-search h2 { margin: 0 0 6px; font-size: 1.25em; }
 /* Export to Classic Eudora: the accounts to export (a list that scrolls when long) */
 .ec-accounts { max-height: 12em; overflow: auto; margin: 8px 0; padding: 4px 8px; border: 1px solid var(--line); border-radius: 6px; }
 .ec-accounts legend { padding: 0 4px; }
+#classic-settings-box fieldset { margin: 8px 0; padding: 4px 8px; border: 1px solid var(--line); border-radius: 6px; }
+#classic-settings-box legend { padding: 0 4px; }
+#cs-accounts { max-height: 240px; overflow: auto; }
+.cs-account { margin: 4px 0; }
+#classic-settings-box .cs-sub { margin-left: 1.8em; }
+.cs-account input[type=password] { margin-left: 1.8em; width: 16em; }
 
 /* Settings ▸ Mail ▸ Senders whose pictures always show */
 #pic-senders-box { width: min(560px, 92vw); }
@@ -1317,3 +1352,31 @@ body[data-search="contacts"] #search-all, body[data-search="contacts"] #adv-sear
 /* fewer headers: no Message / Text / Headers / Source tabs, so more of the message shows (they come
    back on another tab, after F7 or View Source) */
 body.compact-headers #m-views:not(.away) { display: none; }
+.cs-left ul { margin: 4px 0 8px 1.2em; padding: 0; }
+
+/* Settings ▸ General ▸ Address completion ▸ Edit the List */
+#completion-box { width: min(760px, 94vw); }
+.cl-tools { display: flex; gap: 8px; align-items: center; margin: 8px 0; flex-wrap: wrap; }
+.cl-tools input[type=search] { flex: 1; min-width: 200px; }
+.cl-list { max-height: 320px; overflow: auto; border: 1px solid var(--line); border-radius: 6px; }
+.cl-banned { max-height: 140px; }
+.cl-row { display: grid; grid-template-columns: minmax(140px, 1.2fr) minmax(160px, 1.4fr) auto auto; gap: 8px; align-items: center; padding: 3px 8px; border-bottom: 1px solid var(--line); }
+.cl-banned .cl-row { grid-template-columns: 1fr auto; }
+.cl-row:last-child { border-bottom: none; }
+.cl-row input { width: 100%; }
+.cl-addr { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cl-when { color: var(--muted, #888); font-size: 0.9em; white-space: nowrap; }
+
+/* The text cursor (I-beam): Eleonora's own, black with a white outline, so it shows on any
+   background. The
+   system's I-beam is drawn by inverting what's behind it, which in the web view can come out
+   white on a light page. */
+:root { --ibeam: url("data:image/svg+xml;utf8,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='24' viewBox='0 0 16 24'%3E%3Cpath d='M4.5 3.5h7M8 3.5v17M4.5 20.5h7' fill='none' stroke='white' stroke-width='3.6' stroke-linecap='round'/%3E%3Cpath d='M4.5 3.5h7M8 3.5v17M4.5 20.5h7' fill='none' stroke='black' stroke-width='1.4' stroke-linecap='round'/%3E%3C/svg%3E") 8 12, text; }
+input:not([type=checkbox]):not([type=radio]):not([type=range]):not([type=button]):not([type=submit]):not([type=color]):not([type=file]),
+textarea, [contenteditable="true"], [contenteditable=""] { cursor: var(--ibeam); }
+
+/* ... and over text that can be selected (the message's header and plain text, Settings and the
+   other windows): the system's I-beam would show there, white. Zero specificity (:where), so any
+   element with a cursor of its own (buttons, links, rows) keeps it. */
+:where(#message-head, #m-body pre.text, dialog, .ph-mono) :where(p, span, div, td, th, li, dd, dt, pre, code, h1, h2, h3, h4, h5, h6, b, i, em, strong, small, label, blockquote):not(:where(button, a, [role=button], select, summary) *),
+:where(#m-body pre.text, .ph-mono) { cursor: var(--ibeam); }
