@@ -220,7 +220,7 @@ fn msgview_open_link(state: tauri::State<'_, Viewer>, url: String) -> Reply<()> 
     let Some(link) = crate::web_link(link) else {
         return Err(format!("Eleonora only opens web links (http, https), not “{}”", url.chars().take(80).collect::<String>()));
     };
-    eleonora_core::graph::open_browser(link).map_err(|e| format!("Couldn't open the browser: {e}"))
+    eleonora_core::meeting_links::open(link).map(|_| ()).map_err(|e| format!("Couldn't open the link: {e}"))
 }
 
 /// An attachment's name and bytes.

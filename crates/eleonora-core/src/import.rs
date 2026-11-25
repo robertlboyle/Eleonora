@@ -307,7 +307,7 @@ pub fn import(library: &mut Library, paths: &[PathBuf], options: &ImportOptions,
         return Err(Error::Other("nothing to import".into()));
     }
     progress.report(0, 0, "Looking for mailboxes…");
-    let discovery = sources::discover(paths)?;
+    let discovery = sources::discover_with(paths, progress)?;
     let mut sources = discovery.sources;
     if let Some(only) = &options.only {
         sources.retain(|s| only.iter().any(|o| o == &s.folder));

@@ -13,7 +13,7 @@
 //!   In.mbx, Out.mbx, Trash.mbx, and Junk.mbx (classic has one of each, whatever the number of
 //!   personalities); the other folders keep their tree as `.fol` folders and `.mbx` mailboxes,
 //!   at the top when one account is exported, else inside a folder per account;
-//! - each mailbox has its `.toc` (header 110 bytes, then a 218-byte summary per message: where
+//! - each mailbox has its `.toc` (header 104 bytes, then a 218-byte summary per message: where
 //!   it is in the .mbx, its date, status, priority, label, sender, and subject) and each folder
 //!   its `descmap.pce` (`Name,File,Type,Status`);
 //! - messages are converted the way classic itself stores them (its own importer,
@@ -155,7 +155,9 @@ const MSFEX_HTML: u16 = 0x0002;
 const TOC_VERSION: u16 = 0x31;
 /// A summary's size in a .toc, and the header's.
 pub const SUMMARY_SIZE: usize = 218;
-pub const TOC_HEADER_SIZE: usize = 110;
+/// (classic's own: 8 saved column widths and 9 sort columns, tocdoc.cpp NUM_SAVED_COLS_WIDTHS /
+/// NUM_SAVED_SORT_COLS; checked 2026-11-24 against 391 real .toc files, all 104 + 218 × count)
+pub const TOC_HEADER_SIZE: usize = 104;
 
 /// One message in a mailbox, as its .toc summary holds it.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -212,7 +214,7 @@ pub fn toc_bytes(name: &str, kind_mbt: i16, mbx_size: u64, sums: &[Summary]) -> 
     b.extend_from_slice(&0i16.to_le_bytes()); // group by subject, sorting, file browser
     b.extend_from_slice(&0i16.to_le_bytes()); // needs compact
     b.extend_from_slice(&[0; 8]); // saved window position (empty: classic's default)
-    for _ in 0..10 {
+    for _ in 0..8 {
         b.extend_from_slice(&(-1i16).to_le_bytes()); // column widths: classic's defaults
     }
     let unread = sums.iter().any(|s| s.state == MS_UNREAD);
@@ -222,7 +224,7 @@ pub fn toc_bytes(name: &str, kind_mbt: i16, mbx_size: u64, sums: &[Summary]) -> 
     b.extend_from_slice(&0i32.to_le_bytes()); // plug-in id
     b.extend_from_slice(&0i32.to_le_bytes()); // plug-in tag
     b.extend_from_slice(&0i16.to_le_bytes()); // splitter
-    b.extend_from_slice(&[0; 11]); // sort columns: not sorted
+    b.extend_from_slice(&[0; 9]); // sort columns: not sorted
     b.push(0); // ad failure
     // the .mbx's size + 1 (classic rebuilds a .toc whose mailbox changed behind its back)
     b.extend_from_slice(&((mbx_size as u32).wrapping_add(1)).to_le_bytes());
@@ -280,8 +282,8 @@ pub fn read_toc(bytes: &[u8]) -> Option<(String, u64, Vec<Summary>)> {
         return None;
     }
     let name = text(&bytes[8..40]);
-    let mbx = u64::from(u32_at(102).wrapping_sub(1));
-    let count = u16_at(108) as usize;
+    let mbx = u64::from(u32_at(96).wrapping_sub(1));
+    let count = u16_at(102) as usize;
     let mut sums = Vec::new();
     let mut at = TOC_HEADER_SIZE;
     while at + SUMMARY_SIZE <= bytes.len() {
@@ -306,6 +308,33 @@ pub fn read_toc(bytes: &[u8]) -> Option<(String, u64, Vec<Summary>)> {
         at += SUMMARY_SIZE;
     }
     (sums.len() % 65536 == count).then_some((name, mbx, sums))
+}
+
+/// Reads a classic .toc as tolerantly as it can, for the import. Classic itself throws away a
+/// .toc it doesn't like and rebuilds it from the .mbx (`CTocDoc::Read`: a version above 0x31, as
+/// 3.x's 0x2E31, or a count that doesn't match, means `Build()`), so real folders hold .toc
+/// files `read_toc` refuses: an older version (0x30 before 6.0.0.5's junk column, 3.x's 0x2E31;
+/// the summaries are the same 218 bytes), a count off after a crash or past 65,535 messages, a
+/// last summary cut short. Every whole summary is read; a summary is matched to its message by
+/// where it starts in the .mbx, so a wrong one simply matches nothing. None only when it can't
+/// be a Windows .toc at all (shorter than its header, or no whole summary when the header says
+/// there are some).
+pub fn read_toc_any(bytes: &[u8]) -> Option<Vec<Summary>> {
+    if bytes.len() < TOC_HEADER_SIZE {
+        return None;
+    }
+    let mut padded = bytes.to_vec();
+    // (classic's own count is the low 16 bits: the file's length decides)
+    let whole = (bytes.len() - TOC_HEADER_SIZE) / SUMMARY_SIZE;
+    let count = u16::from_le_bytes([bytes[102], bytes[103]]) as usize;
+    if whole == 0 && count > 0 {
+        return None;
+    }
+    padded.truncate(TOC_HEADER_SIZE + whole * SUMMARY_SIZE);
+    // (read_toc's own checks: the version and the count made to agree with what's there)
+    padded[0..2].copy_from_slice(&TOC_VERSION.to_le_bytes());
+    padded[102..104].copy_from_slice(&((whole % 65536) as u16).to_le_bytes());
+    read_toc(&padded).map(|(_, _, sums)| sums)
 }
 
 /// A file or folder name classic Eudora (and Windows) accepts, from a mailbox's name.
@@ -865,6 +894,12 @@ fn update_with(library: &Library, dest: &Path, options: &ClassicOptions, budget:
     }
     let state = Connection::open(dest.join(STATE_FILE))?;
     state.execute_batch(STATE_SCHEMA)?;
+    // .toc files written before 2026-11-24 had a 110-byte header, which classic reads as damaged
+    // (and rebuilds without the marks): each is written again once with classic's own 104
+    let header: Option<String> = state.query_row("SELECT value FROM meta WHERE key = 'toc-header'", [], |r| r.get(0)).optional()?;
+    if header.as_deref() != Some("104") {
+        state.execute_batch("UPDATE mailboxes SET toc_size = -1; INSERT OR REPLACE INTO meta (key, value) VALUES ('toc-header', '104');")?;
+    }
     let mut w = Writer { library, root: dest.to_path_buf(), state, report, limit };
     w.run(options, budget, progress)?;
     w.report.seconds = started.elapsed().as_secs_f64();

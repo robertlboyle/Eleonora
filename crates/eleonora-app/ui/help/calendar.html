@@ -1,4 +1,4 @@
-<section id="calendar" data-title="The calendar" data-index="calendar; Day; Week; Month; Agenda; business hours; calendars; show hide calendar; week starts; keys; today; search events; find an event">
+<section id="calendar" data-title="The calendar" data-index="calendar; join the meeting; Zoom; Webex; Zoom app; Day; Week; Month; Agenda; business hours; calendars; show hide calendar; week starts; keys; today; search events; find an event">
 <h1>The calendar</h1>
 <p>Click <b>Calendar</b> in the sidebar. Your calendars from Microsoft 365, Outlook.com, Google, and CalDAV servers (see <a href="#add-dav">Adding contacts and calendars</a>) are listed under it, each in its color; click one to show or hide it.</p>
 <h2>Views</h2>
@@ -9,6 +9,7 @@
 <tr><th>Invites</th><td>Invitations waiting for your answer. See <a href="#invitations">Invitations</a>.</td></tr>
 <tr><th>Trips</th><td>Reservations found in your travel mail. See <a href="#trips">Trips and events from your mail</a>.</td></tr>
 </table>
+<p>Invites and Trips are lists rather than days: from either, <span class="ui">Today</span> goes back to the calendar view you last used (Day, Week, Month, or Agenda), and those buttons go straight to theirs.</p>
 <h2>Finding an event</h2>
 <p>While the calendar is open, the <b>search box at the top of the window</b> searches your events (their title, place, people, and notes) instead of your mail; the results are listed as an Agenda. <kbd>Esc</kbd> clears it, as do <span class="ui">Today</span> and choosing a view. Leave the calendar and the box searches your mail again, with the words you had typed there; come back and your event search is still there.</p>
 <h2>Keys</h2>
@@ -23,6 +24,7 @@
 <p>Double-click a day's heading in Week to open that day. <span class="ui">Settings ▸ Calendar</span> sets the first day of the week and the business day (7 AM to 7 PM at first).</p>
 <h2>Right-click an event</h2>
 <p>Open, Join the meeting, Quick Print; Accept, Tentative, Decline, Propose New Time (invitations); Reply, Reply All, Forward (a message to its people); Edit… and Send as .ics file… (meetings you organized); Private, Show As, Categorize (your labels, which are Outlook's categories); Delete.</p>
+<p><b>Join the meeting</b> is there for Teams and Google Meet meetings, and for any appointment whose place or notes hold a Zoom, Webex, Teams, or Google Meet link (a Zoom or Webex meeting typed into an Outlook appointment, say). A Zoom meeting opens straight in the Zoom app when it's installed on this computer, else in your browser. A Webex meeting opens Webex's join page in your browser, which offers to open the Webex app when you have it (Webex has no way for other programs to open its app directly). Zoom links in messages open in the Zoom app the same way.</p>
 <p><b>Delete</b> does what Outlook does: someone else's meeting is declined, and your own meeting with people is canceled and they're told. For a repeating meeting, choose <b>This meeting</b> or <b>The whole series</b>. Anything else (an appointment, a flight or hotel stay Eleonora added from your travel mail) is simply deleted.</p>
 <p><b>Delete is always there</b>: in the right-click menu, as <span class="ui">Delete…</span> in an event's window, and in the <span class="ui">Edit Appointment</span> window. It asks first. An event Eleonora added that hasn't reached the server yet is never made there. Only an event on a calendar someone shared with you can't be deleted (its owner's to change); Eleonora says so, and clicking that calendar in the sidebar hides it.</p>
 <p><b>Canceled meetings leave by themselves:</b> when someone else cancels a meeting that hasn't happened yet, Eleonora takes it off your calendar (and off it in Microsoft 365 or Google) without sending anything, as Outlook does. Deleting a canceled meeting yourself removes it too: a canceled meeting can't be declined. Canceled meetings already over are left where they are.</p>
@@ -48,12 +50,13 @@
 <p>In <span class="ui">Settings ▸ Calendar ▸ Zoom</span>, type your Personal Meeting Room link: Online meeting ▸ Zoom then puts it in the appointment. For a new meeting of its own each time (its own ID and passcode), make a Zoom app as that page describes, type its Client ID and Secret, and choose <b>Sign in to Zoom</b>.</p>
 </section>
 
-<section id="invitations" data-title="Invitations" data-index="invitation; invite; accept; tentative; decline; propose new time; Invites view; conflicts; spam invitation; RSVP; iCalendar reply">
+<section id="invitations" data-title="Invitations" data-index="invitation; invite; accept; tentative; decline; propose new time; ignore invitation; Show in Invites Again; Invites view; conflicts; spam invitation; RSVP; iCalendar reply">
 <h1>Invitations</h1>
 <p>Invitations you haven't answered are on your calendar (as tentative) and listed in the calendar's <b>Invites</b> view, a card for each with any meetings that <b>conflict</b> with it. The invitation email shows the same choices in a bar above the message:</p>
 <ul>
 <li><b>Accept</b>, <b>Tentative</b>, <b>Decline</b>: the organizer is told. Declining asks first. For a series, the answer covers every meeting in it.</li>
 <li><b>Propose New Time…</b>: Tentative or Decline with another start and end and a message.</li>
+<li><b>Ignore</b>: takes the invitation out of Invites without answering it. <b>Nothing is sent</b>; the meeting stays on your calendar on its day, still unanswered, and you can answer it there later. For a series, every meeting in it is ignored. To list it in Invites again, right-click the meeting in the calendar and choose <b>Show in Invites Again</b>. (Right-clicking an unanswered meeting also offers Ignore.)</li>
 <li><b>Join</b>, <b>Show in calendar</b>, <b>Open the email</b>.</li>
 <li><b>Spam</b>: for invitations sent as spam. <b>Nothing is sent</b> (an answer would tell the sender your address works); the meeting leaves your calendar quietly, the email goes to Spam, and later invitations from that sender are removed too.</li>
 </ul>

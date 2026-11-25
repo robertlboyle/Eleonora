@@ -405,6 +405,13 @@ body.reading-right .splitter.horizontal {
 @media (prefers-color-scheme: dark) { .label { background: #3c4043; color: #e8eaed; } }
 
 /* the message in place of the list (Gmail-style, Yahoo-style), with a way back */
+/* the reading pane switched off: the list takes the whole right side; a
+   double-click or Enter opens a message in a window of its own */
+body.no-preview #right { display: flex; flex-direction: column; }
+body.no-preview #right > #list-pane { flex: 1; min-height: 0; }
+body.no-preview .splitter.horizontal, body.no-preview #message-pane { display: none; }
+#preview-toggle svg { display: block; }
+body.reading-replace #preview-toggle { display: none; }
 body.reading-replace #right { display: flex; flex-direction: column; }
 body.reading-replace #right > * { flex: 1; min-height: 0; }
 body.reading-replace .splitter.horizontal { display: none; }
@@ -1305,6 +1312,7 @@ dialog.adv-search h2 { margin: 0 0 6px; font-size: 1.25em; }
 #cs-accounts { max-height: 240px; overflow: auto; }
 .cs-account { margin: 4px 0; }
 #classic-settings-box .cs-sub { margin-left: 1.8em; }
+#classic-settings-box .cs-sub2 { margin-left: 3.6em; }
 .cs-account input[type=password] { margin-left: 1.8em; width: 16em; }
 
 /* Settings ▸ Mail ▸ Senders whose pictures always show */

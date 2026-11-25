@@ -1287,14 +1287,15 @@ pub(crate) fn web_link(url: &str) -> Option<&str> {
 }
 
 /// Opens a link from a message in the computer's default browser; the window shows the real
-/// address on hover before the click.
+/// address on hover before the click. A Zoom meeting's link opens in the Zoom app when it's
+/// installed (`meeting_links::open`). Answers where it went: "Zoom" or "browser".
 #[tauri::command]
-async fn open_link(url: String) -> Reply<()> {
+async fn open_link(url: String) -> Reply<String> {
     let Some(link) = web_link(&url) else {
         return Err(format!("Eleonora only opens web links (http, https), not “{}”", url.chars().take(80).collect::<String>()));
     };
     // (the same Windows / Mac / Linux opener the Microsoft sign-in uses)
-    eleonora_core::graph::open_browser(link).map_err(|e| format!("Couldn't open the browser: {e}"))
+    eleonora_core::meeting_links::open(link).map(str::to_string).map_err(|e| format!("Couldn't open the link: {e}"))
 }
 
 /// Calls a contact's phone number: a `tel:` link (RFC 3966, which every phone app reads) handed to
@@ -1993,6 +1994,19 @@ async fn invites_list(handle: tauri::AppHandle) -> Reply<Vec<eleonora_core::invi
 #[tauri::command]
 async fn invite_spam(app: tauri::State<'_, App>, event: i64, series: Option<bool>) -> Reply<Vec<String>> {
     app.with(|l| l.invite_spam(event, series.unwrap_or(false)))
+}
+
+/// Ignores an invitation: out of Invites, still on the calendar, nothing
+/// sent; `ignore` false shows it again, none only says whether it's ignored.
+#[tauri::command]
+async fn invite_ignore(app: tauri::State<'_, App>, event: i64, ignore: Option<bool>) -> Reply<bool> {
+    match ignore {
+        Some(ignore) => app.with(|l| {
+            l.ignore_invite(event, ignore)?;
+            l.invite_ignored(event)
+        }),
+        None => app.with_free(|l| l.invite_ignored(event)),
+    }
 }
 
 /// A message's invitation (its invite file) and its event on the calendar, if it has one.
@@ -3311,6 +3325,42 @@ async fn plugin_remove(app: tauri::State<'_, App>, id: String) -> Reply<()> {
 async fn plugin_run(handle: tauri::AppHandle, id: String, command: String, context: serde_json::Value) -> Reply<eleonora_core::plugins::Output> {
     use tauri::Manager;
     tauri::async_runtime::spawn_blocking(move || handle.state::<App>().with(|l| l.plugin_run(&id, &command, &context))).await.map_err(|e| e.to_string())?
+}
+
+/// The files offered in the last Attach list: the only ones `attach_recent` reads.
+static RECENT_OFFERED: std::sync::Mutex<Vec<std::path::PathBuf>> = std::sync::Mutex::new(Vec::new());
+
+/// The files used most recently on this computer, for Attach's quick list.
+#[tauri::command]
+async fn recent_files(limit: Option<usize>) -> Reply<Vec<eleonora_core::recent_files::RecentFile>> {
+    let limit = limit.unwrap_or(20).clamp(1, 50);
+    let list = tauri::async_runtime::spawn_blocking(move || eleonora_core::recent_files::recent(limit)).await.map_err(text)?;
+    *RECENT_OFFERED.lock().unwrap_or_else(|e| e.into_inner()) = list.iter().map(|f| f.path.clone()).collect();
+    Ok(list)
+}
+
+/// A file from Attach's recent list, read to be attached: its name, type, and bytes (base64).
+/// Only a file the list just offered.
+#[tauri::command]
+async fn attach_recent(path: String) -> Reply<serde_json::Value> {
+    use base64::Engine;
+    let path = std::path::PathBuf::from(path);
+    if !RECENT_OFFERED.lock().unwrap_or_else(|e| e.into_inner()).contains(&path) {
+        return Err("That file isn't in the recent list any more: choose it again, or use Browse.".into());
+    }
+    let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| "file".into());
+    let bytes = tauri::async_runtime::spawn_blocking({
+        let path = path.clone();
+        move || std::fs::read(path)
+    })
+    .await
+    .map_err(text)?
+    .map_err(|e| format!("{name} couldn't be read: {e}"))?;
+    Ok(serde_json::json!({
+        "name": name,
+        "mime": eleonora_core::old_attachments::mime_of(&name),
+        "data": base64::engine::general_purpose::STANDARD.encode(&bytes),
+    }))
 }
 
 /// The system's Open dialog: `what` "file", "files" or "folder"; `kind` "mail" filters to
@@ -5851,6 +5901,9 @@ pub fn run() {
             appointment_new,
             theme_set,
             invite_spam,
+            invite_ignore,
+            recent_files,
+            attach_recent,
             invitation,
             invitation_add,
             invitation_answer,
@@ -6160,6 +6213,7 @@ mod tests {
         ("appointment_edit", "v1.calendar.edit"),
         ("appointment_ics", "v1.calendar.ics"),
         ("invite_spam", "v1.calendar.invite_spam"),
+        ("invite_ignore", "v1.calendar.invite_ignore"),
         ("invitation", "v1.calendar.invitation"),
         ("invitation_add", "v1.calendar.invitation_add"),
         ("reservations_answer", "v1.calendar.reservations_answer"),
@@ -6246,6 +6300,8 @@ mod tests {
         ("folder_move_blocked", "the window's own start-up (the folder's move from older names)"),
         ("restart_eudora", "the window restarting itself"),
         ("pick_paths", "the window's Open dialog (programs pass paths themselves)"),
+        ("recent_files", "the computer's own recent files, for the message window's Attach list (kept from programs: it would tell them what the user opens)"),
+        ("attach_recent", "reads a file the Attach list just offered into the message being written (programs attach files themselves)"),
         ("open_compose", "opens a window"),
         ("draft_copy_remove", "deletes a draft's server copy for a message window (v1.drafts.delete deletes a saved draft with its copy)"),
         ("attachment_drag", "the system's drag of a file out of the window"),

@@ -603,9 +603,90 @@ async function save() {
   }
 }
 
-function attach() {
+/** Attach: a quick list of the files used most recently on this computer, and Browse… for any
+ *  other. A click
+ *  attaches one and closes the list; Ctrl or Shift + click attaches and keeps it open. */
+const attachMenu = $("c-attach-menu");
+const attachWhen = new Intl.DateTimeFormat("en-US", { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
+let recentList = null; // (read when the window opens, again at each Attach)
+function attachSize(n) {
+  return n < 1024 ? `${n} bytes` : n < 1048576 ? `${Math.round(n / 1024)} KB` : `${(n / 1048576).toFixed(1)} MB`;
+}
+async function readRecent() {
+  try { recentList = await invoke("recent_files", { limit: 20 }); } catch { recentList = recentList || []; }
+  return recentList;
+}
+function closeAttachMenu(focusButton = false) {
+  if (attachMenu.hidden) return;
+  attachMenu.hidden = true;
+  if (focusButton) $("c-attach").focus();
+}
+function browseFiles() {
+  closeAttachMenu();
   $("c-file").click();
 }
+function drawAttachMenu(list) {
+  const items = [el("div", "attach-head", list === null ? "Recent files: reading…" : list.length ? "Recent files" : "No recent files found on this computer")];
+  for (const f of list || []) {
+    const b = el("button", "attach-item");
+    b.type = "button";
+    b.setAttribute("role", "menuitem");
+    b.title = f.path;
+    b.append(el("span", "attach-name", f.name), el("span", "attach-where", `${f.folder} · ${attachSize(f.size)}${f.used ? ` · ${attachWhen.format(new Date(f.used * 1000))}` : ""}`));
+    b.setAttribute("aria-label", `${f.name}, in ${f.folder}, ${attachSize(f.size)}`);
+    b.addEventListener("click", async (e) => {
+      const keep = e.ctrlKey || e.metaKey || e.shiftKey;
+      if (!keep) closeAttachMenu(true);
+      else b.disabled = true;
+      say(`Attaching ${f.name}…`);
+      try {
+        const file = await invoke("attach_recent", { path: f.path });
+        state.files.push(file);
+        state.dirty = true;
+        renderFiles();
+        say(`${f.name} attached.`);
+      } catch (err) { say(String(err), true); b.disabled = false; }
+    });
+    items.push(b);
+  }
+  const browse = el("button", "attach-browse", "Browse…");
+  browse.type = "button";
+  browse.setAttribute("role", "menuitem");
+  browse.addEventListener("click", browseFiles);
+  items.push(el("hr"), browse);
+  attachMenu.replaceChildren(...items);
+}
+async function attach() {
+  if (!attachMenu.hidden) { closeAttachMenu(true); return; }
+  drawAttachMenu(recentList);
+  attachMenu.hidden = false;
+  const r = $("c-attach").getBoundingClientRect();
+  const place = () => {
+    attachMenu.style.left = `${Math.max(4, Math.min(r.left, innerWidth - attachMenu.offsetWidth - 8))}px`;
+    attachMenu.style.top = `${Math.max(4, Math.min(r.bottom + 2, innerHeight - attachMenu.offsetHeight - 8))}px`;
+  };
+  place();
+  attachMenu.querySelector("button")?.focus();
+  // (the list as it is now: a file used a moment ago is in it)
+  const fresh = await readRecent();
+  if (attachMenu.hidden) return;
+  const focused = attachMenu.contains(document.activeElement) ? [...attachMenu.querySelectorAll("button")].indexOf(document.activeElement) : -1;
+  drawAttachMenu(fresh);
+  place();
+  (attachMenu.querySelectorAll("button")[Math.max(0, focused)] || attachMenu.querySelector("button"))?.focus();
+}
+attachMenu.addEventListener("keydown", (e) => {
+  const items = [...attachMenu.querySelectorAll("button:not(:disabled)")];
+  const i = items.indexOf(document.activeElement);
+  if (e.key === "ArrowDown") { e.preventDefault(); items[(i + 1) % items.length]?.focus(); }
+  else if (e.key === "ArrowUp") { e.preventDefault(); items[(i - 1 + items.length) % items.length]?.focus(); }
+  else if (e.key === "Home") { e.preventDefault(); items[0]?.focus(); }
+  else if (e.key === "End") { e.preventDefault(); items[items.length - 1]?.focus(); }
+  else if (e.key === "Escape" || e.key === "Tab") { e.preventDefault(); e.stopPropagation(); closeAttachMenu(true); }
+});
+document.addEventListener("mousedown", (e) => { if (!attachMenu.contains(e.target) && !e.target.closest?.("#c-attach")) attachMenu.hidden = true; });
+window.addEventListener("blur", () => { attachMenu.hidden = true; });
+setTimeout(readRecent, 1500);
 
 /** Files attached: chosen with Attach File, dropped on the window, or pasted. */
 async function attachFiles(files) {

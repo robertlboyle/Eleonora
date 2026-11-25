@@ -31,6 +31,15 @@ pub struct Discovery {
 /// Files that sit next to mailboxes but never hold mail.
 const NOT_MAIL: &[&str] = &["toc", "msf", "idx", "ini", "dat", "db", "pce", "lock", "json", "sqlite", "plist", "log"];
 
+/// Files that are attachments, pictures, programs, and documents (classic Eudora's Attach and
+/// Embedded folders hold thousands): left out by their name, without opening them, so looking
+/// through a big folder on a spinning disk doesn't read every one of them.
+const NOT_MAIL_FILES: &[&str] = &[
+    "pdf", "doc", "docx", "xls", "xlsx", "ppt", "pptx", "rtf", "odt", "ods", "jpg", "jpeg", "png", "gif", "bmp", "tif", "tiff", "ico",
+    "webp", "heic", "zip", "rar", "7z", "gz", "tgz", "exe", "dll", "msi", "sys", "cab", "wav", "mp3", "mp4", "mov", "avi", "wmv", "htm",
+    "html", "css", "js", "ttf", "otf", "vcf", "ics", "p7s", "p7m", "bak", "tmp",
+];
+
 enum FileKind {
     Mbox,
     Eml,
@@ -42,7 +51,7 @@ fn classify(path: &Path) -> Result<FileKind> {
     if let Some(why) = classic_backup(path) {
         return Ok(FileKind::NotMail(why));
     }
-    if NOT_MAIL.contains(&ext.as_str()) {
+    if NOT_MAIL.contains(&ext.as_str()) || NOT_MAIL_FILES.contains(&ext.as_str()) {
         return Ok(FileKind::NotMail(format!(".{ext} files don't hold messages")));
     }
     let mbox = MboxFile::open(path)?;
@@ -102,33 +111,50 @@ fn join(parts: &[String]) -> String {
 }
 
 pub fn discover(paths: &[PathBuf]) -> Result<Discovery> {
+    discover_with(paths, &crate::progress::Silent)
+}
+
+/// A file that can't be read (in use, no permission, damaged) is left out with why, never the end
+/// of the whole import.
+fn classify_or_skip(path: &Path) -> FileKind {
+    classify(path).unwrap_or_else(|e| FileKind::NotMail(format!("couldn't be read: {e}")))
+}
+
+/// `discover`, saying how far it is: the files found, then each one looked at.
+pub fn discover_with(paths: &[PathBuf], progress: &dyn crate::Progress) -> Result<Discovery> {
     let mut sources: Vec<Source> = Vec::new();
     let mut skipped = Vec::new();
     for path in paths {
         let meta = std::fs::metadata(path).context(|| format!("reading {}", path.display()))?;
         if meta.is_file() {
-            match classify(path)? {
+            match classify_or_skip(path) {
                 FileKind::Mbox => sources.push(Source { kind: SourceKind::Mbox, folder: stem(path), files: vec![path.clone()] }),
                 FileKind::Eml => push_eml(&mut sources, String::new(), path.clone()),
                 FileKind::NotMail(why) => skipped.push((path.clone(), why)),
             }
             continue;
         }
-        let mut entries: Vec<PathBuf> = walkdir::WalkDir::new(path)
-            .sort_by_file_name()
-            .into_iter()
-            .filter_map(|e| e.ok())
-            .filter(|e| e.file_type().is_file())
-            .map(|e| e.into_path())
-            .collect();
+        let mut entries: Vec<PathBuf> = Vec::new();
+        for e in walkdir::WalkDir::new(path).sort_by_file_name().into_iter().filter_map(|e| e.ok()) {
+            if e.file_type().is_file() {
+                entries.push(e.into_path());
+                if entries.len() % 500 == 0 {
+                    progress.report(0, 0, &format!("Looking through {}: {} files found so far", path.display(), entries.len()));
+                }
+            }
+        }
         entries.sort();
-        for file in entries {
+        let total = entries.len() as u64;
+        for (n, file) in entries.into_iter().enumerate() {
+            if n % 50 == 0 {
+                progress.report(n as u64, total, &format!("Looking for mailboxes: file {} of {} in {}", n + 1, total, path.display()));
+            }
             let relative = file.strip_prefix(path).unwrap_or(&file);
             let dirs: Vec<String> = relative
                 .parent()
                 .map(|p| p.components().map(|c| c.as_os_str().to_string_lossy().into_owned()).collect())
                 .unwrap_or_default();
-            match classify(&file)? {
+            match classify_or_skip(&file) {
                 FileKind::Mbox => {
                     let mut parts = dirs.clone();
                     parts.push(stem(&file));

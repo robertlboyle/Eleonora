@@ -615,6 +615,7 @@ function applySkin() {
   if (s.stacked) body.add("stacked");
   if (s.line) body.add("line");
   $("skin").value = state.skin;
+  applyPreview();
   document.querySelector("#folders-pane .pane-title").textContent = state.organize === "labels" ? "Labels" : s.sidebar;
   const head = $("list-head");
   if (s.columns) {
@@ -693,6 +694,35 @@ function showThemeButton() {
   else b.replaceChildren(icon("moon"));
   b.title = `${darkNow.matches ? "Light mode" : "Dark mode"} (right-click: follow Windows again)`;
 }
+/** The reading pane on or off. The button beside light / dark draws the layout it gives:
+ *  three panes (the message under the list, or beside it in the Lookout looks) or two. Off, the
+ *  list fills the right side, a message isn't marked read by being selected, and a double-click
+ *  or Enter opens it in a window of its own. Looks that open a message in place of the list
+ *  (Gmail-style, Yahoo-style) have no reading pane to hide. */
+function previewOff() {
+  // (a message window of its own shows only its message: never hidden there)
+  return !READER && store.get("previewOff", false) === true && skin().reading !== "replace";
+}
+function layoutSvg(panes, beside) {
+  const third = panes === 3 ? (beside ? `<path d="M11.5 3v10"/>` : `<path d="M6.5 8.2h7"/>`) : "";
+  return `<svg viewBox="0 0 16 16" width="1.15em" height="1.15em" fill="none" stroke="currentColor" stroke-width="1.4" aria-hidden="true"><rect x="1.7" y="2.7" width="12.6" height="10.6" rx="1.4"/><path d="M5.8 3v10"/>${third}</svg>`;
+}
+function applyPreview() {
+  const off = previewOff();
+  document.body.classList.toggle("no-preview", off);
+  const b = $("preview-toggle");
+  if (!b) return;
+  b.innerHTML = layoutSvg(off ? 2 : 3, skin().reading === "right");
+  b.setAttribute("aria-pressed", off ? "false" : "true");
+  b.title = off ? "Show the reading pane (double-click a message to open it)" : "Hide the reading pane";
+}
+$("preview-toggle").addEventListener("click", () => {
+  const off = !previewOff();
+  store.set("previewOff", off);
+  applyPreview();
+  status(off ? "Reading pane hidden: double-click a message, or press Enter, to open it in a window of its own." : "Reading pane shown.");
+});
+
 function setTheme(choice) {
   store.set("theme", choice);
   invoke("theme_set", { theme: choice }).catch((err) => showError("Switching light and dark", err));
@@ -2411,6 +2441,14 @@ $("list").addEventListener("mousedown", (e) => {
   if (e.button === 0 && !READER) watchMessageDrag(e, later ? () => select(index, false, how) : null);
 });
 
+// a double-click on a message pops it out into a window of its own
+$("list").addEventListener("dblclick", (e) => {
+  const row = e.target.closest(".row");
+  if (!row || READER || e.ctrlKey || e.metaKey || e.shiftKey) return;
+  const item = state.list?.rows.get(Number(row.dataset.index));
+  if (item) popOutReader(item.id, item.subject);
+});
+
 /** Dragging messages out of the list into a folder (Explorer, the Finder, the desktop) writes them
  *  there as Outlook .msg files, or, with Ctrl or Shift held, as .eml files: the original bytes
  *  exactly. The files are written by a task of its own while the window carries
@@ -2595,7 +2633,10 @@ $("list").addEventListener("keydown", (e) => {
     const row = state.list?.rows.get(state.selected);
     if (row) changeStatus(row.flags & UNREAD ? "read" : "unread");
   } else if (e.key === "Backspace" && !e.ctrlKey && !e.altKey) deleteSelected();
-  else if (e.key === "Enter" && !e.ctrlKey && !e.altKey) focusMessage();
+  else if (e.key === "Enter" && !e.ctrlKey && !e.altKey && document.body.classList.contains("no-preview")) {
+    const row = state.list?.rows.get(state.selected);
+    if (row) popOutReader(row.id, row.subject);
+  } else if (e.key === "Enter" && !e.ctrlKey && !e.altKey) focusMessage();
   // type to select (classic's, tocview.cpp FindTTS): letters typed within a second make a phrase,
   // matched anywhere in the sender (the subject when sorted by subject), from the message after
   // this one, round to the top
@@ -3106,8 +3147,8 @@ async function openLink(href) {
     return;
   }
   try {
-    await invoke("open_link", { url: link });
-    status(`Opened in your browser: ${link}`);
+    const where = await invoke("open_link", { url: link });
+    status(where === "Zoom" ? `Opened in Zoom: ${link}` : `Opened in your browser: ${link}`);
   } catch (err) {
     status(String(err));
   }
@@ -7208,8 +7249,10 @@ async function workLikeClassic() {
       const o = now.options || {};
       // (classic's own "Delete attachments when emptying Trash", TidyAttach, comes along)
       const tidy = !!classicSettings.read?.tidy_attach;
-      await invoke("attachment_files_set", { options: { on: true, min_kb: o.min_kb ?? 0, pictures: o.pictures ?? true, programs: o.programs ?? false, folder: "Attach", delete_on_empty: tidy || !!o.delete_on_empty } });
-      done.push("attachments as files in Attach");
+      // pictures shown in messages: in Embedded as classic kept them, else in Attach
+      const embedded = $("cs-like-embedded").checked;
+      await invoke("attachment_files_set", { options: { on: true, min_kb: o.min_kb ?? 0, pictures: embedded ? true : (o.pictures ?? true), programs: o.programs ?? false, folder: "Attach", embedded_folder: embedded ? "Embedded" : "", delete_on_empty: tidy || !!o.delete_on_empty } });
+      done.push(embedded ? "attachments as files in Attach, pictures in Embedded" : "attachments as files in Attach");
     } catch (err) { showError("Keeping attachments as files", err); }
   }
   if (done.length) status(`Working like classic Eudora: ${done.join(", ")}.`);
@@ -7217,7 +7260,10 @@ async function workLikeClassic() {
 for (const id of ["cs-like-look", "cs-like-quote", "cs-like-attach"]) {
   $(id).addEventListener("change", () => { $("cs-like").checked = ["cs-like-look", "cs-like-quote", "cs-like-attach"].some((x) => $(x).checked); });
 }
-$("cs-like").addEventListener("change", () => { for (const id of ["cs-like-look", "cs-like-quote", "cs-like-attach"]) $(id).checked = $("cs-like").checked; });
+$("cs-like").addEventListener("change", () => { for (const id of ["cs-like-look", "cs-like-quote", "cs-like-attach", "cs-like-embedded"]) $(id).checked = $("cs-like").checked; syncEmbeddedChoice(); });
+// (the Embedded folder only means something with attachments kept as files)
+function syncEmbeddedChoice() { $("cs-like-embedded").disabled = !$("cs-like-attach").checked; }
+$("cs-like-attach").addEventListener("change", syncEmbeddedChoice);
 
 function openImport(paths = "") {
   $("im-progress").hidden = true;
@@ -7407,6 +7453,12 @@ function showAttachmentFiles(v) {
   $("p-files-programs").checked = !!o.programs;
   $("p-files-trash").checked = !!o.delete_on_empty;
   if (document.activeElement !== $("p-files-folder")) $("p-files-folder").value = o.folder;
+  const ownFolder = !!(o.embedded_folder || "").trim();
+  $("p-files-embedded-on").checked = ownFolder;
+  if (document.activeElement !== $("p-files-embedded")) $("p-files-embedded").value = ownFolder ? o.embedded_folder : "Embedded/%year%/%month%";
+  $("p-files-embedded").disabled = !o.on || !o.pictures || !ownFolder;
+  $("p-files-embedded-on").disabled = !o.on || !o.pictures;
+  $("p-files-embedded-example").textContent = ownFolder ? `For example: ${v.embedded_example}. The same variables work here.` : "Off: pictures go into the attachments' folder.";
   $("p-files-example").textContent = `For example: ${v.example}. A file that came in several messages is kept once, where the first one put it; changing the folder applies to files written from then on.`;
   const vars = $("p-files-vars");
   if (!vars.childElementCount) for (const [name, what] of v.variables) vars.append(el("li", "", `${name}: ${what}`));
@@ -7448,13 +7500,14 @@ async function saveAttachmentFiles() {
     programs: $("p-files-programs").checked,
     delete_on_empty: $("p-files-trash").checked,
     folder: $("p-files-folder").value.trim(),
+    embedded_folder: $("p-files-embedded-on").checked ? ($("p-files-embedded").value.trim() || "Embedded/%year%/%month%") : "",
   };
   try {
     showAttachmentFiles(await invoke("attachment_files_set", { options }));
     status(options.on ? "Attachments of new mail are kept as files from now on." : "Attachments of new mail stay inside their messages.");
   } catch (err) { showError("Saving Attachments as files", err); loadAttachmentFiles(); }
 }
-for (const id of ["p-files-on", "p-files-min", "p-files-pictures", "p-files-programs", "p-files-folder", "p-files-trash"]) $(id).addEventListener("change", saveAttachmentFiles);
+for (const id of ["p-files-on", "p-files-min", "p-files-pictures", "p-files-programs", "p-files-folder", "p-files-trash", "p-files-embedded-on", "p-files-embedded"]) $(id).addEventListener("change", saveAttachmentFiles);
 async function runAttachmentFiles(kind) {
   try {
     showAttachmentFiles(await invoke("attachment_files_run", { kind }));
@@ -8335,6 +8388,8 @@ async function changePriority(level, shift = null) {
 
 /** Shown messages are marked read after a moment on screen (as Outlook's reading pane does). */
 function markReadSoon(id) {
+  // (with the reading pane off nothing is on screen: selecting doesn't read it)
+  if (document.body.classList.contains("no-preview")) return;
   const row = [...(state.list?.rows.values() || [])].find((r) => r.id === id);
   if (!row || !(row.flags & UNREAD)) return;
   setTimeout(async () => {
