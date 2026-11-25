@@ -76,6 +76,17 @@ pub struct Event {
     pub ical_uid: String,
 }
 
+impl Event {
+    /// The meeting's link: its own online meeting's, else a Zoom / Teams / Meet / Webex link in
+    /// its place or notes (events stored before these were looked for, too).
+    pub fn meeting_link(&self) -> Option<String> {
+        self.join_url
+            .clone()
+            .or_else(|| crate::meeting_links::find_join_link(&self.location))
+            .or_else(|| crate::meeting_links::find_join_link(&self.preview))
+    }
+}
+
 /// A Graph date and time ({dateTime, timeZone: UTC}) as Unix seconds.
 fn utc(v: &Value) -> i64 {
     let text = v["dateTime"].as_str().unwrap_or("");
@@ -121,7 +132,13 @@ pub fn from_graph(v: &Value) -> Event {
         private: matches!(v["sensitivity"].as_str(), Some("private" | "confidential")),
         importance: text("importance"),
         cancelled: v["isCancelled"].as_bool().unwrap_or(false),
-        join_url: v["onlineMeeting"]["joinUrl"].as_str().map(str::to_string).filter(|u| !u.is_empty()),
+        join_url: v["onlineMeeting"]["joinUrl"]
+            .as_str()
+            .or(v["onlineMeetingUrl"].as_str())
+            .map(str::to_string)
+            .filter(|u| !u.is_empty())
+            .or_else(|| crate::meeting_links::find_join_link(v["location"]["displayName"].as_str().unwrap_or("")))
+            .or_else(|| crate::meeting_links::find_join_link(v["bodyPreview"].as_str().unwrap_or(""))),
         kind: v["type"].as_str().unwrap_or("singleInstance").to_string(),
         series: v["seriesMasterId"].as_str().map(str::to_string),
         web_link: v["webLink"].as_str().map(str::to_string),
@@ -393,6 +410,7 @@ impl Library {
         )?;
         let rows = stmt.query_map(params![from, to, from - longest], |r| {
             let e: Event = serde_json::from_str(&r.get::<_, String>(7)?).unwrap_or_default();
+            let join_url = e.meeting_link();
             Ok(EventRow {
                 id: r.get(0)?,
                 calendar: r.get(1)?,
@@ -406,7 +424,7 @@ impl Library {
                 cancelled: e.cancelled,
                 kind: e.kind,
                 private: e.private,
-                join_url: e.join_url,
+                join_url,
             })
         })?;
         Ok(rows.collect::<rusqlite::Result<_>>()?)
@@ -426,7 +444,11 @@ impl Library {
                         calendar_name: r.get(2)?,
                         address: r.get(3)?,
                         color: r.get(4)?,
-                        event: serde_json::from_str(&r.get::<_, String>(5)?).unwrap_or_default(),
+                        event: {
+                            let mut e: Event = serde_json::from_str(&r.get::<_, String>(5)?).unwrap_or_default();
+                            e.join_url = e.meeting_link();
+                            e
+                        },
                     })
                 },
             )
@@ -723,6 +745,7 @@ impl Library {
         for id in ids {
             let v = self.event_get(id)?;
             let e = v.event;
+            let join_url = e.meeting_link();
             out.push(EventRow {
                 id,
                 calendar: v.calendar,
@@ -736,7 +759,7 @@ impl Library {
                 cancelled: e.cancelled,
                 kind: e.kind,
                 private: e.private,
-                join_url: e.join_url,
+                join_url,
             });
         }
         Ok(out)

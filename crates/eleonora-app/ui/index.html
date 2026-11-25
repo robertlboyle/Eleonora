@@ -58,6 +58,7 @@
           <option value="yahoo">Yahoo-style</option>
         </select>
       </label>
+      <button id="preview-toggle" class="tool" aria-pressed="true" aria-label="Reading pane" title="Hide the reading pane"></button>
       <button id="theme-toggle" class="tool" aria-label="Dark mode" title="Dark mode (right-click: follow Windows again)"><span data-icon="moon"></span></button>
       <button id="prefs-open" class="tool" aria-label="Settings" title="Settings: look, folders or labels, account names"><span data-icon="gear"></span></button>
     </div>
@@ -696,6 +697,7 @@
         <label class="p-row cs-sub"><input type="checkbox" id="cs-like-look" checked> The Classic Eudora look: its menus, toolbar, icons, and keyboard shortcuts</label>
         <label class="p-row cs-sub"><input type="checkbox" id="cs-like-quote" checked> Replies quoted classic Eudora's way: “&gt;” before each line, your words below</label>
         <label class="p-row cs-sub"><input type="checkbox" id="cs-like-attach" checked> Attachments of new mail saved as files in an Attach folder, as classic Eudora did</label>
+        <label class="p-row cs-sub cs-sub2"><input type="checkbox" id="cs-like-embedded" checked> Pictures shown inside messages saved in an Embedded folder of their own, as classic Eudora did (unticked: they go into Attach)</label>
         <p class="p-note">Each can be changed again later: the look in the look menu, the others in Settings ▸ Mail and Settings ▸ Library.</p>
       </fieldset>
       <div id="cs-left" class="p-note cs-left" role="note"></div>
@@ -1078,6 +1080,11 @@
       <p class="p-note" id="p-files-example" role="status" aria-live="polite"></p>
       <details class="p-note" id="p-files-vars-box"><summary>Variables you can use in the folder</summary><ul id="p-files-vars"></ul></details>
       <label class="p-row"><input type="checkbox" id="p-files-pictures"> Pictures shown inside messages (logos, photos in the text) become files too</label>
+      <div class="p-row" style="margin-left:1.6em">
+        <label><input type="checkbox" id="p-files-embedded-on"> Put those pictures in a folder of their own, as classic Eudora's Embedded folder:</label>
+        <input type="text" id="p-files-embedded" spellcheck="false" style="width:22em" aria-label="Folder for pictures shown inside messages" aria-describedby="p-files-embedded-example p-files-vars">
+      </div>
+      <p class="p-note" id="p-files-embedded-example" role="status" aria-live="polite"></p>
       <label class="p-row"><input type="checkbox" id="p-files-programs"> Programs and scripts become files too (antivirus software may quarantine or delete them, and the message then shows them empty)</label>
       <label class="p-row"><input type="checkbox" id="p-files-trash"> Delete attachments when emptying Trash (a file goes to the Recycle Bin once no message uses it; one shared by several messages stays until the last is emptied)</label>
       <div class="p-find">

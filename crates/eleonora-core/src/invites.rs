@@ -74,6 +74,10 @@ pub struct Invitation {
 /// Invitations answered by email here: {message: {answer, added, at}}.
 const EMAIL_ANSWERS: &str = "invite-email-answers";
 
+/// Invitations the user chose to ignore: the server's id of each (a series: the series' id), so
+/// every meeting of an ignored series stays out and the choice survives the calendar's rereads.
+const IGNORED: &str = "invites-ignored";
+
 /// Still waiting for the user's answer: someone else's meeting, not answered.
 fn waiting(e: &Event) -> bool {
     // (an organizer who asked for no answers isn't waiting for one)
@@ -151,16 +155,17 @@ impl Library {
     /// next meeting). Spam left out.
     pub fn invites(&self) -> Result<Vec<Invite>> {
         let at = now();
-        let rows: Vec<(i64, i64, String, Option<String>)> = {
+        let rows: Vec<(i64, i64, String, Option<String>, String)> = {
             // (calendars Eleonora can answer for: a Google invitation is answered in Google Calendar for now)
-            let mut stmt = self.conn.prepare("SELECT e.id, e.calendar, e.event, e.series FROM events e JOIN calendars c ON c.id = e.calendar WHERE e.end > ?1 AND e.kind <> 'seriesMaster' AND c.can_edit ORDER BY e.start")?;
-            stmt.query_map(params![at], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))?.collect::<rusqlite::Result<_>>()?
+            let mut stmt = self.conn.prepare("SELECT e.id, e.calendar, e.event, e.series, e.server_id FROM events e JOIN calendars c ON c.id = e.calendar WHERE e.end > ?1 AND e.kind <> 'seriesMaster' AND c.can_edit ORDER BY e.start")?;
+            stmt.query_map(params![at], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)))?.collect::<rusqlite::Result<_>>()?
         };
+        let ignored = self.ignored_invites()?;
         let mut out = Vec::new();
         let mut series_seen = std::collections::HashSet::new();
-        for (id, calendar, json, series) in rows {
+        for (id, calendar, json, series, server_id) in rows {
             let e: Event = serde_json::from_str(&json).unwrap_or_default();
-            if !waiting(&e) {
+            if !waiting(&e) || ignored.contains(series.as_deref().unwrap_or(&server_id)) {
                 continue;
             }
             if let Some(s) = &series {
@@ -175,6 +180,39 @@ impl Library {
             out.push(invite);
         }
         Ok(out)
+    }
+
+    /// The invitations ignored (their keys: see `IGNORED`).
+    fn ignored_invites(&self) -> Result<std::collections::HashSet<String>> {
+        Ok(self.setting(IGNORED)?.and_then(|s| serde_json::from_str::<Vec<String>>(&s).ok()).unwrap_or_default().into_iter().collect())
+    }
+
+    /// The key an event is ignored under: its series' id, else its own server id.
+    fn ignore_key(&self, event: i64) -> Result<String> {
+        let (server_id, series): (String, Option<String>) = self.conn.query_row("SELECT server_id, series FROM events WHERE id = ?1", params![event], |r| Ok((r.get(0)?, r.get(1)?)))?;
+        Ok(series.unwrap_or(server_id))
+    }
+
+    /// Ignores an invitation (`ignore` false: shows it in Invites again). Nothing is sent and the
+    /// meeting stays on the calendar as it is, unanswered; a series is ignored whole. Keys of
+    /// meetings no longer on the calendar are dropped as the list is written.
+    pub fn ignore_invite(&self, event: i64, ignore: bool) -> Result<()> {
+        let key = self.ignore_key(event)?;
+        let mut keys = self.ignored_invites()?;
+        if ignore {
+            keys.insert(key);
+        } else {
+            keys.remove(&key);
+        }
+        let mut stmt = self.conn.prepare("SELECT 1 FROM events WHERE server_id = ?1 OR series = ?1 LIMIT 1")?;
+        let mut kept: Vec<String> = keys.into_iter().filter(|k| stmt.exists(params![k]).unwrap_or(true)).collect();
+        kept.sort();
+        self.set_setting(IGNORED, &serde_json::to_string(&kept)?)
+    }
+
+    /// Whether an event's invitation is ignored.
+    pub fn invite_ignored(&self, event: i64) -> Result<bool> {
+        Ok(self.ignored_invites()?.contains(&self.ignore_key(event)?))
     }
 
     /// How many invitations wait for an answer (the Invites button).
@@ -365,7 +403,7 @@ impl Library {
             end: e.end,
             all_day: e.all_day,
             location: e.location.clone(),
-            join_url: e.join_url.clone(),
+            join_url: e.meeting_link(),
             organizer,
             attendees: e.attendees.len(),
             response: e.response.clone(),
@@ -508,6 +546,46 @@ BEGIN:VCALENDAR\r\nMETHOD:REQUEST\r\nBEGIN:VEVENT\r\nUID:040000008200E00074C5B71
         let (method, uid, summary) = calendar_in(mail.as_bytes()).unwrap();
         assert_eq!((method.as_str(), uid.as_str(), summary.as_str()), ("REQUEST", "7abc1defg2hij3klm4no5pqrst@google.com", "Acme, and Example Co"));
         assert!(calendar_in(b"From: a@b.c\r\nSubject: hi\r\n\r\nno invite\r\n").is_none());
+    }
+
+    /// Ignored: out of Invites (a series whole), still on the calendar, nothing queued for the
+    /// server; shown again on request.
+    #[test]
+    fn an_ignored_invitation_leaves_invites_but_not_the_calendar() {
+        use serde_json::json;
+        let dir = tempfile::tempdir().unwrap();
+        let library = Library::open(&dir.path().join("lib"), crate::library::Access::Write, &crate::Silent).unwrap();
+        let account = crate::db::graph_account(&library.conn, "graph", "me@x.com", "Me", 0).unwrap();
+        let cal = json!({ "id": "C1", "name": "Calendar", "color": "lightGreen", "canEdit": true, "isDefaultCalendar": true });
+        let meeting = |id: &str, day: u32, series: Option<&str>| {
+            let mut e = json!({
+                "id": id, "changeKey": "k", "subject": format!("Meeting {id}"), "type": if series.is_some() { "occurrence" } else { "singleInstance" },
+                "start": { "dateTime": format!("2099-03-{day:02}T14:00:00"), "timeZone": "UTC" }, "end": { "dateTime": format!("2099-03-{day:02}T15:00:00"), "timeZone": "UTC" },
+                "isAllDay": false, "isOrganizer": false,
+                "organizer": { "emailAddress": { "name": "Ann", "address": "ann@x.com" } },
+                "attendees": [{ "type": "required", "status": { "response": "none" }, "emailAddress": { "name": "Me", "address": "me@x.com" } }],
+                "responseStatus": { "response": "notResponded" }, "showAs": "tentative"
+            });
+            if let Some(s) = series { e["seriesMasterId"] = s.into(); }
+            e
+        };
+        let events = vec![meeting("A", 2, None), meeting("B1", 3, Some("S")), meeting("B2", 10, Some("S"))];
+        library.record_calendars(account, 0, 4_102_444_800 + 365 * 86_400, &[(cal, events)]).unwrap();
+        let subjects = |l: &Library| l.invites().unwrap().into_iter().map(|i| i.subject).collect::<Vec<_>>();
+        assert_eq!(subjects(&library), ["Meeting A", "Meeting B1"]);
+        let id = |server: &str| -> i64 { library.conn.query_row("SELECT id FROM events WHERE server_id = ?1", [server], |r| r.get(0)).unwrap() };
+        let waiting_ops = || -> i64 { library.conn.query_row("SELECT COUNT(*) FROM pending_ops", [], |r| r.get(0)).unwrap() };
+        let ops = waiting_ops();
+        library.ignore_invite(id("B2"), true).unwrap();
+        assert_eq!(subjects(&library), ["Meeting A"], "the whole series is ignored");
+        assert!(library.invite_ignored(id("B1")).unwrap());
+        assert_eq!(library.events_between(0, i64::MAX).unwrap().len(), 3, "still on the calendar");
+        assert_eq!(waiting_ops(), ops, "nothing goes to the server");
+        library.ignore_invite(id("A"), true).unwrap();
+        assert!(subjects(&library).is_empty());
+        library.ignore_invite(id("B1"), false).unwrap();
+        assert_eq!(subjects(&library), ["Meeting B1"]);
+        assert!(!library.invite_ignored(id("B2")).unwrap());
     }
 
     #[test]

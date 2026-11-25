@@ -85,6 +85,34 @@ fn a_toc_reads_back_as_written() {
 }
 
 #[test]
+fn older_and_damaged_tocs_still_give_their_summaries_to_the_import() {
+    let one = |offset| Summary { offset, length: 100, state: MS_REPLIED, priority: 2, label: 3, ..Default::default() };
+    let good = toc_bytes("In", 0, 200, &[one(0), one(100)]);
+    // 6.0's version (before the junk column) and 3.x's "1." (refused by the strict reader)
+    for version in [0x30u16, 0x2E31] {
+        let mut old = good.clone();
+        old[0..2].copy_from_slice(&version.to_le_bytes());
+        assert!(version == 0x30 || read_toc(&old).is_none());
+        assert_eq!(read_toc_any(&old).unwrap().len(), 2, "version {version:#x}");
+    }
+    // a count that doesn't match, and a last summary cut short
+    let mut off = good.clone();
+    off[102..104].copy_from_slice(&7u16.to_le_bytes());
+    assert!(read_toc(&off).is_none());
+    assert_eq!(read_toc_any(&off).unwrap().iter().map(|s| s.offset).collect::<Vec<_>>(), vec![0, 100]);
+    let mut cut = good.clone();
+    cut.truncate(good.len() - 50);
+    assert_eq!(read_toc_any(&cut).unwrap().len(), 1);
+    // not a .toc at all
+    assert!(read_toc_any(b"too short").is_none());
+    let mut empty = good[..TOC_HEADER_SIZE].to_vec();
+    empty[102..104].copy_from_slice(&0u16.to_le_bytes());
+    assert_eq!(read_toc_any(&empty).unwrap().len(), 0, "an empty mailbox's .toc");
+    empty[102] = 5;
+    assert!(read_toc_any(&empty).is_none(), "says it has summaries and has none");
+}
+
+#[test]
 fn export_writes_a_classic_folder_and_reimports_the_same_mail_and_rules() {
     let dir = tempfile::tempdir().unwrap();
     let library = library_with_mail(dir.path());
@@ -300,4 +328,48 @@ fn a_mailbox_too_big_for_classic_carries_on_in_parts() {
     import(&mut back, &[out.clone()], &ImportOptions::default(), &Silent).unwrap();
     let n: i64 = back.conn.query_row("SELECT COUNT(*) FROM messages WHERE message_id IN ('2@x', '3@x')", [], |r| r.get(0)).unwrap();
     assert_eq!(n, 2);
+}
+
+/// Every .toc under a real classic folder, read both ways, each summary matched to its .mbx's
+/// messages by where they start (run by hand, read-only:
+/// `ELEONORA_TOC_DIR=<a classic Eudora folder> cargo test -p eleonora-core --lib real_tocs -- --ignored --nocapture`).
+#[test]
+#[ignore]
+fn real_tocs() {
+    let Ok(dir) = std::env::var("ELEONORA_TOC_DIR") else { return };
+    let (mut files, mut strict, mut any, mut sums_total, mut matched, mut no_mbx) = (0, 0, 0, 0usize, 0usize, 0);
+    let mut versions = std::collections::BTreeMap::new();
+    for e in walkdir::WalkDir::new(&dir).into_iter().filter_map(|e| e.ok()) {
+        let p = e.path();
+        if !p.extension().is_some_and(|x| x.eq_ignore_ascii_case("toc")) {
+            continue;
+        }
+        files += 1;
+        let bytes = std::fs::read(p).unwrap();
+        if bytes.len() >= 2 {
+            *versions.entry(u16::from_le_bytes([bytes[0], bytes[1]])).or_insert(0) += 1;
+        }
+        if read_toc(&bytes).is_some() {
+            strict += 1;
+        }
+        let Some(sums) = read_toc_any(&bytes) else {
+            println!("UNREADABLE {} ({} bytes)", p.display(), bytes.len());
+            continue;
+        };
+        any += 1;
+        let mbx = p.with_extension("mbx");
+        let Ok(mbox) = crate::mbox::MboxFile::open(&mbx) else {
+            no_mbx += 1;
+            continue;
+        };
+        let starts: std::collections::HashSet<u32> = mbox.spans(0).map(|s| s.from_line as u32).collect();
+        let hit = sums.iter().filter(|s| starts.contains(&s.offset)).count();
+        sums_total += sums.len();
+        matched += hit;
+        if read_toc(&bytes).is_none() || hit < sums.len() {
+            println!("{}: strict {}, {} summaries, {} match ({} messages in the .mbx)", p.display(), read_toc(&bytes).is_some(), sums.len(), hit, starts.len());
+        }
+    }
+    println!("versions {versions:x?}");
+    println!("{files} .toc files: strict reader {strict}, tolerant {any}; {sums_total} summaries, {matched} matched a message; {no_mbx} without an .mbx");
 }

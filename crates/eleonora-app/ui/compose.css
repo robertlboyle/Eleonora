@@ -59,3 +59,11 @@ body.skin-eudora .c-row > span { font-weight: 600; color: var(--text); }
   user-select: text;
 }
 #c-body blockquote { margin: 0 0 0 .8ex; border-left: 2px solid #1f5fae; padding-left: 1ex; color: #333; }
+
+/* Attach's list of recent files */
+.attach-menu { width: min(520px, calc(100vw - 16px)); max-height: min(560px, calc(100vh - 16px)); overflow-y: auto; }
+.attach-menu .attach-head { padding: 4px 12px 6px; font-size: 12px; color: var(--muted, #666); text-transform: uppercase; letter-spacing: 0.04em; }
+.attach-menu .attach-item { display: flex; flex-direction: column; gap: 1px; padding: 5px 12px; }
+.attach-menu .attach-name { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.attach-menu .attach-where { font-size: 12px; color: var(--muted, #666); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.attach-menu .attach-item:disabled { opacity: 0.55; }

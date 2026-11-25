@@ -118,8 +118,32 @@ fn first_envelope(data: &[u8]) -> Option<usize> {
     if is_envelope_line(first_line) { Some(0) } else { next_envelope(data, 0) }
 }
 
-/// Next "From " envelope line at or after `from` that starts a line.
+/// Next envelope line at or after `from`: a "From " line, or classic Eudora's own separator
+/// running on from a message that didn't end with a line break (checked 2026-11-24 against real
+/// classic mailboxes, whose .toc files place a message there: "…Fax:(555)555-0100From ???@??? Wed
+/// Jan 15 15:59:51 1997"; classic writes "From ???@??? " exactly, with its date after it, so
+/// nothing else is taken for one).
 fn next_envelope(data: &[u8], from: usize) -> Option<usize> {
+    let at_line = next_line_envelope(data, from);
+    let limit = at_line.unwrap_or(data.len());
+    let finder = memchr::memmem::Finder::new(b"From ???@??? ");
+    let mut search = from;
+    while search < limit {
+        let Some(n) = finder.find(&data[search..limit]) else { break };
+        let at = search + n;
+        if at > 0 && data[at - 1] != b'\n' {
+            let line_end = memchr::memchr(b'\n', &data[at..]).map_or(data.len(), |e| at + e);
+            if is_envelope_line(&data[at..line_end]) {
+                return Some(at);
+            }
+        }
+        search = at + 1;
+    }
+    at_line
+}
+
+/// Next "From " envelope line at or after `from` that starts a line.
+fn next_line_envelope(data: &[u8], from: usize) -> Option<usize> {
     let finder = memchr::memmem::Finder::new(b"\nFrom ");
     let mut search = from.saturating_sub(1);
     while let Some(n) = finder.find(&data[search..]) {
@@ -272,6 +296,21 @@ pub fn envelope_date(line: &[u8]) -> Option<i64> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_classic_separator_after_a_message_without_a_last_line_break_starts_the_next_one() {
+        let data = b"From ???@??? Wed Jan 15 15:59:51 1997\r\nSubject: one\r\n\r\nFax:(555)555-0100From ???@??? Wed Mar 26 14:41:57 1997\r\nSubject: two\r\n\r\nHi\r\n\r\nFrom ???@??? Thu Mar 27 13:20:11 1997\r\nSubject: three\r\n\r\nMail From ???@??? isn't a separator here\r\n";
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("In.mbx");
+        std::fs::write(&path, data).unwrap();
+        let mbox = MboxFile::open(&path).unwrap();
+        let spans: Vec<Span> = mbox.spans(0).collect();
+        assert_eq!(spans.len(), 3);
+        assert_eq!(spans[1].from_line, data.windows(19).position(|w| w == &b"0100From ???@??? We"[..]).unwrap() + 4);
+        assert_eq!(&*mbox.message(spans[0]).raw, &b"Subject: one\r\n\r\nFax:(555)555-0100"[..]);
+        assert!(mbox.message(spans[1]).raw.starts_with(b"Subject: two"));
+        assert!(mbox.message(spans[2]).raw.ends_with(b"isn't a separator here\r\n"));
+    }
+
     use super::*;
 
     fn messages(data: &[u8]) -> Vec<(Vec<u8>, Option<i64>)> {

@@ -64,7 +64,7 @@ pub const MORE: &[Method] = &[
     m("v1.library.optimize", P::LibraryManage, true, "{vacuum?: bool}", "Optimize Library: gives back the space of deleted mail"),
     m("v1.library.export_classic", P::LibraryManage, true, "{dest, accounts?: [ids], folders?: [ids], rules?: bool, contacts?: bool}", "Export to Classic Eudora: a folder classic Eudora 7 opens as its mail folder (.mbx / .toc mailboxes, descmap.pce, Filters.pce, NNdbase.txt, eudora.ini, Attach); an earlier export there is brought up to date. A report of what was left out is written beside the mail"),
     m("v1.library.attachment_files", P::StatusRead, false, "{}", "Keep attachments as files: the options, how many messages and files, and the job moving older mail (progress)"),
-    m("v1.library.attachment_files_set", P::LibraryManage, true, "{on?: bool, min_kb?, pictures?: bool, programs?: bool, folder?, delete_on_empty?: bool}", "Keep attachments as files (new mail from then on): the smallest size, whether pictures shown in messages and programs go too, whether Empty Trash moves files no message uses any more to the Recycle Bin, and the folder inside the library, with variables (%year% %month% %day% %week% %account% %mailbox% %sender% %recipient% %filetype%)"),
+    m("v1.library.attachment_files_set", P::LibraryManage, true, "{on?: bool, min_kb?, pictures?: bool, programs?: bool, folder?, embedded_folder?, delete_on_empty?: bool}", "Keep attachments as files (new mail from then on): the smallest size, whether pictures shown in messages and programs go too, whether Empty Trash moves files no message uses any more to the Recycle Bin, the folder inside the library, and a folder of their own for pictures shown in messages (embedded_folder; empty = with the attachments), both, with variables (%year% %month% %day% %week% %account% %mailbox% %sender% %recipient% %filetype%)"),
     m("v1.library.attachment_files_run", P::LibraryManage, true, "{kind: out | back | stop}", "Moves older mail's attachments out into files (out), puts every one back into its message (back), or stops; the download does it, with progress in v1.library.attachment_files"),
     m("v1.library.classic_mirror", P::StatusRead, false, "{}", "The classic Eudora copy kept current: on or off, its folder and accounts"),
     m("v1.library.classic_mirror_set", P::LibraryManage, true, "{on: bool, folder?, accounts?: [ids], rules?: bool, contacts?: bool}", "Keeps a classic Eudora copy current (one way: changes made in classic Eudora don't come back), or stops"),
@@ -160,6 +160,7 @@ pub const MORE: &[Method] = &[
     m("v1.calendar.color", P::CalendarWrite, true, "{id, color: \"#rrggbb\" | null}", "A calendar's color in Eleonora (null: the calendar's own color)"),
     m("v1.calendar.reservations", P::CalendarRead, false, "{}", "Reservations ahead found in Travel mail (flights, hotel stays): added, already there, or waiting for an answer"),
     m("v1.calendar.invite_spam", P::CalendarWrite, true, "{event, series?: bool}", "Reports an invitation as spam: no answer is sent; the meeting leaves the calendar, its email goes to Spam and the sender is blocked"),
+    m("v1.calendar.invite_ignore", P::CalendarWrite, true, "{event, ignore?: bool}", "Ignores an invitation (ignore: false shows it again): it leaves the Invites list (a series whole) but stays on the calendar unanswered; nothing is sent. Answers whether it's ignored; without ignore, only says"),
     m("v1.calendar.invites", P::CalendarRead, false, "{}", "Invitations ahead waiting for an answer, each with what else is on the calendar then"),
     m("v1.calendar.invitation", P::CalendarRead, false, "{id}", "A message's invitation (its invite file) and its event on the calendar"),
     m("v1.calendar.invitation_add", P::CalendarWrite, true, "{id, calendar?}", "Adds an invitation email's meeting to a calendar (the account's default if none given), without its people: nobody is sent anything"),
@@ -567,6 +568,7 @@ impl Library {
                     programs: p.bool("programs", saved.programs),
                     folder: p.opt_str("folder").unwrap_or(saved.folder),
                     delete_on_empty: p.bool("delete_on_empty", saved.delete_on_empty),
+                    embedded_folder: p.opt_str("embedded_folder").unwrap_or(saved.embedded_folder),
                 };
                 self.set_attachment_file_options(&options)?;
                 (to(&options)?, if options.on { "attachments kept as files".into() } else { "attachments no longer kept as files for new mail".into() })
@@ -1030,6 +1032,18 @@ impl Library {
                 let event = p.i64("event")?;
                 let said = self.invite_spam(event, p.bool("series", false))?;
                 (to(&said)?, format!("invitation {event} reported as spam"))
+            }
+            "v1.calendar.invite_ignore" => {
+                whole()?;
+                let event = p.i64("event")?;
+                let did = match p.0.get("ignore").and_then(|v| v.as_bool()) {
+                    Some(ignore) => {
+                        self.ignore_invite(event, ignore)?;
+                        if ignore { "ignored" } else { "shown in Invites again" }
+                    }
+                    None => "looked at",
+                };
+                (to(self.invite_ignored(event)?)?, format!("invitation {event} {did}"))
             }
             "v1.calendar.invites" => {
                 whole()?;

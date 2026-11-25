@@ -58,16 +58,32 @@ pub struct Options {
     /// Empty Trash moves a file to the Recycle Bin / Trash once no message uses it any more. A
     /// file shared by several messages stays until the last is emptied.
     pub delete_on_empty: bool,
+    /// Pictures shown inside the message go into a folder of their own, with the same
+    /// variables. Empty = with the attachments.
+    pub embedded_folder: String,
 }
 
 impl Default for Options {
     fn default() -> Options {
-        Options { on: false, min_kb: 0, pictures: true, programs: false, folder: DEFAULT_FOLDER.into(), delete_on_empty: false }
+        Options { on: false, min_kb: 0, pictures: true, programs: false, folder: DEFAULT_FOLDER.into(), delete_on_empty: false, embedded_folder: String::new() }
+    }
+}
+
+impl Options {
+    /// The folder a file goes into: the embedded pictures' own when it's one and they have one.
+    pub fn folder_for(&self, picture: bool) -> &str {
+        if picture && !self.embedded_folder.trim().is_empty() {
+            &self.embedded_folder
+        } else {
+            &self.folder
+        }
     }
 }
 
 /// The folder at first: by the year and month of the message.
 pub const DEFAULT_FOLDER: &str = "Attachments/%year%/%month%";
+/// The embedded pictures' own folder, when chosen, at first.
+pub const DEFAULT_EMBEDDED_FOLDER: &str = "Embedded/%year%/%month%";
 
 /// The variables a folder may use, with what each becomes.
 pub const VARIABLES: &[(&str, &str)] = &[
@@ -261,6 +277,9 @@ pub struct Cut {
     pub crlf: bool,
     /// The last line ends with a line break too.
     pub end_eol: bool,
+    /// A picture shown inside the message (its file may be in the embedded pictures' folder).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub picture: bool,
 }
 
 /// A part that can be cut out: where its base64 is and how it's written.
@@ -273,6 +292,8 @@ pub struct Found {
     pub end_eol: bool,
     pub bytes: Vec<u8>,
     pub name: String,
+    /// A picture shown inside the message.
+    pub picture: bool,
 }
 
 /// Base64 written as a message holds it.
@@ -382,7 +403,7 @@ pub fn find_parts(raw: &[u8], options: &Options) -> Vec<Found> {
         if found.last().is_some_and(|f| f.end > start) {
             continue; // (never overlapping)
         }
-        found.push(Found { start, end, line, crlf, end_eol, bytes: decoded, name });
+        found.push(Found { start, end, line, crlf, end_eol, bytes: decoded, name, picture });
     }
     found.sort_by_key(|f| f.start);
     found
@@ -403,6 +424,7 @@ pub fn body(raw: &[u8], cuts: &[(Found, String)]) -> Result<Vec<u8>> {
             line: f.line,
             crlf: f.crlf,
             end_eol: f.end_eol,
+            picture: f.picture,
         });
         pos = f.end;
     }
@@ -517,6 +539,8 @@ pub struct Status {
     pub bytes: u64,
     /// Where a sample file would go with the folder chosen (with this system's separators).
     pub example: String,
+    /// Where an embedded picture would go, the same way.
+    pub embedded_example: String,
     /// The variables a folder may use, and what each becomes.
     pub variables: Vec<(String, String)>,
 }
@@ -569,7 +593,8 @@ impl Library {
     /// Saves the options. Switching off asks nothing of older mail (Put Attachments Back does);
     /// switching on handles new mail from then on (Move Older Mail does the rest).
     pub fn set_attachment_file_options(&self, options: &Options) -> Result<()> {
-        let options = Options { folder: check_folder(&options.folder)?, ..options.clone() };
+        let embedded_folder = if options.embedded_folder.trim().is_empty() { String::new() } else { check_folder(&options.embedded_folder)? };
+        let options = Options { folder: check_folder(&options.folder)?, embedded_folder, ..options.clone() };
         self.set_setting(SETTING, &serde_json::to_string(&options)?)
     }
 
@@ -617,8 +642,9 @@ impl Library {
             recipient: "pat@example.com".into(),
         };
         let example = format!("{}/report.docx", folder_from(&options.folder, &sample, "report.docx")).replace('/', std::path::MAIN_SEPARATOR_STR);
+        let embedded_example = format!("{}/logo.png", folder_from(options.folder_for(true), &sample, "logo.png")).replace('/', std::path::MAIN_SEPARATOR_STR);
         let variables = VARIABLES.iter().map(|(v, what)| (format!("%{v}%"), what.to_string())).collect();
-        Ok(Status { options, job, detached: detached as u64, files: files as u64, bytes: bytes as u64, example, variables })
+        Ok(Status { options, job, detached: detached as u64, files: files as u64, bytes: bytes as u64, example, embedded_example, variables })
     }
 
     /// The writer's round (the download): new mail's attachments moved out when the option is
@@ -782,7 +808,7 @@ impl Library {
                         file
                     }
                     None => {
-                        let file = write_attachment_file(&root, &folder_from(&placed(&options.folder, place), &fill, &f.name), &f.name, &f.bytes)?;
+                        let file = write_attachment_file(&root, &folder_from(&placed(options.folder_for(f.picture), place), &fill, &f.name), &f.name, &f.bytes)?;
                         new_files.push((hash, file.clone(), f.bytes.len() as u64, place.to_string()));
                         file
                     }
@@ -969,11 +995,12 @@ impl Library {
             return Ok(false); // (changed or missing: left for the user to see)
         }
         let name = path.rsplit('/').next().unwrap_or("attachment").to_string();
-        let new = write_attachment_file(&self.root, &folder_from(&placed(&options.folder, want), fill, &name), &name, &bytes)?;
+        let hex = blake3::Hash::from_bytes(*hash).to_hex().to_string();
+        let picture = records.iter().any(|(_, _, r)| split(&r.raw).is_ok_and(|(cuts, _)| cuts.iter().any(|c| c.hash == hex && c.picture)));
+        let new = write_attachment_file(&self.root, &folder_from(&placed(options.folder_for(picture), want), fill, &name), &name, &bytes)?;
         if self.packs.writing_pack().is_none() {
             self.packs.start_writing()?;
         }
-        let hex = blake3::Hash::from_bytes(*hash).to_hex().to_string();
         let compression = self.compression();
         let mut moved = Vec::new();
         for (u, at, record) in records {
@@ -1302,6 +1329,43 @@ No files.
         assert_eq!((back.as_str(), place.as_str()), (normal.as_str(), ""));
         assert!(!file_path(&library.root, &in_junk).exists());
         assert_eq!(library.raw_message(id).unwrap(), before);
+    }
+
+    #[test]
+    fn pictures_shown_in_the_message_go_to_their_own_folder_when_chosen() {
+        use crate::progress::Silent;
+        use crate::{import, ImportOptions};
+        let picture: Vec<u8> = (0..3000u32).map(|i| (i * 13 % 251) as u8).collect();
+        let b64 = |b: &[u8]| {
+            let t = base64::engine::general_purpose::STANDARD.encode(b);
+            t.as_bytes().chunks(76).map(|c| std::str::from_utf8(c).unwrap().to_string()).collect::<Vec<_>>().join("\r\n")
+        };
+        let raw = format!(
+            "From: a@example.com\r\nTo: b@example.com\r\nSubject: logo\r\nMIME-Version: 1.0\r\nContent-Type: multipart/mixed; boundary=\"XX\"\r\n\r\n--XX\r\nContent-Type: multipart/related; boundary=\"YY\"\r\n\r\n--YY\r\nContent-Type: text/html\r\n\r\n<p>Hi <img src=\"cid:logo1\"></p>\r\n--YY\r\nContent-Type: image/png; name=\"logo.png\"\r\nContent-ID: <logo1>\r\nContent-Transfer-Encoding: base64\r\n\r\n{}\r\n--YY--\r\n--XX\r\nContent-Type: application/pdf; name=\"report.pdf\"\r\nContent-Disposition: attachment; filename=\"report.pdf\"\r\nContent-Transfer-Encoding: base64\r\n\r\n{}\r\n--XX--\r\n",
+            b64(&picture),
+            b64(&pdf())
+        );
+        let found = find_parts(raw.as_bytes(), &Options { on: true, ..Options::default() });
+        assert_eq!(found.iter().map(|f| (f.name.as_str(), f.picture)).collect::<Vec<_>>(), vec![("logo.png", true), ("report.pdf", false)]);
+
+        let dir = tempfile::tempdir().unwrap();
+        let mut library = Library::open(&dir.path().join("lib"), Access::Write, &Silent).unwrap();
+        let file = dir.path().join("1.eml");
+        std::fs::write(&file, &raw).unwrap();
+        import(&mut library, &[file], &ImportOptions { destination: Some("Inbox".into()), ..Default::default() }, &Silent).unwrap();
+        let id: i64 = library.conn.query_row("SELECT id FROM messages", [], |r| r.get(0)).unwrap();
+        assert!(library.set_attachment_file_options(&Options { on: true, embedded_folder: "../x".into(), ..Options::default() }).is_err());
+        library.set_attachment_file_options(&Options { on: true, embedded_folder: DEFAULT_EMBEDDED_FOLDER.into(), ..Options::default() }).unwrap();
+        library.request_attachment_files("out").unwrap();
+        for _ in 0..3 {
+            library.attachment_files_step(100).unwrap();
+        }
+        let paths: Vec<String> = library.conn.prepare("SELECT path FROM detached_files ORDER BY path").unwrap().query_map([], |r| r.get(0)).unwrap().map(|r| r.unwrap()).collect();
+        assert_eq!(paths.len(), 2);
+        assert!(paths[0].starts_with("Attachments/2") && paths[0].ends_with("/report.pdf"), "{paths:?}");
+        assert!(paths[1].starts_with("Embedded/2") && paths[1].ends_with("/logo.png"), "{paths:?}");
+        assert_eq!(library.raw_message(id).unwrap(), raw.as_bytes());
+        assert!(library.attachment_files_status().unwrap().embedded_example.contains("Embedded"));
     }
 
     #[test]

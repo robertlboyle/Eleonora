@@ -10,6 +10,9 @@
 const calState = {
   on: false,
   mode: store.get("calMode", "week"),
+  // the calendar view (Day, Week, Month, Agenda) last shown: Today goes back to it from Invites
+  // or Trips
+  lastView: store.get("calLastView", "week"),
   day: calMidnight(new Date()),
   weekStart: store.get("weekStart", 0), // 0 Sunday (user's default), 1 Monday
   business: store.get("calBusiness", true), // Day and Week: the business day, else all 24 hours
@@ -247,7 +250,16 @@ function calAccessible(e, row, span) {
 function calSetMode(mode) {
   calState.mode = mode;
   store.set("calMode", mode);
+  if (!calListView()) {
+    calState.lastView = mode;
+    store.set("calLastView", mode);
+  }
   calRender();
+}
+
+/** Invites and Trips: lists, not a calendar of days. */
+function calListView() {
+  return calState.mode === "trips" || calState.mode === "invites";
 }
 
 function calMove(direction) {
@@ -310,7 +322,10 @@ async function calRender() {
   // a day more each side: all-day events are kept by their UTC dates
   const from = Math.floor(first.getTime() / 1000) - 86_400;
   const to = Math.floor(after.getTime() / 1000) + 86_400;
+  const mode = calState.mode;
   try { rows = await invoke("calendar_events", { from, to }); } catch (err) { showError("Reading the calendar", err); return; }
+  // (another view chosen while this one was read: that one draws)
+  if (calState.mode !== mode || calState.query) return;
   calState.rows = rows.filter(calShown);
   if (calState.mode === "month") calMonth();
   else if (calState.mode === "agenda") calAgenda(calState.rows, false);
@@ -619,7 +634,14 @@ async function calShowEvent(id) {
 }
 
 // the bar's buttons and clicks on events
-$("cal-today").addEventListener("click", () => { calState.query = ""; clearSearchFor("calendar"); calState.day = calMidnight(new Date()); calRender(); });
+$("cal-today").addEventListener("click", () => {
+  calState.query = "";
+  clearSearchFor("calendar");
+  calState.day = calMidnight(new Date());
+  // from Invites or Trips, Today shows the calendar again (the view last used there)
+  if (calListView()) calSetMode(calState.lastView);
+  else calRender();
+});
 $("cal-prev").addEventListener("click", () => calMove(-1));
 $("cal-next").addEventListener("click", () => calMove(1));
 $("cal-modes").addEventListener("click", (e) => {
@@ -781,6 +803,13 @@ async function calMenu(id, x, y) {
     items.push(calMenuItem("Tentative", answer("tentative", "Tentatively accepted"), { on: e.response === "tentativelyAccepted" }));
     items.push(calMenuItem("Decline", answer("decline", "Declined (it leaves your calendar)"), { on: e.response === "declined" }));
     if (!e.all_day) items.push(calMenuItem("Propose New Time…", () => proposeNewTime({ respond_to: id, series: false, start: e.start, end: e.end, all_day: false, subject: e.subject, organizer: e.organizer?.name || e.organizer?.address || "" }, () => calRender())));
+    // (only while it waits for an answer: answered, it isn't in Invites anyway)
+    if (!e.cancelled && (e.response === "notResponded" || e.response === "none")) {
+      const ignored = await invoke("invite_ignore", { event: id }).catch(() => false);
+      items.push(ignored
+        ? calMenuItem("Show in Invites Again", () => calIgnoreInvite(id, false, e.subject, !!e.series, () => calRender()))
+        : calMenuItem("Ignore", () => calIgnoreInvite(id, true, e.subject, !!e.series, () => calRender())));
+    }
   }
   hr();
   const people = [e.organizer, ...e.attendees].filter((p) => p?.address && p.address.toLowerCase() !== me);
@@ -975,6 +1004,7 @@ async function calAnswerTrip(add, decline, said) {
 async function calTripsView() {
   let list;
   try { list = await invoke("reservations_list"); } catch (err) { showError("Reading your trips", err); return; }
+  if (calState.mode !== "trips" || calState.query) return;
   const box = el("div", "cal-tripsview");
   const home = calHomeAirport(list);
   if (!list.length) {
@@ -1592,6 +1622,8 @@ function calInviteParts(inv, after, fromEmail) {
     button("Decline", () => calAnswerInvite(inv, "decline", after));
     if (!inv.all_day) button("Propose New Time…", () => proposeNewTime(inv, after));
   }
+  // ignore: out of Invites, still on the calendar on its day, no answer sent
+  if (!inv.cancelled && !inv.no_answer) button("Ignore", () => calIgnoreInvite(inv.event, true, inv.subject, inv.series, after));
   // spam
   button("Spam", async () => {
     const who = inv.organizer || "the sender";
@@ -1613,10 +1645,24 @@ function calInviteParts(inv, after, fromEmail) {
   return [body, actions];
 }
 
+/** Ignores an invitation, or shows it in Invites again: nothing is sent, the meeting stays on
+ *  the calendar unanswered (a series: all of it). */
+async function calIgnoreInvite(event, ignore, subject, series, after) {
+  try {
+    await invoke("invite_ignore", { event, ignore });
+    status(ignore
+      ? `Ignored “${subject || "(no subject)"}”${series ? " (every meeting in the series)" : ""}: it's out of Invites and stays on your calendar unanswered. Nothing was sent. Right-click it in the calendar to show it in Invites again.`
+      : `“${subject || "(no subject)"}” is back in Invites.`);
+    calInvitesCount();
+    after?.();
+  } catch (err) { showError(ignore ? "Ignoring the invitation" : "Showing the invitation in Invites again", err); }
+}
+
 /** The Invites view: invitations ahead waiting for an answer, a card per day. */
 async function calInvitesView() {
   let list;
   try { list = await invoke("invites_list"); } catch (err) { showError("Reading your invitations", err); return; }
+  if (calState.mode !== "invites" || calState.query) return;
   const box = el("div", "cal-tripsview");
   if (!list.length) box.append(el("p", "p-note", "No invitations are waiting for an answer. (Invitations from senders Eleonora treats as spam aren't listed.)"));
   const days = new Map();

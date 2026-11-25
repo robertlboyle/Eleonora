@@ -889,7 +889,7 @@ impl crate::Library {
                 .map(str::to_string)
                 .unwrap_or_else(|| format!("Label {n}"))
         };
-        let found = crate::sources::discover(&[dir.clone()])?;
+        let found = crate::sources::discover_with(&[dir.clone()], progress)?;
         let sources: Vec<_> = found
             .sources
             .into_iter()
@@ -897,13 +897,18 @@ impl crate::Library {
             .filter(|s| only.is_none_or(|o| o.iter().any(|f| f == &s.folder)))
             .collect();
         let mut changed = 0u64;
+        let mut unreadable: Vec<String> = Vec::new();
         for (i, source) in sources.iter().enumerate() {
+            progress.report(i as u64, sources.len() as u64, &format!("Status, priority, and labels: mailbox {} of {} ({})", i + 1, sources.len(), source.folder));
+            if progress.canceled() {
+                break;
+            }
             let mbx = &source.files[0];
             let Some(toc) = toc_beside(mbx) else { continue };
-            let sums = match read_file(&toc).map(|b| crate::classic_export::read_toc(&b)) {
-                Ok(Some((_, _, sums))) => sums,
+            let sums = match read_file(&toc).map(|b| crate::classic_export::read_toc_any(&b)) {
+                Ok(Some(sums)) => sums,
                 Ok(None) => {
-                    notes.push(format!("{}'s .toc isn't one Eleonora can read: its messages keep no classic status, priority, or labels.", source.folder));
+                    unreadable.push(crate::rules::plain_folder_path(&source.folder));
                     continue;
                 }
                 Err(e) => {
@@ -911,7 +916,6 @@ impl crate::Library {
                     continue;
                 }
             };
-            progress.report(i as u64, sources.len() as u64, &format!("Status, priority, and labels: mailbox {} of {} ({})", i + 1, sources.len(), source.folder));
             let by_offset: HashMap<u32, &crate::classic_export::Summary> = sums.iter().map(|s| (s.offset, s)).collect();
             let mbox = match crate::mbox::MboxFile::open(mbx) {
                 Ok(m) => m,
@@ -958,6 +962,19 @@ impl crate::Library {
                 }
             }
             tx.commit()?;
+        }
+        if !unreadable.is_empty() {
+            // (one note, not one per mailbox: the mail itself came in either way)
+            let shown: Vec<&str> = unreadable.iter().take(10).map(String::as_str).collect();
+            notes.push(format!(
+                "{} mailbox{}' .toc file{} too damaged to read ({}{}): {} mail came in, without classic's status, priority, and labels.",
+                unreadable.len(),
+                if unreadable.len() == 1 { "" } else { "es" },
+                if unreadable.len() == 1 { " is" } else { "s are" },
+                shown.join(", "),
+                if unreadable.len() > shown.len() { ", …" } else { "" },
+                if unreadable.len() == 1 { "its" } else { "their" },
+            ));
         }
         Ok((changed, notes))
     }
