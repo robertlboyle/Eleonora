@@ -7,202 +7,211 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
-		049C817AA56B9530D494B3B8 /* UIKit.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 9020D53915A9C9147773C243 /* UIKit.framework */; };
-		0713E377522FE8DFB1C64116 /* WebKit.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = AFF31BB57A35BA7B59EB49AB /* WebKit.framework */; };
-		1943F5EA52EFEABAF019B349 /* main.mm in Sources */ = {isa = PBXBuildFile; fileRef = DE1E3A255D4FD83B896D745A /* main.mm */; };
-		1DA6A50D4C2D7D786569EE13 /* BackgroundTasks.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 897EB2E42655372E564C82DC /* BackgroundTasks.framework */; };
-		31A97851466B9BBAF843EE8E /* QuartzCore.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = C1ADFAD1013E1A69CFB2DDB7 /* QuartzCore.framework */; };
-		40D332B965E689F1412EBE92 /* MetalKit.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = A39AB23D9BDEDF98BB7B80B7 /* MetalKit.framework */; };
-		806E9455AF554B809BDCA336 /* UserNotifications.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = EA314DC41A2C1ED5BCC9341A /* UserNotifications.framework */; };
-		833699608C20B1BECF8C7E9A /* CoreGraphics.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 1CFF328539899FA9166D2193 /* CoreGraphics.framework */; };
-		8F79536EBEC864C00A828603 /* SystemConfiguration.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 9B0AA22AA305AF7D230BD223 /* SystemConfiguration.framework */; };
-		93FC980170268D14832C9827 /* QuickLook.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = F6CDAEEB3F8555CA8CDAC155 /* QuickLook.framework */; };
-		94E6FA42035FBF05FF2E02EF /* Security.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 9D5E06844352B0E59FC317B3 /* Security.framework */; };
-		A53C4F247A63693A489CE375 /* LaunchScreen.storyboard in Resources */ = {isa = PBXBuildFile; fileRef = 614C9166F08A6B1E4708A446 /* LaunchScreen.storyboard */; };
-		C5C9B683BDF910434A9C2382 /* Metal.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 7ACAA0E46AB1E3D03E318532 /* Metal.framework */; };
-		CF3C93347EA0D7D647B89648 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 52BBD1AD5A767139AE362E9D /* Assets.xcassets */; };
-		D30AF4A360D7E8AB81AC73EE /* libapp.a in Frameworks */ = {isa = PBXBuildFile; fileRef = E813199ABB0159D35AA6A2A2 /* libapp.a */; };
-		DB0D962B8C0835D8CD636111 /* assets in Resources */ = {isa = PBXBuildFile; fileRef = 84ED5843A1DDF5A26D3FAD6C /* assets */; };
+		04008352C86BA424E1BA028D /* main.mm in Sources */ = {isa = PBXBuildFile; fileRef = 016A17975F9D2B858D683A7C /* main.mm */; };
+		1FEA46A895CD77DF591BDB19 /* Security.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 077D1FE65A4D2CAB61D3EADD /* Security.framework */; };
+		32D421A68D5C128BCFFED5D6 /* CoreGraphics.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 99637FA3F2FD4C9844781062 /* CoreGraphics.framework */; };
+		38E2C010F84D8C478E385D04 /* SystemConfiguration.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 77C6D2AF77185A2C923CCD14 /* SystemConfiguration.framework */; };
+		3A4C76FF6F9B5C8EAAAB735B /* UIKit.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 3C6DD8F5C42C0F52E7695621 /* UIKit.framework */; };
+		3CDDEF1B533482B6FB04C05A /* LaunchScreen.storyboard in Resources */ = {isa = PBXBuildFile; fileRef = 7AD012EA435EB84D591550EE /* LaunchScreen.storyboard */; };
+		4461029067B4F4D9B0DCDFFA /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 69DB1E16AFAC003A1305EF35 /* Assets.xcassets */; };
+		4BFB3932B799B75E19C45BA9 /* Metal.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = EDAC973F425A65133A11E2A1 /* Metal.framework */; };
+		96ADD9F5FA514F3204DD2CFF /* QuartzCore.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = CA40B221EA0C5C0C7B00CF66 /* QuartzCore.framework */; };
+		B7164C19788A7F374F6A4092 /* QuickLook.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = F8CA2E51280EBB23C8E2B525 /* QuickLook.framework */; };
+		B8FC499BAD6CBBF889129525 /* PrivacyInfo.xcprivacy in Resources */ = {isa = PBXBuildFile; fileRef = 5483550ECE9814EDDC9BF383 /* PrivacyInfo.xcprivacy */; };
+		BA902C82F0B27DD51842E31C /* WebKit.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = FD4F3070519EAD307100436F /* WebKit.framework */; };
+		BB49524630CE2903C4886585 /* UserNotifications.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 10297405B41A19EFFD5D1116 /* UserNotifications.framework */; };
+		C28EBF8F5273F06AEF264C27 /* MetalKit.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 10275FAE5F2F6E03E2BA19C7 /* MetalKit.framework */; };
+		C58E234EB8DB1BA9183CC855 /* assets in Resources */ = {isa = PBXBuildFile; fileRef = B79749C40A0881315C877EF4 /* assets */; };
+		D8183D2569439A9640BD5574 /* libapp.a in Frameworks */ = {isa = PBXBuildFile; fileRef = B244AB758BF4036918BE77D0 /* libapp.a */; };
+		DAD21D9D0BFC6F5F7CFDE66F /* BackgroundTasks.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 251174092FA466F41DC16C7F /* BackgroundTasks.framework */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
-		049EF2EA26B34F970BFC4F55 /* eleonora-app_iOS.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = "eleonora-app_iOS.entitlements"; sourceTree = "<group>"; };
-		0D87E44E9286B88A45AE7596 /* api_host.rs */ = {isa = PBXFileReference; path = api_host.rs; sourceTree = "<group>"; };
-		0E06C839935CC8B1F6FCD20E /* ios.rs */ = {isa = PBXFileReference; path = ios.rs; sourceTree = "<group>"; };
-		1CFF328539899FA9166D2193 /* CoreGraphics.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = CoreGraphics.framework; path = System/Library/Frameworks/CoreGraphics.framework; sourceTree = SDKROOT; };
-		237548CDDDB78DAEDC76A9DD /* bindings.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = bindings.h; sourceTree = "<group>"; };
-		52BBD1AD5A767139AE362E9D /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
-		5E00AAF2A96044526F5A421A /* opening.rs */ = {isa = PBXFileReference; path = opening.rs; sourceTree = "<group>"; };
-		607EEB6B1D747377C44361F7 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist; path = Info.plist; sourceTree = "<group>"; };
-		614C9166F08A6B1E4708A446 /* LaunchScreen.storyboard */ = {isa = PBXFileReference; lastKnownFileType = file.storyboard; path = LaunchScreen.storyboard; sourceTree = "<group>"; };
-		7ACAA0E46AB1E3D03E318532 /* Metal.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = Metal.framework; path = System/Library/Frameworks/Metal.framework; sourceTree = SDKROOT; };
-		83763DD66640DC0DE8DC38EA /* tray.rs */ = {isa = PBXFileReference; path = tray.rs; sourceTree = "<group>"; };
-		84ED5843A1DDF5A26D3FAD6C /* assets */ = {isa = PBXFileReference; lastKnownFileType = folder; path = assets; sourceTree = SOURCE_ROOT; };
-		897EB2E42655372E564C82DC /* BackgroundTasks.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = BackgroundTasks.framework; path = System/Library/Frameworks/BackgroundTasks.framework; sourceTree = SDKROOT; };
-		9020D53915A9C9147773C243 /* UIKit.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = UIKit.framework; path = System/Library/Frameworks/UIKit.framework; sourceTree = SDKROOT; };
-		983B07482E5B08AF35B1A541 /* eleonora-app_iOS.app */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.application; path = "eleonora-app_iOS.app"; sourceTree = BUILT_PRODUCTS_DIR; };
-		9B0AA22AA305AF7D230BD223 /* SystemConfiguration.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = SystemConfiguration.framework; path = System/Library/Frameworks/SystemConfiguration.framework; sourceTree = SDKROOT; };
-		9D5E06844352B0E59FC317B3 /* Security.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = Security.framework; path = System/Library/Frameworks/Security.framework; sourceTree = SDKROOT; };
-		A39AB23D9BDEDF98BB7B80B7 /* MetalKit.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = MetalKit.framework; path = System/Library/Frameworks/MetalKit.framework; sourceTree = SDKROOT; };
-		AFF31BB57A35BA7B59EB49AB /* WebKit.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = WebKit.framework; path = System/Library/Frameworks/WebKit.framework; sourceTree = SDKROOT; };
-		BD3625352E81759B37E2358C /* lib.rs */ = {isa = PBXFileReference; path = lib.rs; sourceTree = "<group>"; };
-		C1ADFAD1013E1A69CFB2DDB7 /* QuartzCore.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = QuartzCore.framework; path = System/Library/Frameworks/QuartzCore.framework; sourceTree = SDKROOT; };
-		D9F05CFFFF37762903CB03AA /* android.rs */ = {isa = PBXFileReference; path = android.rs; sourceTree = "<group>"; };
-		DE1E3A255D4FD83B896D745A /* main.mm */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.objcpp; path = main.mm; sourceTree = "<group>"; };
-		E0ED9B472AB130394E63C6FB /* main.rs */ = {isa = PBXFileReference; path = main.rs; sourceTree = "<group>"; };
-		E813199ABB0159D35AA6A2A2 /* libapp.a */ = {isa = PBXFileReference; lastKnownFileType = archive.ar; path = libapp.a; sourceTree = "<group>"; };
-		EA314DC41A2C1ED5BCC9341A /* UserNotifications.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = UserNotifications.framework; path = System/Library/Frameworks/UserNotifications.framework; sourceTree = SDKROOT; };
-		F6CDAEEB3F8555CA8CDAC155 /* QuickLook.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = QuickLook.framework; path = System/Library/Frameworks/QuickLook.framework; sourceTree = SDKROOT; };
-		F8F22FE84023646C20ADEBD1 /* background.rs */ = {isa = PBXFileReference; path = background.rs; sourceTree = "<group>"; };
+		016A17975F9D2B858D683A7C /* main.mm */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.objcpp; path = main.mm; sourceTree = "<group>"; };
+		05F3B242D6F59A64C731B5D9 /* background.rs */ = {isa = PBXFileReference; path = background.rs; sourceTree = "<group>"; };
+		077D1FE65A4D2CAB61D3EADD /* Security.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = Security.framework; path = System/Library/Frameworks/Security.framework; sourceTree = SDKROOT; };
+		10275FAE5F2F6E03E2BA19C7 /* MetalKit.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = MetalKit.framework; path = System/Library/Frameworks/MetalKit.framework; sourceTree = SDKROOT; };
+		10297405B41A19EFFD5D1116 /* UserNotifications.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = UserNotifications.framework; path = System/Library/Frameworks/UserNotifications.framework; sourceTree = SDKROOT; };
+		1C5A1CD1DD67419967BA5911 /* main.rs */ = {isa = PBXFileReference; path = main.rs; sourceTree = "<group>"; };
+		251174092FA466F41DC16C7F /* BackgroundTasks.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = BackgroundTasks.framework; path = System/Library/Frameworks/BackgroundTasks.framework; sourceTree = SDKROOT; };
+		3C6DD8F5C42C0F52E7695621 /* UIKit.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = UIKit.framework; path = System/Library/Frameworks/UIKit.framework; sourceTree = SDKROOT; };
+		480BCD595BD482889FA9CE7D /* lib.rs */ = {isa = PBXFileReference; path = lib.rs; sourceTree = "<group>"; };
+		52656B6916B9241816909528 /* api_host.rs */ = {isa = PBXFileReference; path = api_host.rs; sourceTree = "<group>"; };
+		5483550ECE9814EDDC9BF383 /* PrivacyInfo.xcprivacy */ = {isa = PBXFileReference; path = PrivacyInfo.xcprivacy; sourceTree = "<group>"; };
+		66E065A364DEF882CDCF9936 /* msgview.rs */ = {isa = PBXFileReference; path = msgview.rs; sourceTree = "<group>"; };
+		69DB1E16AFAC003A1305EF35 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
+		7470E2C604B030BE67BADCDF /* keep_drafts.rs */ = {isa = PBXFileReference; path = keep_drafts.rs; sourceTree = "<group>"; };
+		75E27B4934708C41BEA72E49 /* voice.rs */ = {isa = PBXFileReference; path = voice.rs; sourceTree = "<group>"; };
+		77C6D2AF77185A2C923CCD14 /* SystemConfiguration.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = SystemConfiguration.framework; path = System/Library/Frameworks/SystemConfiguration.framework; sourceTree = SDKROOT; };
+		7AD012EA435EB84D591550EE /* LaunchScreen.storyboard */ = {isa = PBXFileReference; lastKnownFileType = file.storyboard; path = LaunchScreen.storyboard; sourceTree = "<group>"; };
+		7E1B58456B26908543509FE3 /* eleonora-app_iOS.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = "eleonora-app_iOS.entitlements"; sourceTree = "<group>"; };
+		970B640464240C948CE3EA33 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist; path = Info.plist; sourceTree = "<group>"; };
+		99637FA3F2FD4C9844781062 /* CoreGraphics.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = CoreGraphics.framework; path = System/Library/Frameworks/CoreGraphics.framework; sourceTree = SDKROOT; };
+		9CEE3DE96070C9C61623FAFF /* opening.rs */ = {isa = PBXFileReference; path = opening.rs; sourceTree = "<group>"; };
+		A0336A398C75A0706BAF93D2 /* bindings.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = bindings.h; sourceTree = "<group>"; };
+		B244AB758BF4036918BE77D0 /* libapp.a */ = {isa = PBXFileReference; lastKnownFileType = archive.ar; path = libapp.a; sourceTree = "<group>"; };
+		B79749C40A0881315C877EF4 /* assets */ = {isa = PBXFileReference; lastKnownFileType = folder; path = assets; sourceTree = SOURCE_ROOT; };
+		C12D0F820F6DABC9B20D2C22 /* ios.rs */ = {isa = PBXFileReference; path = ios.rs; sourceTree = "<group>"; };
+		CA40B221EA0C5C0C7B00CF66 /* QuartzCore.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = QuartzCore.framework; path = System/Library/Frameworks/QuartzCore.framework; sourceTree = SDKROOT; };
+		D8217B88014CC664B8CC11A5 /* tray.rs */ = {isa = PBXFileReference; path = tray.rs; sourceTree = "<group>"; };
+		E054D955D68020A6D5426613 /* eleonora-app_iOS.app */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.application; path = "eleonora-app_iOS.app"; sourceTree = BUILT_PRODUCTS_DIR; };
+		EDAC973F425A65133A11E2A1 /* Metal.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = Metal.framework; path = System/Library/Frameworks/Metal.framework; sourceTree = SDKROOT; };
+		F8CA2E51280EBB23C8E2B525 /* QuickLook.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = QuickLook.framework; path = System/Library/Frameworks/QuickLook.framework; sourceTree = SDKROOT; };
+		FA388CC24D926A51E167EC7F /* android.rs */ = {isa = PBXFileReference; path = android.rs; sourceTree = "<group>"; };
+		FD4F3070519EAD307100436F /* WebKit.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = WebKit.framework; path = System/Library/Frameworks/WebKit.framework; sourceTree = SDKROOT; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
-		33202A6FDC4B2AD3A2119058 /* Frameworks */ = {
+		1071D818DF5B7AEE761B9DA1 /* Frameworks */ = {
 			isa = PBXFrameworksBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
-				D30AF4A360D7E8AB81AC73EE /* libapp.a in Frameworks */,
-				833699608C20B1BECF8C7E9A /* CoreGraphics.framework in Frameworks */,
-				C5C9B683BDF910434A9C2382 /* Metal.framework in Frameworks */,
-				40D332B965E689F1412EBE92 /* MetalKit.framework in Frameworks */,
-				31A97851466B9BBAF843EE8E /* QuartzCore.framework in Frameworks */,
-				94E6FA42035FBF05FF2E02EF /* Security.framework in Frameworks */,
-				8F79536EBEC864C00A828603 /* SystemConfiguration.framework in Frameworks */,
-				93FC980170268D14832C9827 /* QuickLook.framework in Frameworks */,
-				1DA6A50D4C2D7D786569EE13 /* BackgroundTasks.framework in Frameworks */,
-				806E9455AF554B809BDCA336 /* UserNotifications.framework in Frameworks */,
-				049C817AA56B9530D494B3B8 /* UIKit.framework in Frameworks */,
-				0713E377522FE8DFB1C64116 /* WebKit.framework in Frameworks */,
+				D8183D2569439A9640BD5574 /* libapp.a in Frameworks */,
+				32D421A68D5C128BCFFED5D6 /* CoreGraphics.framework in Frameworks */,
+				4BFB3932B799B75E19C45BA9 /* Metal.framework in Frameworks */,
+				C28EBF8F5273F06AEF264C27 /* MetalKit.framework in Frameworks */,
+				96ADD9F5FA514F3204DD2CFF /* QuartzCore.framework in Frameworks */,
+				1FEA46A895CD77DF591BDB19 /* Security.framework in Frameworks */,
+				38E2C010F84D8C478E385D04 /* SystemConfiguration.framework in Frameworks */,
+				B7164C19788A7F374F6A4092 /* QuickLook.framework in Frameworks */,
+				DAD21D9D0BFC6F5F7CFDE66F /* BackgroundTasks.framework in Frameworks */,
+				BB49524630CE2903C4886585 /* UserNotifications.framework in Frameworks */,
+				3A4C76FF6F9B5C8EAAAB735B /* UIKit.framework in Frameworks */,
+				BA902C82F0B27DD51842E31C /* WebKit.framework in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
 /* End PBXFrameworksBuildPhase section */
 
 /* Begin PBXGroup section */
-		0EBC6AF07CE36007BD683F4C /* Sources */ = {
+		139B3B94AFE8B1363B258894 /* Frameworks */ = {
 			isa = PBXGroup;
 			children = (
-				84F3BD676EA5503468928877 /* eleonora-app */,
+				251174092FA466F41DC16C7F /* BackgroundTasks.framework */,
+				99637FA3F2FD4C9844781062 /* CoreGraphics.framework */,
+				B244AB758BF4036918BE77D0 /* libapp.a */,
+				EDAC973F425A65133A11E2A1 /* Metal.framework */,
+				10275FAE5F2F6E03E2BA19C7 /* MetalKit.framework */,
+				CA40B221EA0C5C0C7B00CF66 /* QuartzCore.framework */,
+				F8CA2E51280EBB23C8E2B525 /* QuickLook.framework */,
+				077D1FE65A4D2CAB61D3EADD /* Security.framework */,
+				77C6D2AF77185A2C923CCD14 /* SystemConfiguration.framework */,
+				3C6DD8F5C42C0F52E7695621 /* UIKit.framework */,
+				10297405B41A19EFFD5D1116 /* UserNotifications.framework */,
+				FD4F3070519EAD307100436F /* WebKit.framework */,
 			);
-			path = Sources;
+			name = Frameworks;
 			sourceTree = "<group>";
 		};
-		2223259D6B2D57816AEA1AD6 /* bindings */ = {
+		2234BF2D9D783019A0594A6A /* src */ = {
 			isa = PBXGroup;
 			children = (
-				237548CDDDB78DAEDC76A9DD /* bindings.h */,
-			);
-			path = bindings;
-			sourceTree = "<group>";
-		};
-		2BD9B90696340FA242767517 /* Products */ = {
-			isa = PBXGroup;
-			children = (
-				983B07482E5B08AF35B1A541 /* eleonora-app_iOS.app */,
-			);
-			name = Products;
-			sourceTree = "<group>";
-		};
-		84F3BD676EA5503468928877 /* eleonora-app */ = {
-			isa = PBXGroup;
-			children = (
-				DE1E3A255D4FD83B896D745A /* main.mm */,
-				2223259D6B2D57816AEA1AD6 /* bindings */,
-			);
-			path = "eleonora-app";
-			sourceTree = "<group>";
-		};
-		8ECA2F78C9A5365C22169B57 = {
-			isa = PBXGroup;
-			children = (
-				84ED5843A1DDF5A26D3FAD6C /* assets */,
-				52BBD1AD5A767139AE362E9D /* Assets.xcassets */,
-				614C9166F08A6B1E4708A446 /* LaunchScreen.storyboard */,
-				D2D2B096B315341579CF243A /* eleonora-app_iOS */,
-				E50F89769F5F4FAB6791EA2B /* Externals */,
-				0EBC6AF07CE36007BD683F4C /* Sources */,
-				CB45F71246D4332B160650CF /* src */,
-				FF8ED60499BECD32907A2E9E /* Frameworks */,
-				2BD9B90696340FA242767517 /* Products */,
-			);
-			sourceTree = "<group>";
-		};
-		CB45F71246D4332B160650CF /* src */ = {
-			isa = PBXGroup;
-			children = (
-				D9F05CFFFF37762903CB03AA /* android.rs */,
-				0D87E44E9286B88A45AE7596 /* api_host.rs */,
-				F8F22FE84023646C20ADEBD1 /* background.rs */,
-				0E06C839935CC8B1F6FCD20E /* ios.rs */,
-				BD3625352E81759B37E2358C /* lib.rs */,
-				E0ED9B472AB130394E63C6FB /* main.rs */,
-				5E00AAF2A96044526F5A421A /* opening.rs */,
-				83763DD66640DC0DE8DC38EA /* tray.rs */,
+				FA388CC24D926A51E167EC7F /* android.rs */,
+				52656B6916B9241816909528 /* api_host.rs */,
+				05F3B242D6F59A64C731B5D9 /* background.rs */,
+				C12D0F820F6DABC9B20D2C22 /* ios.rs */,
+				7470E2C604B030BE67BADCDF /* keep_drafts.rs */,
+				480BCD595BD482889FA9CE7D /* lib.rs */,
+				1C5A1CD1DD67419967BA5911 /* main.rs */,
+				66E065A364DEF882CDCF9936 /* msgview.rs */,
+				9CEE3DE96070C9C61623FAFF /* opening.rs */,
+				D8217B88014CC664B8CC11A5 /* tray.rs */,
+				75E27B4934708C41BEA72E49 /* voice.rs */,
 			);
 			name = src;
 			path = ../../src;
 			sourceTree = "<group>";
 		};
-		D2D2B096B315341579CF243A /* eleonora-app_iOS */ = {
+		2DD21D09B339D8204CB99FD7 /* Products */ = {
 			isa = PBXGroup;
 			children = (
-				049EF2EA26B34F970BFC4F55 /* eleonora-app_iOS.entitlements */,
-				607EEB6B1D747377C44361F7 /* Info.plist */,
+				E054D955D68020A6D5426613 /* eleonora-app_iOS.app */,
+			);
+			name = Products;
+			sourceTree = "<group>";
+		};
+		34615F9A13D79D0F68218F17 = {
+			isa = PBXGroup;
+			children = (
+				B79749C40A0881315C877EF4 /* assets */,
+				69DB1E16AFAC003A1305EF35 /* Assets.xcassets */,
+				7AD012EA435EB84D591550EE /* LaunchScreen.storyboard */,
+				E30356916AABF4D669A4D965 /* eleonora-app_iOS */,
+				EF6BDCB846B591B65B1250CD /* Externals */,
+				E07E6CB69BCE8F5CB6F47132 /* Sources */,
+				2234BF2D9D783019A0594A6A /* src */,
+				139B3B94AFE8B1363B258894 /* Frameworks */,
+				2DD21D09B339D8204CB99FD7 /* Products */,
+			);
+			sourceTree = "<group>";
+		};
+		8F7C79157C5E8C46387B70E4 /* bindings */ = {
+			isa = PBXGroup;
+			children = (
+				A0336A398C75A0706BAF93D2 /* bindings.h */,
+			);
+			path = bindings;
+			sourceTree = "<group>";
+		};
+		9FDE9B37B55FA669EAD18C1E /* eleonora-app */ = {
+			isa = PBXGroup;
+			children = (
+				016A17975F9D2B858D683A7C /* main.mm */,
+				8F7C79157C5E8C46387B70E4 /* bindings */,
+			);
+			path = "eleonora-app";
+			sourceTree = "<group>";
+		};
+		E07E6CB69BCE8F5CB6F47132 /* Sources */ = {
+			isa = PBXGroup;
+			children = (
+				9FDE9B37B55FA669EAD18C1E /* eleonora-app */,
+			);
+			path = Sources;
+			sourceTree = "<group>";
+		};
+		E30356916AABF4D669A4D965 /* eleonora-app_iOS */ = {
+			isa = PBXGroup;
+			children = (
+				7E1B58456B26908543509FE3 /* eleonora-app_iOS.entitlements */,
+				970B640464240C948CE3EA33 /* Info.plist */,
+				5483550ECE9814EDDC9BF383 /* PrivacyInfo.xcprivacy */,
 			);
 			path = "eleonora-app_iOS";
 			sourceTree = "<group>";
 		};
-		E50F89769F5F4FAB6791EA2B /* Externals */ = {
+		EF6BDCB846B591B65B1250CD /* Externals */ = {
 			isa = PBXGroup;
 			children = (
 			);
 			path = Externals;
 			sourceTree = "<group>";
 		};
-		FF8ED60499BECD32907A2E9E /* Frameworks */ = {
-			isa = PBXGroup;
-			children = (
-				897EB2E42655372E564C82DC /* BackgroundTasks.framework */,
-				1CFF328539899FA9166D2193 /* CoreGraphics.framework */,
-				E813199ABB0159D35AA6A2A2 /* libapp.a */,
-				7ACAA0E46AB1E3D03E318532 /* Metal.framework */,
-				A39AB23D9BDEDF98BB7B80B7 /* MetalKit.framework */,
-				C1ADFAD1013E1A69CFB2DDB7 /* QuartzCore.framework */,
-				F6CDAEEB3F8555CA8CDAC155 /* QuickLook.framework */,
-				9D5E06844352B0E59FC317B3 /* Security.framework */,
-				9B0AA22AA305AF7D230BD223 /* SystemConfiguration.framework */,
-				9020D53915A9C9147773C243 /* UIKit.framework */,
-				EA314DC41A2C1ED5BCC9341A /* UserNotifications.framework */,
-				AFF31BB57A35BA7B59EB49AB /* WebKit.framework */,
-			);
-			name = Frameworks;
-			sourceTree = "<group>";
-		};
-		"TEMP_4EFD7220-E4EA-43C1-B774-2480436AEDD4" /* x86_64 */ = {
-			isa = PBXGroup;
-			children = (
-			);
-			path = x86_64;
-			sourceTree = "<group>";
-		};
-		"TEMP_BC160D16-B588-4783-9615-1A05AC081AC9" /* arm64 */ = {
+		"TEMP_2EC7C6D1-5B4B-4C51-A1EF-A4E75BA3E51B" /* arm64 */ = {
 			isa = PBXGroup;
 			children = (
 			);
 			path = arm64;
 			sourceTree = "<group>";
 		};
+		"TEMP_EDDEAD65-00FF-47D7-9EA1-2C46A5AD3703" /* x86_64 */ = {
+			isa = PBXGroup;
+			children = (
+			);
+			path = x86_64;
+			sourceTree = "<group>";
+		};
 /* End PBXGroup section */
 
 /* Begin PBXNativeTarget section */
-		409514049D39B7E518D6AD19 /* eleonora-app_iOS */ = {
+		DD5EA7988BC1D4ADCB0CD0DE /* eleonora-app_iOS */ = {
 			isa = PBXNativeTarget;
-			buildConfigurationList = 7597747899F4C2ED62048EA6 /* Build configuration list for PBXNativeTarget "eleonora-app_iOS" */;
+			buildConfigurationList = B3C4E58C3D49401D81E72F30 /* Build configuration list for PBXNativeTarget "eleonora-app_iOS" */;
 			buildPhases = (
-				D983BF5DE4369F33518A3A3F /* Build Rust Code */,
-				15D57B93DE54AE75C19672F5 /* Sources */,
-				FF139D0F6C3961E80C74A3CE /* Resources */,
-				33202A6FDC4B2AD3A2119058 /* Frameworks */,
+				3B65448640459FFC838DC695 /* Build Rust Code */,
+				2BE94C0A21AA1C0F0821998B /* Sources */,
+				9F248D9F5EFE1CDADC447201 /* Resources */,
+				1071D818DF5B7AEE761B9DA1 /* Frameworks */,
 			);
 			buildRules = (
 			);
@@ -212,54 +221,55 @@
 			packageProductDependencies = (
 			);
 			productName = "eleonora-app_iOS";
-			productReference = 983B07482E5B08AF35B1A541 /* eleonora-app_iOS.app */;
+			productReference = E054D955D68020A6D5426613 /* eleonora-app_iOS.app */;
 			productType = "com.apple.product-type.application";
 		};
 /* End PBXNativeTarget section */
 
 /* Begin PBXProject section */
-		30C1B0973A57CD7443B34D64 /* Project object */ = {
+		AC6DA2727BBFD96EC763DB8D /* Project object */ = {
 			isa = PBXProject;
 			attributes = {
 				BuildIndependentTargetsInParallel = YES;
-				LastUpgradeCheck = 1430;
+				LastUpgradeCheck = 1600;
 				TargetAttributes = {
 				};
 			};
-			buildConfigurationList = B67FA8365A25B2B99C5A8952 /* Build configuration list for PBXProject "eleonora-app" */;
+			buildConfigurationList = 35C11EC3F37128D2F64037B9 /* Build configuration list for PBXProject "eleonora-app" */;
 			developmentRegion = en;
 			hasScannedForEncodings = 0;
 			knownRegions = (
 				Base,
 				en,
 			);
-			mainGroup = 8ECA2F78C9A5365C22169B57;
+			mainGroup = 34615F9A13D79D0F68218F17;
 			minimizedProjectReferenceProxies = 1;
 			preferredProjectObjectVersion = 77;
-			productRefGroup = 2BD9B90696340FA242767517 /* Products */;
+			productRefGroup = 2DD21D09B339D8204CB99FD7 /* Products */;
 			projectDirPath = "";
 			projectRoot = "";
 			targets = (
-				409514049D39B7E518D6AD19 /* eleonora-app_iOS */,
+				DD5EA7988BC1D4ADCB0CD0DE /* eleonora-app_iOS */,
 			);
 		};
 /* End PBXProject section */
 
 /* Begin PBXResourcesBuildPhase section */
-		FF139D0F6C3961E80C74A3CE /* Resources */ = {
+		9F248D9F5EFE1CDADC447201 /* Resources */ = {
 			isa = PBXResourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
-				CF3C93347EA0D7D647B89648 /* Assets.xcassets in Resources */,
-				A53C4F247A63693A489CE375 /* LaunchScreen.storyboard in Resources */,
-				DB0D962B8C0835D8CD636111 /* assets in Resources */,
+				4461029067B4F4D9B0DCDFFA /* Assets.xcassets in Resources */,
+				3CDDEF1B533482B6FB04C05A /* LaunchScreen.storyboard in Resources */,
+				B8FC499BAD6CBBF889129525 /* PrivacyInfo.xcprivacy in Resources */,
+				C58E234EB8DB1BA9183CC855 /* assets in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
 /* End PBXResourcesBuildPhase section */
 
 /* Begin PBXShellScriptBuildPhase section */
-		D983BF5DE4369F33518A3A3F /* Build Rust Code */ = {
+		3B65448640459FFC838DC695 /* Build Rust Code */ = {
 			isa = PBXShellScriptBuildPhase;
 			alwaysOutOfDate = 1;
 			buildActionMask = 2147483647;
@@ -283,49 +293,18 @@
 /* End PBXShellScriptBuildPhase section */
 
 /* Begin PBXSourcesBuildPhase section */
-		15D57B93DE54AE75C19672F5 /* Sources */ = {
+		2BE94C0A21AA1C0F0821998B /* Sources */ = {
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
-				1943F5EA52EFEABAF019B349 /* main.mm in Sources */,
+				04008352C86BA424E1BA028D /* main.mm in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
 /* End PBXSourcesBuildPhase section */
 
 /* Begin XCBuildConfiguration section */
-		20B8C322BA788DF2FC72AAEC /* release */ = {
-			isa = XCBuildConfiguration;
-			buildSettings = {
-				ALWAYS_EMBED_SWIFT_STANDARD_LIBRARIES = YES;
-				ARCHS = (
-					arm64,
-				);
-				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
-				CODE_SIGN_ENTITLEMENTS = "eleonora-app_iOS/eleonora-app_iOS.entitlements";
-				CODE_SIGN_IDENTITY = "iPhone Developer";
-				ENABLE_BITCODE = NO;
-				"EXCLUDED_ARCHS[sdk=iphoneos*]" = x86_64;
-				FRAMEWORK_SEARCH_PATHS = (
-					"$(inherited)",
-					"\".\"",
-				);
-				INFOPLIST_FILE = "eleonora-app_iOS/Info.plist";
-				LD_RUNPATH_SEARCH_PATHS = (
-					"$(inherited)",
-					"@executable_path/Frameworks",
-				);
-				"LIBRARY_SEARCH_PATHS[arch=arm64]" = "$(inherited) $(PROJECT_DIR)/Externals/arm64/$(CONFIGURATION) $(SDKROOT)/usr/lib/swift $(DEVELOPER_DIR)/Toolchains/XcodeDefault.xctoolchain/usr/lib/swift/$(PLATFORM_NAME) $(DEVELOPER_DIR)/Toolchains/XcodeDefault.xctoolchain/usr/lib/swift-5.0/$(PLATFORM_NAME)";
-				"LIBRARY_SEARCH_PATHS[arch=x86_64]" = "$(inherited) $(PROJECT_DIR)/Externals/x86_64/$(CONFIGURATION) $(SDKROOT)/usr/lib/swift $(DEVELOPER_DIR)/Toolchains/XcodeDefault.xctoolchain/usr/lib/swift/$(PLATFORM_NAME) $(DEVELOPER_DIR)/Toolchains/XcodeDefault.xctoolchain/usr/lib/swift-5.0/$(PLATFORM_NAME)";
-				PRODUCT_BUNDLE_IDENTIFIER = net.planet.eleonora;
-				PRODUCT_NAME = "Eleonora";
-				SDKROOT = iphoneos;
-				TARGETED_DEVICE_FAMILY = "1,2";
-				VALID_ARCHS = arm64;
-			};
-			name = release;
-		};
-		9A0E1C4AE67EF1B1B519F7FF /* debug */ = {
+		9F9930D97786EF5F78B29F08 /* debug */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
 				ALWAYS_SEARCH_USER_PATHS = NO;
@@ -388,7 +367,39 @@
 			};
 			name = debug;
 		};
-		C5288EC543BE2C9464DE8462 /* release */ = {
+		D5AB724AABB0816CD61EB40F /* debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ALWAYS_EMBED_SWIFT_STANDARD_LIBRARIES = YES;
+				ARCHS = (
+					arm64,
+				);
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				CODE_SIGN_ENTITLEMENTS = "eleonora-app_iOS/eleonora-app_iOS.entitlements";
+				CODE_SIGN_IDENTITY = "iPhone Developer";
+				ENABLE_BITCODE = NO;
+				"EXCLUDED_ARCHS[sdk=iphoneos*]" = x86_64;
+				FRAMEWORK_SEARCH_PATHS = (
+					"$(inherited)",
+					"\".\"",
+				);
+				INFOPLIST_FILE = "eleonora-app_iOS/Info.plist";
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+				);
+				"LIBRARY_SEARCH_PATHS[arch=arm64]" = "$(inherited) $(PROJECT_DIR)/Externals/arm64/$(CONFIGURATION) $(SDKROOT)/usr/lib/swift $(DEVELOPER_DIR)/Toolchains/XcodeDefault.xctoolchain/usr/lib/swift/$(PLATFORM_NAME) $(DEVELOPER_DIR)/Toolchains/XcodeDefault.xctoolchain/usr/lib/swift-5.0/$(PLATFORM_NAME)";
+				"LIBRARY_SEARCH_PATHS[arch=x86_64]" = "$(inherited) $(PROJECT_DIR)/Externals/x86_64/$(CONFIGURATION) $(SDKROOT)/usr/lib/swift $(DEVELOPER_DIR)/Toolchains/XcodeDefault.xctoolchain/usr/lib/swift/$(PLATFORM_NAME) $(DEVELOPER_DIR)/Toolchains/XcodeDefault.xctoolchain/usr/lib/swift-5.0/$(PLATFORM_NAME)";
+				PRODUCT_BUNDLE_IDENTIFIER = net.planet.eleonora;
+				PRODUCT_NAME = "Eleonora";
+				SDKROOT = iphoneos;
+				TARGETED_DEVICE_FAMILY = "1,2";
+				VALID_ARCHS = arm64;
+				DEVELOPMENT_TEAM = "TEAMID1234";
+			};
+			name = debug;
+		};
+		DE2B52C941CBC930F61E0A8C /* release */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
 				ALWAYS_SEARCH_USER_PATHS = NO;
@@ -444,7 +455,7 @@
 			};
 			name = release;
 		};
-		E549343E9175CBB7008772A3 /* debug */ = {
+		FD61E511E47C1E578A297E76 /* release */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
 				ALWAYS_EMBED_SWIFT_STANDARD_LIBRARIES = YES;
@@ -472,31 +483,32 @@
 				SDKROOT = iphoneos;
 				TARGETED_DEVICE_FAMILY = "1,2";
 				VALID_ARCHS = arm64;
+				DEVELOPMENT_TEAM = "TEAMID1234";
 			};
-			name = debug;
+			name = release;
 		};
 /* End XCBuildConfiguration section */
 
 /* Begin XCConfigurationList section */
-		7597747899F4C2ED62048EA6 /* Build configuration list for PBXNativeTarget "eleonora-app_iOS" */ = {
+		35C11EC3F37128D2F64037B9 /* Build configuration list for PBXProject "eleonora-app" */ = {
 			isa = XCConfigurationList;
 			buildConfigurations = (
-				E549343E9175CBB7008772A3 /* debug */,
-				20B8C322BA788DF2FC72AAEC /* release */,
+				9F9930D97786EF5F78B29F08 /* debug */,
+				DE2B52C941CBC930F61E0A8C /* release */,
 			);
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = debug;
 		};
-		B67FA8365A25B2B99C5A8952 /* Build configuration list for PBXProject "eleonora-app" */ = {
+		B3C4E58C3D49401D81E72F30 /* Build configuration list for PBXNativeTarget "eleonora-app_iOS" */ = {
 			isa = XCConfigurationList;
 			buildConfigurations = (
-				9A0E1C4AE67EF1B1B519F7FF /* debug */,
-				C5288EC543BE2C9464DE8462 /* release */,
+				D5AB724AABB0816CD61EB40F /* debug */,
+				FD61E511E47C1E578A297E76 /* release */,
 			);
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = debug;
 		};
 /* End XCConfigurationList section */
 	};
-	rootObject = 30C1B0973A57CD7443B34D64 /* Project object */;
+	rootObject = AC6DA2727BBFD96EC763DB8D /* Project object */;
 }

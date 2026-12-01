@@ -43,6 +43,12 @@ pub struct ImapConfig {
     pub smtp_username: String,
     /// Sign in to send (most servers need it; None = yes).
     pub smtp_auth: Option<bool>,
+    /// How to sign in to send: "plain", "login", or "" (PLAIN when offered, else LOGIN). Set
+    /// by Troubleshoot Sending when only one of them works.
+    pub smtp_auth_method: String,
+    /// POP-before-SMTP: sign in to the incoming server just before sending (old servers that
+    /// let a computer send for a while after it read its mail). Set by Troubleshoot Sending.
+    pub smtp_pop_first: bool,
     /// POP3: delete a message from the server this many days after Eleonora has it (None =
     /// leave it there).
     pub pop_delete_after_days: Option<u32>,
@@ -54,6 +60,10 @@ pub struct ImapConfig {
     /// local-only choice's mail switch (`local_only`): saving an account moves it there, and
     /// reading the accounts fills it in from there.
     pub server_writes: Option<bool>,
+    /// IMAP: which of the server's folders are downloaded: "" = every folder, "inbox" = the
+    /// Inbox only, "inbox-sent" = the Inbox and Sent, "no-junk" = every folder but Trash,
+    /// Spam, and Junk. Mail already here from a folder left out stays (delete it here).
+    pub folders: String,
 }
 
 impl ImapConfig {
@@ -71,19 +81,30 @@ impl ImapConfig {
 
     /// Whether Eleonora changes mail on this account's server (IMAP only: POP3 has no folders,
     /// flags or moves).
+    /// Whether the download reads this server folder (`folders`). POP3 has only its Inbox.
+    pub fn downloads(&self, folder: &Folder) -> bool {
+        let role = folder.role;
+        match self.folders.as_str() {
+            "inbox" => role == Some("inbox"),
+            "inbox-sent" => matches!(role, Some("inbox" | "sent")),
+            "no-junk" => !matches!(role, Some("trash" | "junk")),
+            _ => true,
+        }
+    }
+
     pub fn writes(&self) -> bool {
         !self.is_pop3() && self.server_writes != Some(false)
     }
 
-    fn user(&self) -> &str {
+    pub(crate) fn user(&self) -> &str {
         if self.username.trim().is_empty() { self.address.trim() } else { self.username.trim() }
     }
 
-    fn security(&self) -> &str {
+    pub(crate) fn security(&self) -> &str {
         if self.security.is_empty() { "tls" } else { &self.security }
     }
 
-    fn port(&self) -> u16 {
+    pub(crate) fn port(&self) -> u16 {
         match (self.port, self.is_pop3(), self.security()) {
             (p, _, _) if p != 0 => p,
             (_, false, "tls") => 993,
@@ -98,7 +119,7 @@ fn secret_name(address: &str) -> String {
     format!("imap:{}", address.to_lowercase())
 }
 
-fn smtp_secret_name(address: &str) -> String {
+pub(crate) fn smtp_secret_name(address: &str) -> String {
     format!("smtp:{}", address.to_lowercase())
 }
 
@@ -107,14 +128,14 @@ pub fn remember_password(address: &str, password: &str) -> Result<()> {
     crate::graph::store_secret(&secret_name(address), password.as_bytes())
 }
 
-fn password(address: &str) -> Result<String> {
+pub(crate) fn password(address: &str) -> Result<String> {
     crate::graph::load_secret(&secret_name(address))
         .and_then(|b| String::from_utf8(b).ok())
         .ok_or_else(|| Error::Other(format!("the password for {address} isn't on this computer: enter it in Settings ▸ Accounts ▸ Change… (Classic: Tools ▸ Personalities)")))
 }
 
 /// The password for sending: its own if one was given, else the account's.
-fn smtp_password(address: &str) -> Result<String> {
+pub(crate) fn smtp_password(address: &str) -> Result<String> {
     match crate::graph::load_secret(&smtp_secret_name(address)).and_then(|b| String::from_utf8(b).ok()) {
         Some(p) => Ok(p),
         None => password(address),
@@ -227,8 +248,13 @@ impl Connection {
     pub fn folders(&mut self) -> Result<Vec<Folder>> {
         match self {
             Connection::Imap(session, _) => folders(session),
-            Connection::Pop(pop) => Ok(vec![Folder { server_name: "INBOX".into(), path: "Inbox".into(), messages: pop.count()? }]),
+            Connection::Pop(pop) => Ok(vec![Folder { server_name: "INBOX".into(), path: "Inbox".into(), messages: pop.count()?, role: Some("inbox") }]),
         }
+    }
+
+    /// The folders the download reads: every folder, or those the account chose (`folders`).
+    pub fn chosen_folders(&mut self, config: &ImapConfig) -> Result<Vec<Folder>> {
+        Ok(self.folders()?.into_iter().filter(|f| config.downloads(f)).collect())
     }
 
     /// The folder's messages, oldest first.
@@ -245,6 +271,11 @@ impl Connection {
                 Ok(uids.into_iter().map(|uid| Item { id: format!("{validity}:{uid}"), key: uid, size: None }).collect())
             }
             Connection::Pop(pop) => {
+                // an empty mailbox ends here, as classic Eudora's check did: no UIDL or LIST
+                // (a beta tester's empty Yahoo mailbox)
+                if pop.count()? == 0 {
+                    return Ok(Vec::new());
+                }
                 // (sizes for skipping big messages; a server without LIST still lists them)
                 let sizes: std::collections::HashMap<u32, u64> = pop.sizes().map(|s| s.into_iter().collect()).unwrap_or_default();
                 Ok(pop.uidl()?.into_iter().map(|(n, uidl)| Item { id: format!("pop:{uidl}"), key: n, size: sizes.get(&n).copied() }).collect())
@@ -325,6 +356,29 @@ pub struct Folder {
     /// As shown, with "/" between levels ("Projects/2026").
     pub path: String,
     pub messages: u32,
+    /// What the server's folder is for, from its special-use mark (RFC 6154) or its usual
+    /// name: "inbox", "sent", "trash", "junk", "drafts", or none.
+    #[serde(skip)]
+    pub role: Option<&'static str>,
+}
+
+/// A folder's role (`Folder::role`) from its marks (as the IMAP library prints them) and its path.
+fn folder_role(marks: &[String], path: &str) -> Option<&'static str> {
+    for (mark, role) in [("Sent", "sent"), ("Trash", "trash"), ("Junk", "junk"), ("Spam", "junk"), ("Drafts", "drafts")] {
+        if marks.iter().any(|m| m.contains(mark)) {
+            return Some(role);
+        }
+    }
+    let lower = path.to_lowercase();
+    let last = lower.rsplit('/').next().unwrap_or(&lower).trim();
+    match last {
+        "inbox" if !lower.contains('/') => Some("inbox"),
+        "sent" | "sent items" | "sent messages" | "sent mail" => Some("sent"),
+        "trash" | "deleted items" | "deleted messages" | "deleted" | "bin" => Some("trash"),
+        "junk" | "junk email" | "junk e-mail" | "junk mail" | "spam" | "bulk mail" => Some("junk"),
+        "drafts" => Some("drafts"),
+        _ => None,
+    }
 }
 
 /// Every folder that can hold mail, with its message count.
@@ -343,7 +397,9 @@ pub fn folders(session: &mut Session) -> Result<Vec<Folder>> {
         let delimiter = n.delimiter().unwrap_or("/");
         let path = decode_utf7(&server_name).split(delimiter).map(|p| p.replace('/', "-")).collect::<Vec<_>>().join("/");
         let messages = session.status(&server_name, "(MESSAGES)").ok().map(|m| m.exists).unwrap_or(0);
-        out.push(Folder { server_name, path, messages });
+        let marks: Vec<String> = n.attributes().iter().map(|a| format!("{a:?}")).collect();
+        let role = folder_role(&marks, &path);
+        out.push(Folder { server_name, path, messages, role });
     }
     out.sort_by(|a, b| a.path.to_lowercase().cmp(&b.path.to_lowercase()));
     Ok(out)
@@ -477,7 +533,7 @@ pub fn decode_utf7(name: &str) -> String {
 
 // ------------------------------------------------------------------ sending
 
-fn smtp_settings<'a>(config: &'a ImapConfig, password: &'a str) -> crate::smtp::SmtpSettings<'a> {
+pub(crate) fn smtp_settings<'a>(config: &'a ImapConfig, password: &'a str) -> crate::smtp::SmtpSettings<'a> {
     let security = if config.smtp_security.is_empty() { "starttls" } else { config.smtp_security.as_str() };
     let port = match (config.smtp_port, security) {
         (p, _) if p != 0 => p,
@@ -492,7 +548,7 @@ fn smtp_settings<'a>(config: &'a ImapConfig, password: &'a str) -> crate::smtp::
         config.smtp_username.trim()
     };
     let level = crate::mailnet::TlsLevel::from_name(&config.smtp_tls_level);
-    crate::smtp::SmtpSettings { host: config.smtp_server.trim(), port, security, user, password, level }
+    crate::smtp::SmtpSettings { host: config.smtp_server.trim(), port, security, user, password, level, method: &config.smtp_auth_method }
 }
 
 /// What happened to the sent copy.
@@ -514,6 +570,10 @@ pub fn send(config: &ImapConfig, library_root: &std::path::Path, account: i64, r
         return Err(Error::Other(format!("{} has no outgoing (SMTP) server: add it in Settings ▸ Accounts ▸ Change… (Classic: Tools ▸ Personalities)", config.address)));
     }
     let password = smtp_password(&config.address)?;
+    if config.smtp_pop_first {
+        // POP-before-SMTP: reading the mailbox is what lets this computer send for a while
+        Connection::open(config, None)?.logout();
+    }
     crate::smtp::send(&smtp_settings(config, &password), &config.address, recipients, message)?;
     if config.is_pop3() {
         return Ok(match spool_sent(library_root, account, message) {
@@ -734,6 +794,29 @@ impl crate::Library {
     }
 
     /// The library's account for a mail server account's address.
+    /// Any account by its address (the user's own first, then the rest).
+    pub fn account_id_of(&self, address: &str) -> Result<Option<i64>> {
+        use rusqlite::OptionalExtension;
+        Ok(self
+            .conn
+            .query_row(
+                "SELECT id FROM accounts WHERE lower(address) = lower(?1) ORDER BY kind IN ('imap', 'pop3', 'graph', 'gmail') DESC, id LIMIT 1",
+                [address],
+                |r| r.get(0),
+            )
+            .optional()?)
+    }
+
+    /// An account's address, else its name.
+    pub fn account_name_of(&self, id: i64) -> Result<Option<String>> {
+        use rusqlite::OptionalExtension;
+        Ok(self
+            .conn
+            .query_row("SELECT coalesce(nullif(address, ''), name) FROM accounts WHERE id = ?1", [id], |r| r.get(0))
+            .optional()?
+            .flatten())
+    }
+
     pub fn imap_account_id(&self, address: &str) -> Result<Option<i64>> {
         use rusqlite::OptionalExtension;
         Ok(self
@@ -753,6 +836,32 @@ mod tests {
         assert_eq!(decode_utf7("Entw&APw-rfe"), "Entwürfe");
         assert_eq!(decode_utf7("&ZeVnLIqe-"), "日本語");
         assert_eq!(decode_utf7("Tom &- Jerry"), "Tom & Jerry");
+    }
+
+    #[test]
+    fn an_account_downloads_only_the_folders_it_chose() {
+        let folder = |path: &str, marks: &[&str]| {
+            let marks: Vec<String> = marks.iter().map(|m| m.to_string()).collect();
+            Folder { server_name: path.into(), path: path.into(), messages: 1, role: folder_role(&marks, path) }
+        };
+        let all = [
+            folder("INBOX", &[]),
+            folder("Sent", &[]),
+            folder("Papierkorb", &["Trash"]),
+            folder("INBOX/Spam", &[]),
+            folder("Junk E-mail", &[]),
+            folder("Projects/Junk drawer", &[]),
+            folder("Projects/2026", &[]),
+            folder("[Gmail]/Sent Mail", &[]),
+        ];
+        let chosen = |choice: &str| -> Vec<String> {
+            let c = ImapConfig { folders: choice.into(), ..Default::default() };
+            all.iter().filter(|f| c.downloads(f)).map(|f| f.path.clone()).collect()
+        };
+        assert_eq!(chosen("").len(), all.len());
+        assert_eq!(chosen("inbox"), ["INBOX"]);
+        assert_eq!(chosen("inbox-sent"), ["INBOX", "Sent", "[Gmail]/Sent Mail"]);
+        assert_eq!(chosen("no-junk"), ["INBOX", "Sent", "Projects/Junk drawer", "Projects/2026", "[Gmail]/Sent Mail"]);
     }
 
     #[test]

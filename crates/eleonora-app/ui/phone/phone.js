@@ -3,6 +3,14 @@
 // Calendar, To Do, More); swiping while reading moves between messages (left = next, right =
 // previous) and list rows have no swipe actions, so nothing is deleted by a stray thumb; the
 // first version does mail fully, To Do and Views, with calendar and contacts read-only.
+/** One person for an address field: "Name <address>", the name in quotes when it has a comma or
+ *  another character that would split it (Outlook's "Whitford, Dana"). */
+function addressEntry(name, address) {
+  const n = String(name || "").trim();
+  if (!n || !address || n.toLowerCase() === String(address).toLowerCase()) return address || n;
+  return /[,;<>"@()[\]:]/.test(n) ? `"${n.replace(/"/g, "'")}" <${address}>` : `${n} <${address}>`;
+}
+
 "use strict";
 
 const invoke = window.__TAURI__.core.invoke;
@@ -1424,7 +1432,7 @@ function completion(input) {
       b.type = "button";
       b.addEventListener("click", () => {
         const parts = input.value.split(/[,;]/);
-        parts[parts.length - 1] = ` ${p.name ? `${p.name} <${p.address}>` : p.address}`;
+        parts[parts.length - 1] = ` ${addressEntry(p.name, p.address)}`;
         input.value = `${parts.join(",").replace(/^\s+/, "")}, `;
         box.hidden = true;
         input.focus();
@@ -1662,7 +1670,7 @@ function contactsScreen() {
       if (sub) text.append(el("div", "sub", sub));
       row.append(text);
       if (address) {
-        const write = barButton("pen-to-square", "", () => openCompose("new", null, { to: c.shown ? `${c.shown} <${address}>` : address }));
+        const write = barButton("pen-to-square", "", () => openCompose("new", null, { to: addressEntry(c.shown, address) }));
         write.setAttribute("aria-label", `Write to ${c.shown}`);
         row.append(write);
       }

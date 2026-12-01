@@ -18,7 +18,7 @@ pub fn add_to_today(user: &str, token: &str, text: &str) -> Result<()> {
     }
     let answer = response.body_mut().read_to_string().unwrap_or_default();
     Err(Error::Other(format!(
-        "Twos answered {status}{}: check your user id and token (Settings ▸ To Do ▸ Twos); Twos may also have changed its unofficial API",
+        "Twos answered {status}{}: check your user id and token (Settings ▸ Calendar and To Do ▸ To Do); Twos may also have changed its unofficial API",
         if answer.trim().is_empty() { String::new() } else { format!(" ({})", answer.chars().take(160).collect::<String>()) }
     )))
 }

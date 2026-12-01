@@ -11,7 +11,7 @@
 //! so the space really comes back.
 //!
 //! The same choice keeps a computer with little room (a tablet, a small laptop) to recent mail
-//! (Settings ▸ Library ▸ Mail kept on this computer): any period, from a slider or typed.
+//! (Settings ▸ Data Files ▸ Mail kept on this computer): any period, from a slider or typed.
 
 use rusqlite::params;
 
@@ -49,7 +49,7 @@ pub struct TrimReport {
     pub notes: Vec<String>,
 }
 
-/// What keeping only the last `days` would mean (Settings ▸ Library, before it's chosen).
+/// What keeping only the last `days` would mean (Settings ▸ Data Files, before it's chosen).
 #[derive(Debug, Default, Clone, PartialEq, serde::Serialize)]
 pub struct KeepPreview {
     /// The edge (unix seconds): mail older than this.

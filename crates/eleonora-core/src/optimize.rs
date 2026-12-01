@@ -39,11 +39,11 @@ pub struct OptimizeReport {
 }
 
 /// The tables that point into the packs.
-const POINTERS: [&str; 3] = ["messages", "copies", "attachment_files"];
+pub(crate) const POINTERS: [&str; 3] = ["messages", "copies", "attachment_files"];
 
-/// Setting: Settings ▸ Library ▸ "Keep original messages exactly, for archive and legal purposes"
-/// (on unless "off"). Off = Online Archive items don't keep Exchange's export beside the message
-/// made from it, and maintenance removes the ones kept. Not synced: each computer chooses.
+/// Setting: Settings ▸ Data Files ▸ "Keep original messages exactly, for archive and legal
+/// purposes" (on unless "off"). Off = Online Archive items don't keep Exchange's export beside the
+/// message made from it, and maintenance removes the ones kept. Not synced: each computer chooses.
 pub const KEEP_EXPORTS_SETTING: &str = "keep-exchange-exports";
 
 /// The kept exports that aren't also their message's own bytes (by the message's id: quick).

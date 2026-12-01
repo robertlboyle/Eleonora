@@ -248,7 +248,7 @@ impl Library {
         // 5-6. deleted mail's space and the search index (Optimize Library without rewriting the
         // database): the long step, stopped at the run's limit or when the user comes back
         step(5, "giving back the space of deleted mail");
-        // (Settings ▸ Library ▸ Keep original messages exactly: off = Exchange's exports go)
+        // (Settings ▸ Data Files ▸ Keep original messages exactly: off = Exchange's exports go)
         if !self.keeps_exchange_exports() {
             let (n, bytes) = self.remove_exchange_exports()?;
             if n > 0 {

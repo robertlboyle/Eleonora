@@ -15,23 +15,26 @@
 <h2>Counts</h2>
 <p>Each folder shows how many messages it holds, and in bold how many are unread, for example <b>4,593 (6)</b>. When the sidebar is narrow, big numbers are shortened (2.3M, 4.5K) and then left out, so the names stay readable.</p>
 <h2>Right-click a folder or account</h2>
-<p>On a Mac, Control-click or a two-finger click. Everything here is in the Mailbox menu too, for the mailbox that's open.</p>
+<p>On a Mac, Control-click or a two-finger click. Most of these are in the Mailbox menu too, for the mailbox that's open.</p>
 <ul>
 <li><b>Mark All as Read</b>: everything in it and in the folders under it. Over 500 messages, Eleonora asks first. The servers are told too.</li>
-<li><b>New Mailbox…</b>, <b>New Mailbox Inside…</b>, <b>Rename…</b>, <b>Delete…</b>: see <a href="#mailboxes">Making, renaming, and deleting mailboxes</a>.</li>
+<li><b>New Mailbox…</b>, <b>New Mailbox Inside…</b>, <b>Rename…</b>, <b>Move Mailbox To…</b>, <b>Delete…</b>: see <a href="#mailboxes">Making, renaming, moving, and deleting mailboxes</a>.</li>
 <li><b>Account Settings…</b> (IMAP and POP3 accounts) and <b>Remove Account…</b>: see <a href="#remove-account">Removing an account</a>.</li>
 <li><b>Make it active / inactive</b>, <b>Remove from Eleonora…</b> (shared mailboxes).</li>
 </ul>
 <p>Opening a folder fetches its newest 50 messages from the server first, so it's up to date when you look.</p>
 </section>
 
-<section id="message-list" data-title="The message list" data-index="columns; sort; sorting; check boxes; select several messages; select all search results; multiple selection; Shift-click; Ctrl-click; Select All; header columns; unread; bold; paperclip; labels; flag">
+<section id="message-list" data-title="The message list" data-index="columns; sort; sorting; Alt-click; gather; group by subject; same subject together; collect messages; select same sender; oldest first; newest first; date order; check boxes; select several messages; select all search results; multiple selection; Shift-click; Ctrl-click; Select All; header columns; unread; bold; paperclip; labels; flag">
 <h1>The message list</h1>
 <p>Unread messages are bold. Marks beside each row show the status (replied, forwarded), priority, attachments (a paperclip, only for files really attached, not pictures shown in the message), a ⚑ for a message flagged as a To Do, and the message's labels in their colors.</p>
 <h2>Columns</h2>
 <p>Right-click the column headings (or <span class="ui">Mailbox ▸ Columns…</span>) to choose them: Who, From, To, Cc, Date, Added to Eleonora, Size, Number of attachments, Subject, Preview, Folders, <b>Mailbox</b> (the account and folder path of each place the message is in, such as pat@example.com › Clients/Acme; the account is left out when you have only one), Account, Mailing list, Message-ID, Status, Priority, and <b>any header</b> of the message (<span class="ui">Add a header column…</span>). <b>Search results show the Mailbox column by themselves</b>, before the date, so you can see where each message found is (unless you already added it, or Folders, to that look's columns). Drag a heading to move it and its right edge to size it. Each look remembers its own columns; <span class="ui">Reset</span> brings back the usual ones.</p>
 <h2>Sorting</h2>
-<p>Click a column heading to sort by it (▲ / ▼ on the heading); click again for the other way. Dates, sizes, and counts sort newest or biggest first; words sort A to Z. Folders, Account, and header columns don't sort. The first time a very big list is sorted by a column other than Date (All Mail by Who, millions of messages) it can take a minute or more, and the status bar says it's sorting. After that the order is kept: the list opens at once in that order, even after you've looked at other lists, and when new mail arrives Eleonora sorts it again in the background and moves the rows into place when it's done.</p>
+<p><b>Newest first / Oldest first</b> beside the search box puts the open list in date order (with a search, its results); <b>Best match</b> orders search results by how well they match. Click a column heading to sort by it (▲ / ▼ on the heading); click again for the other way. Dates, sizes, and counts sort newest or biggest first; words sort A to Z. Folders, Account, and header columns don't sort. The first time a very big list is sorted by a column other than Date (All Mail by Who, millions of messages) it can take a minute or more, and the status bar says it's sorting. After that the order is kept: the list opens at once in that order, even after you've looked at other lists, and when new mail arrives Eleonora sorts it again in the background and moves the rows into place when it's done.</p>
+<h2 id="alt-click">Gathering messages with Alt-click</h2>
+<p>As in classic Eudora, <b><kbd>Alt</kbd>+click</b> a message in a column, and every message with the same value in that column comes together next to it, in the list's order, all of them selected. Alt-click a subject and the whole conversation sits together in date order (Re: and Fwd: don't count); Alt-click a sender, a recipient, or a date for the same with that person or that day. It works in the Subject, Who, From, To, Cc, Date, Added, Size, Status, Priority, Label, Mailing list, and attachment columns; in looks without columns it gathers by subject.</p>
+<p><b><kbd>Shift</kbd>+<kbd>Alt</kbd>+click</b> only selects those messages where they are, without moving them. The gathered order lasts until you sort the list by a column or its mail changes (new mail, a message moved), as in classic Eudora; nothing is changed in the mailbox itself.</p>
 <h2>Choosing several messages</h2>
 <table>
 <tr><td>Click</td><td>One message.</td></tr>
@@ -47,18 +50,21 @@
 <p><kbd>↑</kbd> / <kbd>↓</kbd> move through the list, <kbd>Delete</kbd> deletes, and <kbd>Insert</kbd> flags as a To Do.</p>
 </section>
 
-<section id="reading-pane" data-title="Reading a message" data-index="reading pane; preview; hide the reading pane; no preview pane; preview pane off; headers; fewer headers; all headers; F7; Blah Blah Blah; maximize; pop out; double-click a message; message window; Originals; source; zoom; mark as read; scroll; add contact; edit contact; copy address">
+<section id="reading-pane" data-title="Reading a message" data-index="reading pane; open windows; Window menu; More Windows; Close All Messages; list of open messages; preview; hide the reading pane; no preview pane; preview pane off; headers; fewer headers; all headers; F7; Blah Blah Blah; maximize; pop out; double-click a message; message window; Originals; source; zoom; mark as read; scroll; add contact; edit contact; copy address; buttons in a message window; reply from a popped-out message">
 <h1>Reading a message</h1>
 <p>Select a message to read it in the reading pane. It's marked read after a moment.</p>
-<p><b>No reading pane:</b> the layout button beside the light / dark button (it shows the panes you have: three, or two) hides the reading pane, so the list takes the whole right side. Then selecting a message doesn't mark it read, and a double-click or <kbd>Enter</kbd> opens it in a window of its own. Click the button again to bring the pane back. Gmail-style and Yahoo-style open messages in place of the list, so they have no reading pane to hide.</p>
+<p><b>No reading pane:</b> the layout button beside the light / dark button (it shows the panes you have: three, or two) hides the reading pane, so the list takes the whole right side. Then selecting a message doesn't mark it read, and a double-click or <kbd>Enter</kbd> shows it over the whole window, the Mailboxes pane and the list included (its view button puts it beside the Mailboxes pane). <kbd>Ctrl</kbd>+<kbd>1</kbd> or <kbd>Ctrl</kbd>+<kbd>Tab</kbd> brings back the list and the Mailboxes pane, the message shrinking to a title bar along the bottom; the same <kbd>Ctrl</kbd>+<kbd>Tab</kbd> brings it back, and <kbd>Esc</kbd> closes it. Click the button again to bring the pane back. Gmail-style and Yahoo-style open messages in place of the list, so they have no reading pane to hide.</p>
 <p>Above the message:</p>
 <ul>
 <li><b>Fewer headers</b>: subject, From, and Date on one line, without the Message, Text, Headers, and Source tabs, so more of the message shows. The choice holds for every message until you change it. Show all the headers to see the tabs again (<kbd>F7</kbd> and View Source show them too).</li>
-<li><b>Maximize</b>: the message fills Eleonora's window as an inner window. Its buttons restore, minimize, pop out, or close it (<kbd>Esc</kbd>).</li>
+<li><b>Maximize</b>: the message fills Eleonora's window, the Mailboxes pane included. Its view button (beside Minimize) turns the Mailboxes pane on and off: over the whole window it shows the pane and the message side by side, and a click puts the message beside the Mailboxes pane; beside the pane it shows a whole window, and a click fills the window again. The view is the same for every message open inside: changing it on one changes it for all of them, a message opened next opens in it, and Eleonora remembers it for the next time. <kbd>Ctrl</kbd>+<kbd>1</kbd>, <kbd>Ctrl</kbd>+<kbd>Tab</kbd>, and <kbd>Ctrl</kbd>+<kbd>F6</kbd> always go back to the Mailboxes pane, list, and preview. Its other buttons minimize it to a title bar along the bottom, pop it out, or close it (<kbd>Esc</kbd>, also after clicking in the message's text).</li>
 <li><b>Pop out</b>: the message in a window of its own. Double-clicking a message in the list does the same.</li>
 </ul>
+<p><b>Window tabs (classic Eudora's):</b> in the Classic Eudora and Eleonora looks (on at first in both; <span class="ui">Settings ▸ Look ▸ Window tabs</span> turns them off, each look keeping its own choice), a double-click or <kbd>Enter</kbd> opens a message maximized inside the window (over the whole window; its view button puts it beside the Mailboxes pane), as classic Eudora did; with several messages selected, each opens (more than 10 asks first). New messages open the same way. A row of tabs above the status bar has one for the mailbox and one for each message open or being written. Click a tab to switch to it: the mailbox's tab puts the message windows out of sight without closing them, so the list and preview are back. Click a tab's × (or click it with the middle button) to close it, and press <kbd>Ctrl</kbd>+<kbd>F6</kbd> or <kbd>Ctrl</kbd>+<kbd>Tab</kbd> (with <kbd>Shift</kbd>: back) to go from one to the next, wherever the keyboard is, a message's text or one you're writing included. <kbd>Ctrl</kbd>+<kbd>F4</kbd> closes the message in front (a message you're writing asks first if it has changes), and <b>Close All</b> at the end of the tabs closes every message you're reading. A click on a mailbox in the Mailboxes pane brings the mailbox forward too. So does <kbd>Ctrl</kbd>+<kbd>1</kbd>: with messages open over the list it brings back the list and preview of the mailbox you were in, and pressed again it opens its usual mailbox (In in the Classic Eudora look, All Mail in Eleonora's); to have it always open that mailbox at once, tick <span class="ui">Settings ▸ Classic Eudora keys ▸ Ctrl+1 always opens In</span>. <b>Without window tabs</b> (the other looks, or Eleonora's with the box unticked), a message opened inside (its Maximize button) fills the window in the same way; <kbd>Ctrl</kbd>+<kbd>F6</kbd> or <kbd>Ctrl</kbd>+<kbd>Tab</kbd> and a click on a mailbox shrink the messages to their title bars to show the mailbox, and the same keys bring each back in turn; a double-click or <kbd>Enter</kbd> with several messages selected opens each in a window of its own (with the reading pane hidden: each over the whole window). To read without the list and a message side by side, hide the preview pane: <span class="ui">Window ▸ Preview Pane</span>.</p>
+<p><b>The list of open windows:</b> as in classic Eudora, the end of the <span class="ui">Window</span> menu lists every window open: <span class="ui">Mailbox</span> first, then each message open inside the window, popped out, or being written, numbered 1 to 9, with a check mark on the one in front. Choose one to bring it to the front (choosing <span class="ui">Mailbox</span> is the same as <kbd>Ctrl</kbd>+<kbd>1</kbd>). With more than nine open, <span class="ui">More Windows…</span> lists them all. <span class="ui">Close All Messages</span> closes every message open for reading; messages you're writing stay open. In the looks without a Window menu, the list is at the end of <span class="ui">View</span> (Outlook-style, Thunderbird-style) or <span class="ui">Apps</span> (Gmail-style, Yahoo-style).</p>
+<p><b>A message in a window of its own</b> (popped out, or maximized inside Eleonora) has the look's toolbar with what acts on that message: Reply, Reply All, Forward, Send Again, Transfer (Move), the look's Label button, Flag, Spam (Junk in most looks, Report spam in Gmail-style), and Delete. In Classic Eudora it has Delete, Reply, Reply to All, Forward, Send Again, and Print. The label keys work there too.</p>
 <p><b>Beside the sender</b>: the copy button copies their email address, and the envelope opens a new message to them (not a reply). When the sender is one of your contacts, <b>Edit contact</b> opens Contacts at their contact, ready to change; when they aren't, <b>Add contact</b> opens a new contact with their name and address filled in, to finish and save.</p>
-<p>The tabs show the <b>Message</b>, its plain <b>Text</b>, its <b>Headers</b>, and its <b>Source</b> (the raw message). <span class="ui">Message ▸ Show All Headers</span> (<kbd>F7</kbd>; "Blah Blah Blah" in Classic mode) shows every header.</p>
+<p>The tabs show the <b>Message</b> as its sender formatted it, its <b>Plain Text</b> (only the words, without formatting or pictures, as a plain-text mail program shows them), its <b>Headers</b> (who sent it, to whom, when, and through which servers), and its <b>Source</b> (the whole message exactly as it arrived). Point at a tab to see what it shows. <span class="ui">Message ▸ Show All Headers</span> (<kbd>F7</kbd>; "Blah Blah Blah" in Classic mode) shows every header.</p>
 <p>When Eleonora holds more than one original copy of a message (for example your old Eudora file and Microsoft 365's copy), its <b>Originals</b> are listed; click one to see its own bytes in Source.</p>
 <h2>Safe by design</h2>
 <ul>
@@ -74,7 +80,7 @@
 <p>A payment and its receipt for the same amount within 30 minutes are linked; the message shows "Linked: Receipt…" or "Linked: Payment…", and a click opens the other.</p>
 </section>
 
-<section id="attachments" data-title="Attachments" data-index="attachments; open attachment; save attachment; Save All; drag attachment; Attachments folder; downloaded from the Internet; quarantine; programs; inline pictures">
+<section id="attachments" data-title="Attachments" data-index="attachments; open attachment; save attachment; Save All; drag attachment; copy attachment; copy file name; clipboard; Attachments folder; downloaded from the Internet; quarantine; programs; inline pictures">
 <h1>Attachments</h1>
 <p>Attachments are listed under the message's headers, each with its file type's icon.</p>
 <ul>
@@ -82,22 +88,24 @@
 <li>The <b>arrow</b> saves it where you choose.</li>
 <li><b>Save All…</b> saves every attachment into a folder.</li>
 <li><b>Drag</b> one out of Eleonora onto your desktop or a folder.</li>
+<li><b>Right-click</b> one for <span class="ui">Open</span>, <span class="ui">Save As…</span>, <span class="ui">Copy</span> (the file itself, to paste into a folder, a message, Slack, or Teams; on Windows and the Mac), and <span class="ui">Copy Name</span> (its file name, as text).</li>
 </ul>
 <p>Files Eleonora opens go into the library's <code>Attachments</code> folder, in a folder for each year. A file that arrives again in another message isn't stored twice.</p>
 <p>Every file Eleonora writes is marked as downloaded from the Internet, so Windows and the Mac treat it with the usual care. Eleonora never opens programs or scripts from a message, and never opens a fraud's attachments.</p>
 <p>Pictures shown inside the message (logos, photos placed in the text) aren't listed as attachments on the Message tab; the Text, Headers, and Source tabs list everything.</p>
 </section>
 
-<section id="pictures" data-title="Pictures from the web" data-index="images; remote images; tracking pictures; web bugs; Show pictures; Always show from this sender; senders whose pictures always show; picture senders; import picture senders; export picture senders; address book pictures; privacy">
+<section id="pictures" data-title="Pictures from the web" data-index="images; remote images; tracking pictures; web bugs; Show pictures; Always show from this sender; senders whose pictures always show; picture senders; import picture senders; export picture senders; address book pictures; show pictures in every message; classic Eudora pictures; privacy">
 <h1>Pictures from the web</h1>
 <p>Many messages load pictures from the web. Loading them can tell the sender when you opened the message, so Eleonora doesn't load them until you say so. A bar above the message says how many aren't shown:</p>
 <ul>
 <li><b>Show pictures</b>: this time only.</li>
 <li><b>Always show from &lt;address&gt;</b>: pictures from this sender load by themselves from now on.</li>
 </ul>
-<p>Eleonora fetches the pictures itself and puts them into the message; the message never goes online. In <span class="ui">Settings ▸ Mail ▸ Pictures from the web</span> you can choose to keep fetched pictures on this computer (they then show offline, and after the sender deletes them), and remove senders from the "always show" list.</p>
+<p>Eleonora fetches the pictures itself and puts them into the message; the message never goes online. In <span class="ui">Settings ▸ Reading ▸ Pictures from the web</span> you can choose to keep fetched pictures on this computer (they then show offline, and after the sender deletes them), and remove senders from the "always show" list.</p>
+<p><b>Show pictures from the web in every message, as classic Eudora did</b> (in the same place; ticked by "Make Eleonora look and work like classic Eudora" when importing from classic Eudora) loads every message's pictures without asking. Senders can then tell when you opened their messages. A message that looks like fraud never loads them, whatever is ticked.</p>
 <h2>Senders whose pictures always show</h2>
-<p><span class="ui">Settings ▸ Mail ▸ Pictures from the web</span> has a button, <b>Senders whose pictures always show…</b>, that opens the list in a window of its own:</p>
+<p><span class="ui">Settings ▸ Reading ▸ Pictures from the web</span> has a button, <b>Senders whose pictures always show…</b>, that opens the list in a window of its own:</p>
 <ul>
 <li><b>Find</b> narrows the list as you type. Each sender has <b>Remove</b>, and their messages ask first again from then on.</li>
 <li><b>Add</b> puts an address on the list, or <code>@example.com</code> for everyone at that domain.</li>
@@ -133,9 +141,36 @@
 <p>Right-click it and choose <span class="ui">Why in these Views?</span> (also <span class="ui">Special ▸ Why in these Views?</span>). Each View works by points: a message needs 2 points, and the window lists what gave each one.</p>
 </section>
 
+<section id="views-choose" data-title="Choosing and making Views" data-index="choose Views; gallery; add a View; my own View; rename a View; View criteria; words; senders; saved search; smart folder; search folder; AI View; cat photos; grandkids; community association; alerts; hide a View">
+<h1>Choosing and making Views</h1>
+<p>Not everyone cares about the same mail, so Views are yours to choose. Open <span class="ui">Settings ▸ Organizing ▸ Views</span> (or <b>Choose Views…</b> at the end of the sidebar's Views). A new library starts with none.</p>
+<h2>Picking from the gallery</h2>
+<p><b>Add a View…</b> opens the gallery:</p>
+<ul>
+<li><b>Ready-made:</b> Red Alert, Maybe Spam, Receipts, Invoices, Payments Received and Sent, Bank Transactions, Renewals, New Accounts, Verification Codes, Travel, Legal, and Government, each with what it gathers.</li>
+<li><b>From a search:</b> Photos, Cat photos, The grandkids, Community association, Alerts, Meetings, Big attachments, Documents, or your own search from nothing.</li>
+</ul>
+<p>Click one to add it, change it as you like, then <b>Save</b>. <b>Remove</b> takes a View out of the sidebar; it can be picked again.</p>
+<h2>Changing a ready-made View</h2>
+<p>Type a new name over its own. <b>Criteria…</b> shows what you can add to how it decides (it still works as it came, plus these):</p>
+<ul>
+<li><b>Also when the subject or text says:</b> words or phrases, one a line, that put a message in (whole words: "order" doesn't match "ordered").</li>
+<li><b>Also from:</b> addresses, or domains (<code>@example.com</code>, which takes its subdomains too), whose mail goes in.</li>
+<li><b>Never when the subject or text says:</b> words that keep a message out.</li>
+</ul>
+<p><b>Reset</b> puts it back as it came. After Save, your mail is looked over again in the background with the new words.</p>
+<h2>Views of your own</h2>
+<p>A View of your own is any search Eleonora understands (see <a href="#search-words">Search words</a>): <code>from:</code> people, <code>subject:</code> words, "phrases", <code>filetype:image</code>, <code>label:</code>, <code>account:</code>, and AND, OR, NOT, and parentheses. <b>Try</b> says how many messages it finds. Every message the search finds is in the View, and new mail joins it as it arrives.</p>
+<p>Some things a search can't tell, such as which photos are of your cat. For those, add a sentence under <b>AI judges</b> ("photos of our grandkids"): the search then only narrows what's looked at, and the AI model you set up (<a href="#ai-keys">Setting up an AI model</a>) decides for new mail, a week back the first time.</p>
+<ul>
+<li><b>What the model sees:</b> each candidate's sender, subject, and first words, 30 messages at a time, every few minutes while Eleonora is open; spam and mass mail are left out.</li>
+<li><b>Asking first:</b> a model on another company's computers is used only once you've allowed it, and every request is in the log.</li>
+</ul>
+</section>
+
 <section id="online-archive" data-title="The Online Archive" data-index="Online Archive; archive mailbox; In-Place Archive; auxiliary archive; Exchange export; archive folders">
 <h1>The Online Archive</h1>
-<p>A Microsoft 365 mailbox may have an Online Archive holding older mail. With <span class="ui">Include the Online Archive</span> on (<span class="ui">Settings ▸ Downloading and sync</span>), Eleonora brings all of it down: mail, and also the archive's calendar items, contacts, tasks, and notes, each as a readable entry in its folder.</p>
+<p>A Microsoft 365 mailbox may have an Online Archive holding older mail. With <span class="ui">Include the Online Archive</span> on (<span class="ui">Settings ▸ Accounts ▸ Checking for mail</span>), Eleonora brings all of it down: mail, and also the archive's calendar items, contacts, tasks, and notes, each as a readable entry in its folder.</p>
 <p>The archive's folders join your mailbox's folders: the archive's Inbox shows as part of your Inbox, and a folder that exists only in the archive (such as Inbox_2021) shows by its own name. You can manage the whole mailbox as one without knowing what is archived.</p>
 <p>Archive mail you move or sort in Eleonora stays in the archive on the server, in folders of the same layout inside it (for example Online Archive ▸ Bulk ▸ Marketing).</p>
 <p>Each download pass says whether every item on the server is in Eleonora, or how many aren't yet.</p>
@@ -149,7 +184,7 @@
 <li><b>Tick</b> a mailbox to show it in Eleonora. It appears under <b>Shared Mailboxes</b> in the sidebar, inactive.</li>
 <li><b>Untick</b> one to take it out of Eleonora. It leaves the sidebar at once, and Eleonora removes the copies of its mail on this computer in the background (Activity shows how far it is). Mail that's also in another of your mailboxes stays there. Nothing changes on Microsoft's server: tick it again any time to bring it back. Right-click a shared mailbox in the sidebar for <span class="ui">Remove from Eleonora…</span> too.</li>
 <li><b>Active</b> mailboxes download in the background with your own mail. Inactive ones aren't checked: opening one of their folders and choosing Check Mail brings that folder up to date. Right-click a shared mailbox in the sidebar to make it active or inactive.</li>
-<li><b>Find a mailbox</b> narrows the list as you type.</li>
+<li><b>Find a mailbox</b> narrows the list as you type. The list is always in alphabetical order, and ticking a box never moves its row.</li>
 <li><b>Check Now</b> asks Microsoft again which mailboxes you can open (about a minute: Microsoft offers no list, so Eleonora tries each mailbox in the directory).</li>
 </ul>
 <p>Eleonora also looks again by itself once a day. A mailbox you've newly been given is <b>never added by itself</b>: Eleonora asks, once, and marks it <b>New</b> in the list. A mailbox you can no longer open stays in Eleonora with the mail already here, marked <b>No access</b> (in the sidebar too), and Eleonora stops checking it; untick it to remove it.</p>

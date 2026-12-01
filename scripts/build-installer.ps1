@@ -7,10 +7,13 @@
 #       (needs rustup's aarch64-pc-windows-msvc target, the MSVC ARM64 build tools, and LLVM's
 #       clang, which the ring library builds its ARM64 code with)
 #
-# Steps (counted): 1 the programs (cargo, release), 2 the staging folder, 3 the installer.
+# Steps (counted): 1 the programs (cargo, release), 2 the staging folder (the programs signed),
+# 3 the installer (Setup and its uninstaller signed). Signing: scripts\sign.ps1, Planet Networks'
+# certificate through Azure's Artifact Signing (az login first); -NoSign (or ELEONORA_NO_SIGN=1)
+# for a build that's never published.
 # Needs Inno Setup 6 (winget install JRSoftware.InnoSetup). The version is the workspace's
 # (Cargo.toml [workspace.package] version).
-param([switch]$NoBuild, [ValidateSet('x64', 'arm64')][string]$Arch = 'x64')
+param([switch]$NoBuild, [switch]$NoSign, [ValidateSet('x64', 'arm64')][string]$Arch = 'x64')
 $ErrorActionPreference = 'Stop'
 
 $root = Split-Path $PSScriptRoot
@@ -47,6 +50,11 @@ foreach ($name in 'eleonora.exe', 'eleonora-cli.exe', 'eleonora-web.exe') {
     if (-not (Test-Path $from)) { throw "$from isn't built (run without -NoBuild)" }
     Copy-Item $from $stage
 }
+$sign = -not ($NoSign -or $env:ELEONORA_NO_SIGN -eq '1')
+if ($sign) {
+    $programs = @(Get-ChildItem $stage -Filter *.exe | ForEach-Object FullName)
+    & (Join-Path $PSScriptRoot 'sign.ps1') @programs
+}
 Copy-Item (Join-Path $root 'crates\eleonora-app\icons\icon.ico') $stage
 foreach ($name in 'LICENSE-MIT', 'LICENSE-APACHE', 'THIRD-PARTY-NOTICES.md') { Copy-Item (Join-Path $root $name) $stage }
 if (-not (Test-Path (Join-Path $root 'packaging\images\wizard-164x314.png'))) {
@@ -58,9 +66,14 @@ $output = Join-Path $root 'dist'
 New-Item -ItemType Directory -Force $output | Out-Null
 Push-Location (Join-Path $root 'packaging')
 try {
-    & $iscc /Q "/DAppVersion=$version" "/DStage=$stage" "/DOutput=$output" "/DArch=$Arch" Eleonora.iss
+    $signing = @()
+    if ($sign) {
+        $script = Join-Path $PSScriptRoot 'sign.ps1'
+        $signing = @('/DSign', "/Splanet=powershell.exe -NoProfile -ExecutionPolicy Bypass -File `"$script`" `$f")
+    }
+    & $iscc /Q "/DAppVersion=$version" "/DStage=$stage" "/DOutput=$output" "/DArch=$Arch" @signing Eleonora.iss
     if ($LASTEXITCODE -ne 0) { throw 'Inno Setup failed.' }
 } finally { Pop-Location }
 $suffix = if ($Arch -eq 'arm64') { '-arm64' } else { '' }
 $setup = Join-Path $output "Eleonora-Setup-$version$suffix.exe"
-Write-Output ("Installer: $setup ({0:N1} MB)" -f ((Get-Item $setup).Length / 1MB))
+Write-Output ("Installer: $setup ({0:N1} MB){1}" -f ((Get-Item $setup).Length / 1MB), $(if ($sign) { ', signed by Planet Networks' } else { ', NOT signed' }))

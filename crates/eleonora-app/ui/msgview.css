@@ -158,3 +158,7 @@ textarea, [contenteditable="true"], [contenteditable=""] { cursor: var(--ibeam);
    element with a cursor of its own (buttons, links, rows) keeps it. */
 :where(#message-head, #m-body pre.text, dialog, .ph-mono) :where(p, span, div, td, th, li, dd, dt, pre, code, h1, h2, h3, h4, h5, h6, b, i, em, strong, small, label, blockquote):not(:where(button, a, [role=button], select, summary) *),
 :where(#m-body pre.text, .ph-mono) { cursor: var(--ibeam); }
+
+/* attachments: an arrow over them, never the text cursor or a selection */
+#v-attachments, #v-attachments * { cursor: default; user-select: none; -webkit-user-select: none; }
+#v-attachments button { cursor: pointer; }

@@ -20,7 +20,7 @@ pub const BANNED_KEY: &str = "completion-banned";
 /// "2" once the list has been made again under the period and the banned list.
 pub const CONTACTS_SCHEME: &str = "contacts-scheme";
 
-/// Which people completion offers (Settings ▸ General ▸ Address completion).
+/// Which people completion offers (Settings ▸ Writing ▸ Address completion).
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct CompletionSettings {

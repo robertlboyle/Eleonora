@@ -247,7 +247,7 @@
   markTree();
 })();
 
-// Settings ▸ General ▸ Text size and buttons (zoom.js does the work)
+// Settings ▸ Accessibility and sound ▸ Text size and buttons (zoom.js does the work)
 (() => {
   const sel = document.getElementById("p-text-size");
   const big = document.getElementById("p-big-buttons");
@@ -281,7 +281,7 @@
 })();
 
 // BossWatch's spoken recipients, asked by a message window (compose.js): said here, with the
-// speech chosen in Settings; and its choice in Settings ▸ General ▸ Speech
+// speech chosen in Settings; and its choice in Settings ▸ Accessibility and sound ▸ Read aloud and voices
 (() => {
   window.__TAURI__?.event?.listen("speak-request", (e) => { if (typeof e.payload === "string") window.speak?.(e.payload); });
   const when = document.getElementById("p-speak-recipients");

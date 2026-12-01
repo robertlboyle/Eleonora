@@ -23,7 +23,7 @@ tauri-build = { version = "2.7.1", features = [] }
 [dependencies]
 base64 = "0.23.1"
 chrono = "0.4.45"
-eleonora-core = { version = "2.0.11", path = "../eleonora-core" }
+eleonora-core = { version = "2.0.18", path = "../eleonora-core" }
 mail-parser = { version = "0.11.9", features = ["full_encoding"] }
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = "1.0.151"
@@ -37,6 +37,12 @@ drag = "=2.1.1"
 # (phones only: opening links and sign-in pages in the browser, through an Android intent or iOS's
 # own call; desktops use the system's command, graph::open_browser. Tauri's own plugin,
 # Apache-2.0 OR MIT; approved 2026-10-27)
+# Windows: WebView2's own settings (its built-in Edge shortcuts off; both already in the build
+# through Tauri, same versions)
+[target.'cfg(windows)'.dependencies]
+webview2-com = "=0.39.1"
+windows-core = "=0.62.2"
+
 [target.'cfg(any(target_os = "android", target_os = "ios"))'.dependencies]
 tauri-plugin-opener = "=2.7.2"
 

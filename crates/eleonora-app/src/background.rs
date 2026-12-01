@@ -197,7 +197,7 @@ fn run(
         }
         let opts = options();
         if !opts.on {
-            set(&state, "off", None, "Downloading while Eleonora is open is switched off (Settings ▸ Downloading and sync).".into(), &log);
+            set(&state, "off", None, "Downloading while Eleonora is open is switched off (Settings ▸ Accounts ▸ Checking for mail).".into(), &log);
             pause(&stop, &restart, 5);
             continue;
         }

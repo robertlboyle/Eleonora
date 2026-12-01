@@ -245,6 +245,14 @@ enum Command {
         #[arg(long)]
         vacuum: bool,
     },
+    /// Rewrites the stored messages compressed or uncompressed, as the Compress messages setting
+    /// says (`call v1.settings.set` compress-messages "on" / "off" first). --plan only says what
+    /// it would do. Stops before a message file that wouldn't fit (2 GB kept free). The download
+    /// must not be running.
+    Recompress {
+        #[arg(long)]
+        plan: bool,
+    },
     /// Removes the Exchange exports kept beside Online Archive items (the messages stay; the
     /// archive stays on Microsoft's server) and stops keeping new ones; Optimize then gives the
     /// space back. Without --yes, only says how much. The download must not be running.
@@ -277,6 +285,38 @@ enum Command {
         calendar: Option<String>,
         #[arg(long, value_name = "local|server")]
         contacts: Option<String>,
+        #[arg(long)]
+        json: bool,
+    },
+    /// Troubleshoot Receiving for an IMAP / POP3 account: tries its incoming server's ports (the
+    /// saved one, then 993 / 143 for IMAP or 995 / 110 for POP3), each in its other mode and with
+    /// weaker encryption when its usual one fails, the name its certificate is made out to, user
+    /// names, and the saved passwords, then counts the Inbox, and says what each did. Nothing on
+    /// the server is changed. What works is saved at once and mail is checked with it;
+    /// --no-save only reports.
+    IncomingTest {
+        address: String,
+        /// Only report: don't keep what works (it's kept, and used from then on, by default).
+        #[arg(long)]
+        no_save: bool,
+        #[arg(long)]
+        json: bool,
+    },
+    /// Troubleshoot Sending for an IMAP / POP3 account: tries its outgoing server's ports (the
+    /// saved one, 587, 465, 25, 2525), each in its other mode and with weaker encryption when
+    /// its usual one fails, the name its certificate is made out to, user names, the saved
+    /// passwords, PLAIN and LOGIN, then POP-before-SMTP, and says what each did. Nothing is sent
+    /// (each try stops at the recipient, then RSET). What works is saved at once and used from
+    /// then on (messages waiting in Out after a failure go again); --no-save only reports. --to
+    /// checks that recipient (an address at another provider shows whether the server passes
+    /// mail on).
+    SmtpTest {
+        address: String,
+        #[arg(long)]
+        to: Option<String>,
+        /// Only report: don't keep what works (it's kept, and used from then on, by default).
+        #[arg(long)]
+        no_save: bool,
         #[arg(long)]
         json: bool,
     },
@@ -385,6 +425,18 @@ enum Command {
         #[arg(long)]
         replace: bool,
     },
+    /// Moves the library (--library, else the one Eleonora opens) to another folder, which Eleonora
+    /// opens from then on: renamed on the same drive, else copied, checked (sizes, SQLite's
+    /// integrity check), and the old folder deleted. Eleonora must be closed (with the window
+    /// open, use Settings ▸ Data Files ▸ Move the Library…). The folder must be new or empty,
+    /// outside Dropbox, OneDrive, and other sync folders.
+    MoveLibrary {
+        /// The new folder.
+        dest: PathBuf,
+        /// Only say what it would do.
+        #[arg(long)]
+        check: bool,
+    },
     /// Copy to a Phone: listens on this computer's networks and shows a QR code (and an address
     /// and code to type) for Eleonora on a phone, then streams the library's backup to it,
     /// sealed with the code. Waits 30 minutes for the phone (the copy itself has no time limit; a phone cut off may come back and go on); Ctrl+C stops it. The download must not be
@@ -445,6 +497,11 @@ enum Command {
         #[command(subcommand)]
         command: ImapCommand,
     },
+    /// Eleonora's connector for AI agents (MCP over standard input and output; docs/AI.md):
+    /// an AI app (Claude, ChatGPT's agent tools, LM Studio, …) starts it as a tool. The first
+    /// time, Eleonora's window asks you what the agent may do; it never sends mail: replies it
+    /// writes wait as drafts in Replies to review, with the AI mark.
+    Mcp,
     /// The local API for other programs and plugins (docs/API.md).
     Api {
         #[command(subcommand)]
@@ -834,14 +891,20 @@ impl Progress for Console {
 fn library_path(cli: &Cli) -> Result<PathBuf> {
     // (else the one the window uses: the library last opened by name, else the system's place
     // for app data)
-    cli.library.clone().or_else(|| std::env::var_os("EUDORA_LIBRARY").map(PathBuf::from)).or_else(eleonora_core::library::usual_library).context("say which library: --library <folder> (or set ELEONORA_LIBRARY)")
+    // (a folder that held a library since moved: where it went)
+    cli.library
+        .clone()
+        .or_else(|| std::env::var_os("EUDORA_LIBRARY").map(PathBuf::from))
+        .map(|p| eleonora_core::library_move::moved_to(&p).unwrap_or(p))
+        .or_else(eleonora_core::library::usual_library)
+        .context("say which library: --library <folder> (or set ELEONORA_LIBRARY)")
 }
 
 fn date(t: i64) -> String {
     if t == 0 {
         return "(no date)".into();
     }
-    chrono::DateTime::from_timestamp(t, 0).map(|d| d.format("%Y-%m-%d %H:%M").to_string()).unwrap_or_default()
+    eleonora_core::locale::date_time(t)
 }
 
 fn cut(s: &str, n: usize) -> String {
@@ -1342,7 +1405,7 @@ fn run(cli: &Cli, console: &Console) -> Result<()> {
             let (header, parts) = eleonora_core::backup::describe(backup)?;
             println!(
                 "Backup of {} ({} parts{}{}).",
-                chrono::DateTime::from_timestamp(header.created, 0).map(|d| d.with_timezone(&chrono::Local).format("%Y-%m-%d %H:%M").to_string()).unwrap_or_default(),
+                eleonora_core::locale::date_time(header.created),
                 parts.len(),
                 if header.encrypted { ", with a password" } else { "" },
                 if header.passwords { ", passwords included" } else { "" }
@@ -1361,6 +1424,30 @@ fn run(cli: &Cli, console: &Console) -> Result<()> {
             }
             println!("It's now the library Eleonora opens (the Start Menu shortcut and `eleonora-cli` without --library).");
             println!("Microsoft 365 accounts sign in again on this computer: eleonora-cli graph login --archive");
+        }
+        Command::MoveLibrary { dest, check } => {
+            let root = library_path(&cli)?;
+            let c = eleonora_core::library_move::check(&root, dest)?;
+            let free = c.free.map(|f| format!(", {:.1} GB free there", f as f64 / 1e9)).unwrap_or_default();
+            println!(
+                "{} ({} files, {:.1} GB) → {}: {}{free}.",
+                c.from.display(),
+                thousands(c.files),
+                c.bytes as f64 / 1e9,
+                c.to.display(),
+                if c.same_drive { "the same drive, so the folder is renamed" } else { "another drive, so it's copied and checked, then the old folder deleted" }
+            );
+            if *check {
+                return Ok(());
+            }
+            let (c, r) = eleonora_core::library_move::move_closed(&root, dest, console)?;
+            console.done();
+            if r.renamed {
+                println!("Moved: the library is now in {}.", c.to.display());
+            } else {
+                println!("Copied and checked {} files ({:.1} GB) into {}; the old library was deleted.", thousands(r.files), r.bytes as f64 / 1e9, c.to.display());
+            }
+            println!("Eleonora finds it there (a shortcut or --library naming the old folder too).");
         }
         Command::PhoneSend { no_indexes, no_passwords, address, networks } => {
             if *networks {
@@ -1586,6 +1673,12 @@ fn run(cli: &Cli, console: &Console) -> Result<()> {
                 }
             }
         }
+        Command::Mcp => {
+            // (standard output is the agent's: nothing else may be written to it)
+            let root = library_path(cli)?;
+            let mut server = eleonora_core::mcp::Server::new(eleonora_core::mcp::PipeApi::new(&root));
+            server.serve(std::io::stdin().lock(), std::io::stdout().lock())?;
+        }
         Command::Api { command: ApiCommand::Methods } => {
             for m in eleonora_core::api::all_methods() {
                 let p = m.permission.map(|p| serde_json::to_value(p).unwrap_or_default().as_str().unwrap_or_default().to_string()).unwrap_or_else(|| "(anyone)".into());
@@ -1603,7 +1696,7 @@ fn run(cli: &Cli, console: &Console) -> Result<()> {
                         library.set_api_settings(&settings)?;
                     }
                     if !settings.without_window {
-                        bail!("the API is off while Eleonora's window is closed: allow it in Settings ▸ Programs and plugins, or run `eleonora-cli api serve --allow`");
+                        bail!("the API is off while Eleonora's window is closed: allow it in Settings ▸ Privacy and security ▸ Programs and plugins, or run `eleonora-cli api serve --allow`");
                     }
                     let library = std::sync::Arc::new(std::sync::Mutex::new(library));
                     let limits = std::sync::Arc::new(eleonora_core::api::Limits::default());
@@ -1629,7 +1722,7 @@ fn run(cli: &Cli, console: &Console) -> Result<()> {
                 }
                 ApiCommand::Log { client, limit } => {
                     for l in library.api_log(*client, *limit)? {
-                        let at = chrono::DateTime::from_timestamp(l.at, 0).map(|d| d.with_timezone(&chrono::Local).format("%Y-%m-%d %H:%M:%S").to_string()).unwrap_or_default();
+                        let at = eleonora_core::locale::date_time(l.at);
                         println!("{at}  {:<20} {:<22} {}{}", l.client_name.unwrap_or_else(|| "Eleonora".into()), l.method, if l.allowed { "" } else { "REFUSED " }, l.detail);
                     }
                 }
@@ -1656,6 +1749,37 @@ fn run(cli: &Cli, console: &Console) -> Result<()> {
                 let (n, bytes) = library.drop_exchange_exports()?;
                 library.close(console)?;
                 println!("Removed {n} Exchange exports ({:.1} GB as stored); new archive items won't keep one. Run `eleonora-cli optimize` to give the space back.", bytes as f64 / 1e9);
+            }
+        }
+        Command::Recompress { plan } => {
+            let gb = |b: u64| b as f64 / 1e9;
+            if *plan {
+                let library = Library::open(&library_path(&cli)?, Access::Read, console)?;
+                let p = library.recompress_plan(console)?;
+                println!(
+                    "Stored {}: {} messages in {} message files are in the other form; those files take {:.1} GB now, about {:.1} GB after; {} free{}.",
+                    if p.compress { "compressed" } else { "uncompressed" },
+                    p.records,
+                    p.packs,
+                    gb(p.bytes_now),
+                    gb(p.bytes_after),
+                    p.free.map(|f| format!("{:.1} GB", gb(f))).unwrap_or_else(|| "unknown".into()),
+                    if p.fits { "" } else { ": NOT ENOUGH ROOM" }
+                );
+            } else {
+                let library = Library::open(&library_path(&cli)?, Access::Write, console)?;
+                let r = library.recompress(console)?;
+                library.close(console)?;
+                println!(
+                    "{} messages rewritten {} and {} copied as they were, in {} message files: {:.1} GB → {:.1} GB.{}",
+                    r.records_recoded,
+                    if r.compress { "compressed" } else { "uncompressed" },
+                    r.records_copied,
+                    r.packs_rewritten,
+                    gb(r.bytes_before),
+                    gb(r.bytes_after),
+                    r.stopped.map(|s| format!(" It {s}")).unwrap_or_default()
+                );
             }
         }
         Command::Optimize { vacuum } => {
@@ -1696,6 +1820,76 @@ fn run(cli: &Cli, console: &Console) -> Result<()> {
                 None => {}
             }
             println!("{}", if eleonora_core::graph_sync::is_offline(&root) { "Working offline." } else { "Online." });
+        }
+        Command::IncomingTest { address, no_save, json } => {
+            let config = {
+                let library = Library::open(&library_path(&cli)?, Access::Read, console)?;
+                library
+                    .imap_accounts()?
+                    .into_iter()
+                    .find(|c| c.address.eq_ignore_ascii_case(address))
+                    .ok_or_else(|| anyhow::anyhow!("{address} isn't an IMAP or POP3 account in this library"))?
+            };
+            if !*json {
+                println!("Troubleshooting receiving for {} through {} (nothing on the server is changed)…", config.address, config.server);
+            }
+            let quiet = *json;
+            let mut report = eleonora_core::incoming_doctor::troubleshoot(&config, &mut |s| {
+                if !quiet {
+                    println!("{} {}: {}", if s.ok { "OK  " } else { "--  " }, s.what, s.said);
+                }
+            })?;
+            if !*no_save && report.found.is_some() && !report.same_as_saved {
+                let library = Library::open(&library_path(&cli)?, Access::Write, console)?;
+                library.keep_incoming_found(&mut report)?;
+            }
+            if *json {
+                println!("{}", serde_json::to_string_pretty(&report)?);
+            } else {
+                println!();
+                println!("{}", report.summary);
+                if *no_save && report.found.is_some() && !report.same_as_saved {
+                    println!("Not saved (--no-save): run again without it to keep these settings.");
+                }
+            }
+            if report.found.is_none() {
+                std::process::exit(1);
+            }
+        }
+        Command::SmtpTest { address, to, no_save, json } => {
+            let config = {
+                let library = Library::open(&library_path(&cli)?, Access::Read, console)?;
+                library
+                    .imap_accounts()?
+                    .into_iter()
+                    .find(|c| c.address.eq_ignore_ascii_case(address))
+                    .ok_or_else(|| anyhow::anyhow!("{address} isn't an IMAP or POP3 account in this library"))?
+            };
+            if !*json {
+                println!("Troubleshooting sending for {} through {} (nothing is sent)…", config.address, config.smtp_server);
+            }
+            let quiet = *json;
+            let mut report = eleonora_core::smtp_doctor::troubleshoot(&config, to.as_deref(), &mut |s| {
+                if !quiet {
+                    println!("{} {}: {}", if s.ok { "OK  " } else { "--  " }, s.what, s.said);
+                }
+            })?;
+            if !*no_save && report.found.is_some() && !report.same_as_saved {
+                let library = Library::open(&library_path(&cli)?, Access::Write, console)?;
+                library.keep_smtp_found(&mut report)?;
+            }
+            if *json {
+                println!("{}", serde_json::to_string_pretty(&report)?);
+            } else {
+                println!();
+                println!("{}", report.summary);
+                if *no_save && report.found.is_some() && !report.same_as_saved {
+                    println!("Not saved (--no-save): run again without it to keep these settings.");
+                }
+            }
+            if report.found.is_none() {
+                std::process::exit(1);
+            }
         }
         Command::LocalOnly { address, mail, calendar, contacts, json } => {
             let library = Library::open(&library_path(&cli)?, Access::Read, console)?;
@@ -1854,8 +2048,8 @@ If it doesn't open, go to:
             let library = Library::open(&library_path(&cli)?, Access::Read, console)?;
             let found = library.travel_preview()?;
             for (f, id, subject, has) in &found {
-                let when = chrono::DateTime::from_timestamp(f.start, 0).map(|t| t.with_timezone(&chrono::Local).format("%a %b %-d %Y %-I:%M %p").to_string()).unwrap_or_default();
-                let to = chrono::DateTime::from_timestamp(f.end, 0).map(|t| t.with_timezone(&chrono::Local).format("%a %b %-d %-I:%M %p").to_string()).unwrap_or_default();
+                let when = eleonora_core::locale::day_time(f.start);
+                let to = eleonora_core::locale::day_time(f.end);
                 println!("{} {} → {to}{}  {}", if *has { "[already on the calendar]" } else if eleonora_core::travel::adds_itself(&f.kind) { "[would add]" } else { "[would ask]" }, when, if f.end_guessed { " (arrival unknown)" } else { "" }, f.title);
                 println!("    {}", f.details.replace('\n', " · "));
                 println!("    from message {id}: {subject}");
@@ -2412,7 +2606,7 @@ fn graph(command: &GraphCommand) -> Result<()> {
                                 println!("{name}: {} events in the next 30 days", thousands(events.len() as u64));
                                 for v in events.iter().take(5) {
                                     let e = eleonora_core::calendar::from_graph(v);
-                                    let at = chrono::DateTime::from_timestamp(e.start, 0).map(|t| t.with_timezone(&chrono::Local).format("%a %b %-d %-I:%M %p").to_string()).unwrap_or_default();
+                                    let at = eleonora_core::locale::day_time(e.start);
                                     println!("  {at}  {}{}", e.subject, if e.all_day { " (all day)" } else { "" });
                                 }
                             }

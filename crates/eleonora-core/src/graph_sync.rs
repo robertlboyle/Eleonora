@@ -13,7 +13,7 @@ use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU64, AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
 use base64::Engine as _;
-use crossbeam_channel::{RecvTimeoutError, Sender, bounded};
+use crossbeam_channel::{Receiver, RecvTimeoutError, Sender, bounded};
 use rayon::prelude::*;
 use rusqlite::{OptionalExtension, params};
 use serde::Serialize;
@@ -455,6 +455,11 @@ pub fn download(library: &mut Library, mut client: Option<&mut GraphClient>, opt
         if let Some(line) = crate::graph::throttling_said() {
             progress.event(&format!("Reading the folders of {name}: {line}"));
         }
+        // (a shared mailbox's check, for the window: `account_health`; the user's own mailbox is
+        // recorded by its whole pass, in `watch::download_all`)
+        if let Some((address, _)) = &shared {
+            crate::account_health::record(&library.root, address, listed.as_ref().err());
+        }
         let folders = match listed {
             Ok(folders) => folders,
             Err(Error::Canceled) => return Err(Error::Canceled),
@@ -534,10 +539,12 @@ pub fn download(library: &mut Library, mut client: Option<&mut GraphClient>, opt
             }
             progress.report(0, 0, &format!("Reading the folders of {}…", config.address));
             let listed = crate::imap_sync::Connection::open(&config, None).and_then(|mut connection| {
-                let folders = connection.folders();
+                // (only the folders the account chose: Settings ▸ Accounts ▸ Change… ▸ Download)
+                let folders = connection.chosen_folders(&config);
                 connection.logout();
                 folders
             });
+            crate::account_health::record(&library.root, &config.address, listed.as_ref().err());
             match listed {
                 Ok(folders) => {
                     for f in folders {
@@ -613,6 +620,7 @@ pub fn download(library: &mut Library, mut client: Option<&mut GraphClient>, opt
                 }
                 Ok(out)
             });
+            crate::account_health::record(&library.root, &address, planned.as_ref().err());
             match planned {
                 Ok(labels) => {
                     for (path, total, label) in labels {
@@ -674,6 +682,8 @@ pub fn download(library: &mut Library, mut client: Option<&mut GraphClient>, opt
                                 None => None,
                             };
                             tx.execute("UPDATE folders SET path = ?2, name = ?3, parent = ?4 WHERE id = ?1", params![id, p.path, name, parent])?;
+                            // the rules that filed into it follow it to its new name
+                            crate::rules::retarget_rules(&tx, account, &path, &p.path)?;
                         }
                     }
                     id
@@ -723,7 +733,6 @@ pub fn download(library: &mut Library, mut client: Option<&mut GraphClient>, opt
             }
         }
     }
-    let total: u64 = if options.originals { missing.values().map(|v| v.len() as u64).sum() } else { jobs.iter().map(|j| j.total).sum() };
     // What's here already, per folder (read once: the fetching threads can't use the database).
     let mut known: HashMap<i64, HashSet<String>> = HashMap::new();
     {
@@ -748,6 +757,14 @@ pub fn download(library: &mut Library, mut client: Option<&mut GraphClient>, opt
             known.entry(folder).or_default().insert(id);
         }
     }
+    // what a pass counts on: a mail server's folder only for what isn't here yet (a POP3 Inbox
+    // holding two messages kept on the server for the phone read "Downloading 0 of 2" at every
+    // check, while classic Eudora passed over mail it had)
+    let total: u64 = if options.originals {
+        missing.values().map(|v| v.len() as u64).sum()
+    } else {
+        jobs.iter().map(|j| expected(j, known.get(&j.folder))).sum()
+    };
     // POP3 accounts set to delete from the server some days after Eleonora has a message: the
     // messages stored here long enough (only those: nothing is deleted that isn't kept)
     let mut pop_old: HashMap<i64, HashSet<String>> = HashMap::new();
@@ -928,6 +945,8 @@ pub fn download(library: &mut Library, mut client: Option<&mut GraphClient>, opt
         let mut result = Ok(());
         let mut last_commit = Instant::now();
         let mut last_status = Instant::now() - STATUS_EVERY;
+        // (the disk nearly full: everything held until there's room; DiskGuard)
+        let mut disk = DiskGuard::default();
         let mut last_spool = Instant::now() - Duration::from_secs(60);
         let mut last_headers = Instant::now();
         let mut last_maintain = Instant::now() - Duration::from_secs(60);
@@ -994,26 +1013,10 @@ pub fn download(library: &mut Library, mut client: Option<&mut GraphClient>, opt
                     Ok(_) => {}
                     Err(e) => progress.event(&format!("Putting tickets on travel events paused ({e}); trying again.")),
                 }
-                // shared mailboxes taken out of Eleonora: their copies removed, a batch a round
-                match library.remove_shared_step(2000) {
-                    Ok(Some((address, done, 0))) => {
-                        crate::activity::did("shared-remove", "Removing shared mailboxes", done, &format!("{address} removed from Eleonora"));
-                        progress.event(&format!("{address} is removed from Eleonora (its mail stays on the server)."));
-                    }
-                    Ok(Some((address, done, left))) => crate::activity::did("shared-remove", "Removing shared mailboxes", done, &format!("{address}: {} removed, {} to go", thousands(done), thousands(left))),
-                    Ok(None) => {}
-                    Err(e) => progress.event(&format!("Removing a shared mailbox paused ({e}); trying again.")),
-                }
-                // accounts taken out of Eleonora: their copies removed, a batch a round
-                match library.remove_account_step(2000) {
-                    Ok(Some((name, done, 0))) => {
-                        crate::activity::did("account-remove", "Removing accounts", done, &format!("{name} removed from Eleonora"));
-                        progress.event(&format!("{name} is removed from Eleonora (its mail stays on the server)."));
-                    }
-                    Ok(Some((name, done, left))) => crate::activity::did("account-remove", "Removing accounts", done, &format!("{name}: {} removed, {} to go", thousands(done), thousands(left))),
-                    Ok(None) => {}
-                    Err(e) => progress.event(&format!("Removing an account paused ({e}); trying again.")),
-                }
+                // shared mailboxes and accounts taken out of Eleonora: their copies removed, a
+                // batch a round; between checks
+                // too (`watch::keep_up`)
+                crate::watch::remove_taken_out(&library, progress);
                 // a picture the message shows (a logo) is no longer counted as an attachment
                 match if held.contains("attachments") { Ok(0) } else { library.recount_attachments(500) } {
                     Ok(done) => crate::activity::did("attachments", "Recounting attachments", done, &n(done, "message recounted", "messages recounted")),
@@ -1038,7 +1041,7 @@ pub fn download(library: &mut Library, mut client: Option<&mut GraphClient>, opt
                     Ok(done) => crate::activity::did("payments", "Linking payments to receipts", done, &n(done, "message read for amounts", "messages read for amounts")),
                     Err(e) => progress.event(&format!("Linking payments to receipts paused ({e}); trying again.")),
                 }
-                // the classic Eudora copy kept current (Settings ▸ Library; off unless chosen): a
+                // the classic Eudora copy kept current (Settings ▸ Data Files; off unless chosen): a
                 // batch each round while mail waits to be written, else a look every 5 minutes
                 if !held.contains("classic") && (classic_left > 0 || last_classic.elapsed() >= Duration::from_secs(300)) {
                     last_classic = Instant::now();
@@ -1376,14 +1379,21 @@ pub fn download(library: &mut Library, mut client: Option<&mut GraphClient>, opt
                     Err(e) => progress.event(&format!("Couldn't record the changes made on IMAP servers ({e}); they're checked again.")),
                 }
             }
-            let pause = read_pause(&library.root);
+            // the user's pause, or everything held while the disk is nearly full (DiskGuard)
+            let disk_said = disk.check(&library.root);
+            if let Some(line) = &disk_said {
+                progress.event(line);
+            }
+            let pause = if disk.low { Pause::All } else { read_pause(&library.root) };
             if pause as u8 != shared.pause.load(Ordering::Relaxed) {
                 shared.pause.store(pause as u8, Ordering::Relaxed);
-                progress.event(match pause {
-                    Pause::Old => "Paused old mail: new mail still comes in (Inbox and Sent, every 5 minutes).",
-                    Pause::All => "Paused: nothing is downloaded until you resume.",
-                    Pause::None => "Resumed: downloading continues where it was.",
-                });
+                if disk_said.is_none() {
+                    progress.event(match pause {
+                        Pause::Old => "Paused old mail: new mail still comes in (Inbox and Sent, every 5 minutes).",
+                        Pause::All => "Paused: nothing is downloaded until you resume.",
+                        Pause::None => "Resumed: downloading continues where it was.",
+                    });
+                }
             }
             // Check Mail in the viewer: every side looks for new mail now; an account added
             // since this pass started means a new pass (it skips what's here)
@@ -1448,15 +1458,21 @@ pub fn download(library: &mut Library, mut client: Option<&mut GraphClient>, opt
                 _ => {}
             }
             let done = shared.done.load(Ordering::Relaxed);
+            // (new mail beyond what the folders' counts said)
+            let total = total.max(done);
             let c = writer.counts();
             let at = shared.at.lock().unwrap().iter().filter(|s| !s.is_empty()).cloned().collect::<Vec<_>>().join(" · ");
-            let paused = match shared.pause() {
-                Pause::Old => "Old mail paused (new mail still comes in) · ",
-                Pause::All => "Paused · ",
-                Pause::None => "",
+            let disk_full = disk.low.then(|| format!("Disk nearly full ({:.1} GB free): downloading held until there's room · ", disk.free.unwrap_or(0) as f64 / 1e9));
+            let paused = match (&disk_full, shared.pause()) {
+                (Some(d), _) => d.as_str(),
+                (None, Pause::Old) => "Old mail paused (new mail still comes in) · ",
+                (None, Pause::All) => "Paused · ",
+                (None, Pause::None) => "",
             };
             let line = match &lost {
                 Some((for_, _)) => format!("Waiting for the network (no connection for {}); {} of {} done", span(*for_), thousands(done), thousands(total)),
+                // (nothing to fetch: a check, said as one)
+                None if total == 0 && c.imported == 0 => format!("Checking for new mail · {at}"),
                 None => format!(
                     "Checked {} of {} items: {} new, {} already here as other copies · {at}",
                     thousands(done),
@@ -1468,7 +1484,9 @@ pub fn download(library: &mut Library, mut client: Option<&mut GraphClient>, opt
             let line = format!("{paused}{line}");
             progress.report(done, total, &line);
             if last_status.elapsed() >= STATUS_EVERY {
-                let state = if lost.is_some() {
+                let state = if disk.low {
+                    "disk-full"
+                } else if lost.is_some() {
                     "waiting"
                 } else if shared.pause() != Pause::None {
                     "paused"
@@ -1508,15 +1526,29 @@ pub fn download(library: &mut Library, mut client: Option<&mut GraphClient>, opt
                 let _ = crate::server_changes::record_batch(library, &results);
             }
         }
+        // (the status kept current while a round of changes on the servers finishes: the window
+        // takes a status over a minute old for a long step)
+        let finishing = |library: &Library| {
+            let line = "Checked for new mail; finishing the changes on the servers".to_string();
+            let done = shared.done.load(Ordering::Relaxed);
+            write_status(&library.root, &status_of("running", &account, done, total.max(done), writer.counts(), &None, &link, &line));
+        };
+        let wait_for = |rx: &Receiver<_>, library: &Library| loop {
+            match rx.recv_timeout(STATUS_EVERY) {
+                Ok(results) => return Some(results),
+                Err(RecvTimeoutError::Timeout) => finishing(library),
+                Err(RecvTimeoutError::Disconnected) => return None,
+            }
+        };
         if let Some(changes) = changes {
             // a batch it finished meanwhile is recorded; one cut short is simply tried again
-            while let Ok(results) = results_rx.recv() {
+            while let Some(results) = wait_for(&results_rx, library) {
                 let _ = crate::server_changes::record_batch(library, &results);
             }
             let _ = changes.join();
         }
         if let Some(imap_changes) = imap_changes {
-            while let Ok(results) = imap_results_rx.recv() {
+            while let Some(results) = wait_for(&imap_results_rx, library) {
                 match crate::server_changes::record_batch(library, &results) {
                     Ok(b) => {
                         if let Some(line) = imap_changes_said(b) {
@@ -1569,7 +1601,7 @@ pub fn download(library: &mut Library, mut client: Option<&mut GraphClient>, opt
         Err(e) => ("failed", format!("Stopped by an error: {e}. Run it again to continue where it was")),
     };
     let done = report.already + report.downloaded + report.failed + report.not_mail;
-    write_status(&library.root, &status_of(state, &account, done, total, &report.counts, &None, &link, &line));
+    write_status(&library.root, &status_of(state, &account, done, total.max(done), &report.counts, &None, &link, &line));
     match outcome {
         Err(e) if !report.canceled => Err(e),
         _ => Ok(report),
@@ -1716,9 +1748,12 @@ fn status_of(state: &str, account: &str, done: u64, total: u64, c: &Counts, lost
 /// Writes the status file (whole, then renamed into place: a reader never sees half of it). A
 /// failure here never stops the download. The download's row in Activity's list of jobs.
 const DOWNLOAD_JOB: &str = "Downloading mail (every account)";
+const CHECKING_JOB: &str = "Checking for mail (every account)";
 
 fn write_status(root: &std::path::Path, status: &Status) {
     match status.state.as_str() {
+        // (a check finding nothing new to fetch isn't "downloading")
+        "running" if status.total == 0 && status.new == 0 => crate::activity::step("download", CHECKING_JOB, &status.line, 0, 0),
         "running" | "waiting" | "paused" => crate::activity::step("download", DOWNLOAD_JOB, &status.line, status.done, status.total),
         _ => crate::activity::idle("download", DOWNLOAD_JOB, &status.line, None),
     }
@@ -1782,7 +1817,7 @@ impl Progress for Alive<'_> {
 /// The local time `ago` ago, like "10:58 AM".
 fn clock(ago: Duration) -> String {
     let at = chrono::Local::now() - chrono::Duration::from_std(ago).unwrap_or_default();
-    at.format("%-I:%M %p").to_string()
+    crate::locale::time_of(&at)
 }
 
 /// "42 s", "3 min 12 s", "2 h 5 min".
@@ -1958,6 +1993,53 @@ impl Shared {
             1 => Pause::Old,
             2 => Pause::All,
             _ => Pause::None,
+        }
+    }
+}
+
+/// Downloading holds while the disk holding the library is nearly full, and carries on by itself
+/// once there's room again. Below `DISK_LOW` free, every side waits as for Pause ▸ everything (mail
+/// already fetched is still written: a few MB); from `DISK_ROOM` free it goes on (apart, so it
+/// doesn't stop and start at the edge). Measured every few seconds by the writer.
+pub const DISK_LOW: u64 = 2 * 1024 * 1024 * 1024;
+pub const DISK_ROOM: u64 = 3 * 1024 * 1024 * 1024;
+
+/// Whether the library's disk is nearly full now (see `DISK_LOW`).
+#[derive(Default)]
+pub struct DiskGuard {
+    pub low: bool,
+    pub free: Option<u64>,
+    checked: Option<Instant>,
+}
+
+impl DiskGuard {
+    /// Measures again (at most every 5 seconds); a line to say when it changed.
+    pub fn check(&mut self, root: &std::path::Path) -> Option<String> {
+        if self.checked.is_some_and(|t| t.elapsed() < Duration::from_secs(5)) {
+            return None;
+        }
+        self.checked = Some(Instant::now());
+        self.decide(crate::phone_sync::free_space(root))
+    }
+
+    /// Held or not with `free` bytes free (None: not measurable here, never held).
+    pub fn decide(&mut self, free: Option<u64>) -> Option<String> {
+        self.free = free;
+        let gb = |b: u64| b as f64 / 1e9;
+        match self.free {
+            Some(free) if !self.low && free < DISK_LOW => {
+                self.low = true;
+                Some(format!(
+                    "The disk holding the library has only {:.1} GB free: downloading is held so no mail is fetched that couldn't be written. It carries on by itself once {:.0} GB are free.",
+                    gb(free),
+                    gb(DISK_ROOM)
+                ))
+            }
+            Some(free) if self.low && free >= DISK_ROOM => {
+                self.low = false;
+                Some(format!("Room on the disk again ({:.1} GB free): downloading continues.", gb(free)))
+            }
+            _ => None,
         }
     }
 }
@@ -2182,6 +2264,37 @@ fn produce(
             shared.done.fetch_add(job.total, Ordering::Relaxed);
             continue;
         }
+        // A folder listed in full before whose count has changed (new mail in a busy folder, a
+        // monitoring mailbox's alerts): read from its newest end until the messages are ones
+        // already here, instead of listing all of it again. Deletions there are found by the
+        // read-back above; more than a thousand new at once lists it in full as before.
+        if let (Place::Primary { id }, true) = (&job.place, shared.listed.contains_key(&job.folder)) {
+            let mut newest: Option<Vec<Wanted>> = None;
+            for n in [50usize, 250, 1000] {
+                shared.at.lock().unwrap()[which] = format!("{where_} (the newest {n})");
+                let Ok(page) = workers[0].newest_listed(id, n) else { break };
+                let short = page.len() < n;
+                // (reached what's here: the oldest of the page all known)
+                let reached = page.iter().rev().take(25).all(|(i, _, _)| known.contains(i));
+                if reached || short {
+                    newest = Some(page.into_iter().filter(|(i, _, _)| !known.contains(i) && !shared.held.contains(i)).map(|(id, date, unread)| Wanted { id, date, message: None, unread }).collect());
+                    break;
+                }
+            }
+            if let Some(items) = newest {
+                {
+                    let mut report = shared.report.lock().unwrap();
+                    report.listed += items.len() as u64;
+                    report.already += job.total.saturating_sub(items.len() as u64);
+                }
+                shared.done.fetch_add(job.total.saturating_sub(items.len() as u64), Ordering::Relaxed);
+                shared.at.lock().unwrap()[which] = where_.clone();
+                fetch_chunks(job, &items, workers, compression, shared, out, &mut hold, true)?;
+                // (passed over next time while the server's count stays this one)
+                let _ = out.send(Chunk::Listed { folder: job.folder, total: job.total });
+                continue;
+            }
+        }
         let listing = |count: usize| {
             shared.at.lock().unwrap()[which] = format!("{where_} (listing {} of {})", thousands(count as u64), thousands(job.total));
         };
@@ -2284,7 +2397,7 @@ fn hold_while_paused(
                     shared.at.lock().unwrap()[which] = format!(
                         "{label}: old mail paused{} · new mail checked again at {}",
                         if new > 0 { format!(" ({new} new)") } else { String::new() },
-                        (chrono::Local::now() + chrono::Duration::from_std(NEW_MAIL_CHECK).unwrap()).format("%-I:%M %p")
+                        crate::locale::time_of(&(chrono::Local::now() + chrono::Duration::from_std(NEW_MAIL_CHECK).unwrap()))
                     );
                 }
             }
@@ -2386,7 +2499,7 @@ fn watch_new_mail(
         shared.at.lock().unwrap()[which] = format!(
             "{label}: up to date{} · next check at {}",
             if new > 0 { format!(" ({new} new)") } else { String::new() },
-            (chrono::Local::now() + chrono::Duration::from_std(NEW_MAIL_CHECK).unwrap()).format("%-I:%M %p")
+            crate::locale::time_of(&(chrono::Local::now() + chrono::Duration::from_std(NEW_MAIL_CHECK).unwrap()))
         );
     }
 }
@@ -2672,8 +2785,8 @@ fn produce_gmail(jobs: &[Job], known: &HashMap<i64, HashSet<String>>, compressio
         shared.at.lock().unwrap()[4] = format!("{where_} (listing)");
         let listing = |count: usize| shared.at.lock().unwrap()[4] = format!("{where_} (listing {})", thousands(count as u64));
         let ids = match client.message_ids_since(if label == "ALL" { "" } else { label }, shared.cutoff, &listing) {
-            // (All Mail holds sync's own items too, under its hidden label: left out)
-            Ok(ids) if label == "ALL" => {
+            // (All Mail and the Trash hold sync's own items too, under its hidden label: left out)
+            Ok(ids) if label == "ALL" || label == "TRASH" => {
                 let sync: HashSet<String> = match client.labels() {
                     Ok(labels) => match labels.into_iter().find(|(_, n, _)| crate::sync_stores::is_sync_folder(n)) {
                         Some((sync_label, ..)) => client.message_ids(&sync_label, &|_| {}).unwrap_or_default().into_iter().collect(),
@@ -2681,7 +2794,7 @@ fn produce_gmail(jobs: &[Job], known: &HashMap<i64, HashSet<String>>, compressio
                     },
                     Err(_) => {
                         not_whole.insert(address.clone());
-                        continue; // (not knowing which are sync's, All Mail waits for next time)
+                        continue; // (not knowing which are sync's, the label waits for next time)
                     }
                 };
                 ids.into_iter().filter(|id| !sync.contains(id)).collect()
@@ -2882,7 +2995,11 @@ fn produce_imap(
         let known = known.get(&job.folder).unwrap_or(&nothing);
         let mut fetched = 0;
         let mut step = |session: &mut imap_sync::Connection| -> Result<()> {
-            shared.at.lock().unwrap()[3] = if only_new { format!("IMAP: checking for new mail ({})", job.path) } else { format!("{where_} (listing)") };
+            shared.at.lock().unwrap()[3] = if only_new || known.len() as u64 >= job.total {
+                format!("{}: checking for new mail ({})", if matches!(session, imap_sync::Connection::Pop(_)) { "POP3" } else { "IMAP" }, job.path)
+            } else {
+                format!("{where_} (listing)")
+            };
             let listed = session.list_since(name, shared.cutoff)?;
             // (moves and deletes made elsewhere: see `produce`; the listing is the whole folder or
             // the download period)
@@ -2919,7 +3036,7 @@ fn produce_imap(
                 let mut report = shared.report.lock().unwrap();
                 report.listed += job.total.max(listed);
                 report.already += job.total.saturating_sub(listed);
-                shared.done.fetch_add(job.total.saturating_sub(listed) + too_big, Ordering::Relaxed);
+                shared.done.fetch_add(expected(job, Some(known)).saturating_sub(listed) + too_big, Ordering::Relaxed);
             }
             for chunk in wanted.chunks(IMAP_CHUNK) {
                 // (older mail: not once the library takes up the space chosen)
@@ -3004,7 +3121,7 @@ fn produce_imap(
                     next_new = Some(Instant::now() + NEW_MAIL_CHECK);
                     shared.at.lock().unwrap()[3] = format!(
                         "IMAP: old mail paused · new mail checked again at {}",
-                        (chrono::Local::now() + chrono::Duration::from_std(NEW_MAIL_CHECK).unwrap()).format("%-I:%M %p")
+                        crate::locale::time_of(&(chrono::Local::now() + chrono::Duration::from_std(NEW_MAIL_CHECK).unwrap()))
                     );
                 }
                 std::thread::sleep(Duration::from_secs(1));
@@ -3044,7 +3161,7 @@ fn produce_imap(
     loop {
         shared.at.lock().unwrap()[3] = format!(
             "IMAP: up to date · next check at {}",
-            (chrono::Local::now() + chrono::Duration::from_std(NEW_MAIL_CHECK).unwrap()).format("%-I:%M %p")
+            crate::locale::time_of(&(chrono::Local::now() + chrono::Duration::from_std(NEW_MAIL_CHECK).unwrap()))
         );
         let until = Instant::now() + NEW_MAIL_CHECK;
         let asked = shared.check.load(Ordering::SeqCst);
@@ -3060,6 +3177,15 @@ fn produce_imap(
         for (n, job) in jobs.iter().enumerate().filter(|(_, j)| !recent_only || folder_rank(&j.path) <= 1) {
             fetch_folder(n, job, true)?;
         }
+    }
+}
+
+/// How many of a job's items a pass counts on: a mail server's folder (IMAP, POP3) only those not
+/// here yet, as far as the counts tell (its listing finds which); other folders every item.
+fn expected(job: &Job, known: Option<&HashSet<String>>) -> u64 {
+    match job.place {
+        Place::Imap { .. } => job.total.saturating_sub(known.map_or(0, |k| k.len() as u64)),
+        _ => job.total,
     }
 }
 
@@ -3452,6 +3578,17 @@ mod tests {
         assert_eq!(read_pause(dir.path()), Pause::Old);
         set_pause(dir.path(), Pause::All).unwrap();
         assert_eq!(read_pause(dir.path()), Pause::All);
+        // the disk guard measures this disk (it has more than 3 GB free here): not held
+        let mut disk = DiskGuard::default();
+        assert_eq!(disk.check(dir.path()), None);
+        assert!(!disk.low && disk.free.is_some_and(|f| f > 0));
+        // held below DISK_LOW, said once, and going on only from DISK_ROOM
+        assert!(disk.decide(Some(DISK_LOW - 1)).is_some_and(|l| l.contains("held")) && disk.low);
+        assert_eq!(disk.decide(Some(DISK_LOW - 2)), None);
+        assert_eq!(disk.decide(Some(DISK_LOW + 1)), None, "not yet: in between");
+        assert!(disk.low);
+        assert!(disk.decide(Some(DISK_ROOM)).is_some_and(|l| l.contains("continues")) && !disk.low);
+        assert_eq!(disk.decide(None), None, "not measurable: never held");
         set_pause(dir.path(), Pause::None).unwrap();
         assert_eq!(read_pause(dir.path()), Pause::None);
         assert!(!dir.path().join(PAUSE_FILE).exists());

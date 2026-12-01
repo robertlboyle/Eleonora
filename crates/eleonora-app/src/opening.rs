@@ -129,6 +129,14 @@ pub fn watch(handle: tauri::AppHandle, files: Vec<PathBuf>) {
         let Some(dir) = requests_dir() else { return };
         loop {
             std::thread::sleep(std::time::Duration::from_millis(500));
+            // something about to close Eleonora (an install, Setup) asks for the messages being
+            // written to be kept first
+            if let Some(asked) = crate::keep_drafts::asked() {
+                if asked.exists() && std::fs::remove_file(&asked).is_ok() {
+                    use tauri::Emitter;
+                    let _ = handle.emit_to("main", "keep-drafts-now", ());
+                }
+            }
             let Ok(entries) = std::fs::read_dir(&dir) else { continue };
             for entry in entries.flatten() {
                 let path = entry.path();
@@ -270,7 +278,7 @@ fn answer_from_viewer(handle: &tauri::AppHandle, arg: &str) -> Result<(), String
 /// File ▸ Open File:
 /// the files Eleonora shows itself (messages, calendar and contact files) are opened in their
 /// windows; the rest (mailboxes) are given back, for the window to import.
-#[tauri::command]
+#[tauri::command(async)]
 pub fn open_paths(handle: tauri::AppHandle, paths: Vec<String>) -> Vec<String> {
     let mut rest = Vec::new();
     for p in paths {

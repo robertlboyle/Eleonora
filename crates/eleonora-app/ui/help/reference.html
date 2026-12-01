@@ -51,7 +51,7 @@
 <tr><td>Remove Account…</td><td></td><td>The account whose mail is open; with none open, Settings ▸ Accounts. <a href="#remove-account">More</a></td></tr>
 <tr><td>Hide Mail I Sent in All Mail</td><td></td><td>On or off.</td></tr>
 <tr><td>Columns…</td><td></td><td><a href="#message-list">More</a></td></tr>
-<tr><td>Subscriptions (unsubscribe)…</td><td></td><td><a href="#subscriptions">More</a></td></tr>
+<tr><td>Mailing Lists and Subscriptions…</td><td></td><td><a href="#subscriptions">More</a></td></tr>
 </table>
 
 <h2>Message</h2>
@@ -103,6 +103,8 @@
 <tr><td>Signatures…</td><td></td><td><a href="#signatures">More</a></td></tr>
 <tr><td>Personalities…</td><td></td><td>Settings, at its Accounts page. <a href="#ref-options">More</a></td></tr>
 <tr><td>Address Book</td><td><kbd>Ctrl</kbd>+<kbd>L</kbd></td><td><a href="#contacts">More</a></td></tr>
+<tr><td>Calendar</td><td></td><td>Opens the calendar, in front of any message open over the list. <a href="#calendar">More</a></td></tr>
+<tr><td>To Do</td><td></td><td><a href="#todo">More</a></td></tr>
 <tr><td>Activity (Classic: Task Status)</td><td></td><td><a href="#activity">More</a></td></tr>
 <tr><td>Statistics…</td><td></td><td>Classic mode (in Modern it's under Help). <a href="#statistics">More</a></td></tr>
 <tr><td>Plugins…</td><td></td><td><a href="#plugins">More</a></td></tr>
@@ -112,7 +114,7 @@
 </table>
 
 <h2>Window</h2>
-<p>Minimize and Maximize (Zoom on the Mac). On the Mac it also lists Eleonora's open windows.</p>
+<p><b>Mailboxes</b> shows or hides the mailboxes down the left (also in Tools), and <b>Reading Pane</b> (Classic Eudora: <b>Preview Pane</b>) shows or hides the message below or beside the list, as the layout button beside light / dark does; each has a check mark while it's shown. Then Minimize and Maximize (Zoom on the Mac); on the Mac it also lists Eleonora's open windows. The Lookout looks have Folder Pane and Reading Pane in View, Thunderbird-style Folder Pane and Message Pane.</p>
 
 <h2>Help</h2>
 <table>
@@ -147,7 +149,7 @@
 <tr><td><kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>F</kbd></td><td>Sort with the Spam Filter</td><td>Find Text</td></tr>
 <tr><td><kbd>F3</kbd>, <kbd>Shift</kbd>+<kbd>F3</kbd></td><td colspan="2">Find Again, back</td></tr>
 <tr><td><kbd>Ctrl</kbd>+<kbd>6</kbd></td><td colspan="2">Check Spelling</td></tr>
-<tr><td><kbd>Ctrl</kbd>+<kbd>1</kbd></td><td>All Mail</td><td>In</td></tr>
+<tr><td><kbd>Ctrl</kbd>+<kbd>1</kbd></td><td>All Mail (with messages open over the list: back to the list first)</td><td>In (the same)</td></tr>
 <tr><td><kbd>Ctrl</kbd>+<kbd>2</kbd></td><td>Inbox</td><td></td></tr>
 <tr><td><kbd>Ctrl</kbd>+<kbd>0</kbd></td><td colspan="2">Out</td></tr>
 <tr><td><kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>M</kbd></td><td colspan="2">Open Mailbox</td></tr>
@@ -157,12 +159,15 @@
 <tr><td><kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>J</kbd></td><td>Not Spam</td><td>Not Junk</td></tr>
 <tr><td><kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>G</kbd>, <kbd>Insert</kbd></td><td colspan="2">Flag as To Do</td></tr>
 <tr><td><kbd>Ctrl</kbd>+<kbd>L</kbd></td><td colspan="2">Address Book</td></tr>
+<tr><td><kbd>Ctrl</kbd>+<kbd>F4</kbd></td><td colspan="2">Close the message window in front (open inside, in a window of its own, or being written)</td></tr>
 <tr><td><kbd>F7</kbd></td><td>Show All Headers</td><td>Blah Blah Blah</td></tr>
 <tr><td><kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>Space</kbd></td><td colspan="2">Read Aloud (again: stop reading); in every look, as in Outlook</td></tr>
 <tr><td><kbd>Ctrl</kbd>+<kbd>P</kbd></td><td colspan="2">Print</td></tr>
 <tr><td><kbd>Ctrl</kbd>+<kbd>O</kbd></td><td colspan="2">Open File</td></tr>
 <tr><td><kbd>Ctrl</kbd>+<kbd>W</kbd></td><td colspan="2">Close</td></tr>
 <tr><td><kbd>Ctrl</kbd>+<kbd>Q</kbd></td><td colspan="2">Exit</td></tr>
+<tr><td><kbd>Alt</kbd>+<kbd>←</kbd> / <kbd>↑</kbd>, <kbd>Alt</kbd>+<kbd>→</kbd> / <kbd>↓</kbd></td><td colspan="2">The previous / next message of the list: in a message window (inside Eleonora or in one of its own) it shows that message, and the list moves with it, as classic Eudora's message windows did</td></tr>
+<tr><td><kbd>Alt</kbd>+click a message</td><td colspan="2">Gather the messages with the same subject, sender, date… (the column clicked) next to it, selected; with <kbd>Shift</kbd> too, only select them (<a href="#message-list">more</a>)</td></tr>
 <tr><td><kbd>Esc</kbd></td><td colspan="2">Close a maximized message; back to the list in the Gmail-style and Yahoo-style looks</td></tr>
 </table>
 <p>The calendar's own keys are in <a href="#calendar">The calendar</a>.</p>
@@ -177,24 +182,83 @@
 </table>
 </section>
 
-<section id="ref-options" data-title="Settings" data-index="Settings; Options; Preferences; settings window; File Settings; Tools Options; Account Settings; Personalities; Look; Other Recent Mail settings; Recent Mail settings; Calendar settings; Speed; Downloading; Updates; Programs and plugins; Labels; Address completion; New mail sound; Pictures from the web; Web access; Sync; Accounts; Library">
+<section id="ref-options" data-title="Settings" data-index="Settings; Options; Preferences; settings window; search settings; find a setting; File Settings; Tools Options; Account Settings; Personalities; arrangement; Arranged like; Data Files; Library; Classic Eudora page; work like classic Eudora; Memory for speed; Look; Accounts">
 <h1>Settings</h1>
-<p>Every setting is in one window. Open it with <span class="ui">File ▸ Settings…</span> (<kbd>Ctrl</kbd>+<kbd>,</kbd>) in Eleonora, <span class="ui">Tools ▸ Options…</span> in Classic Eudora, <span class="ui">File ▸ Options</span> in the Lookout looks, <span class="ui">Tools ▸ Settings</span> in Thunderbird-style, <span class="ui">Settings ▸ See all settings</span> (Gmail-style) or <span class="ui">Settings ▸ More Settings</span> (Yahoo-style), or the gear on the toolbar. Its pages are listed down the left, and it opens on the page you used last. <b>Save</b> keeps what you changed; <b>Cancel</b> leaves it.</p>
-<p>The older commands open the matching page: Personalities and Account Settings open <b>Accounts</b>; Signatures, Filters, and Mail Filter Rules open <b>Mail</b> with their editor over it; Plugins opens <b>Programs and plugins</b>.</p>
+<p>Every setting is in one window. Open it with <span class="ui">File ▸ Settings…</span> (<kbd>Ctrl</kbd>+<kbd>,</kbd>) in Eleonora, <span class="ui">Tools ▸ Options…</span> in Classic Eudora, <span class="ui">File ▸ Options</span> in the Lookout looks, or the gear button. Older commands open their page: Personalities and Account Settings open <b>Mail accounts</b>; Signatures, Filters, Mail Filter Rules, and Subscriptions open their own pages, with the editor right on the page (its Save keeps you there; Make Filter… and the like still open it as a window of its own); Plugins opens <b>Programs and plugins</b>.</p>
+<h2>Searching Settings</h2>
+<p>Type in the box at the top to find any setting, in every category at once. Eleonora knows the other words people use for a setting: <b>authentication</b> or <b>login</b> finds passwords and sign-ins, <b>SSL</b> finds TLS and encryption, <b>spell check</b> finds Spelling, <b>dark</b> finds the look and theme, <b>junk</b> finds the spam filter. The settings found are shown right there, ready to change, each under where it lives (such as <span class="ui">Writing ▸ Spelling</span>), with the matching lines marked; click where it lives to open that page, or press <kbd>Enter</kbd> for the first one. <kbd>Esc</kbd> clears the search.</p>
+<h2>How Settings is arranged</h2>
+<p>Categories are down the left; a category with several pages opens its list of pages beneath it. Each setting is a card on the right. The same setting is the same everywhere: only its place changes with the look.</p>
+<h3>The Eleonora look</h3>
 <table>
-<tr><th>Accounts</th><td>Add Microsoft, Google, and other accounts; contacts and calendars from CardDAV / CalDAV servers (<a href="#add-dav">how</a>); names; Change… for server settings (IMAP and POP3 switch there); Remove… (<a href="#remove-account">what it does</a>); Check every; Changes on the server… (keep an account's mail, calendar, or contacts on this computer only: <a href="#local-only">how</a>); Shared mailboxes (tick the ones to show, Active, Find a mailbox, Check Now: <a href="#shared-mailboxes">how</a>); Sign in to Microsoft 365 again. <a href="#add-microsoft">More</a></td></tr>
-<tr><th>General</th><td>The look; Map Ctrl+R to Reply to All; Ctrl+J for Junk (Classic); organize mail by folders or labels; how many hours Other Recent Mail shows (and on Mondays); the new-mail sound (<a href="#access-sound">more</a>); speech: its engine, voice, and speed (<a href="#access-speech">more</a>); address completion. <a href="#looks">More</a></td></tr>
-<tr><th>Mail</th><td>How replies quote the original (above it, or classic Eudora's "&gt;" lines written below; <a href="#reply-forward">more</a>); Subjects: Let me edit the subjects of messages (off at first; <a href="#edit-subject">more</a>); Spelling: the language spelling is checked in (the computer's own at first; this computer only; <a href="#spelling">more</a>); labels and their colors; pictures from the web (fetch every time or keep, and the senders whose pictures always show); buttons for Signatures…, Rules (filters)…, Spam filter (Mail Filter Rules)…, Subscriptions…, and Columns…. <a href="#marks">More</a></td></tr>
-<tr><th>Calendar</th><td>First day of the week; business day; Google Maps key for places; Zoom room and Zoom app. <a href="#appointments">More</a></td></tr>
-<tr><th>To Do</th><td>Your Twos user id and token. <a href="#todo">More</a></td></tr>
-<tr><th>Downloading and sync</th><td>Download while Eleonora is open; include the Online Archive; download all of the shared mailboxes; how often Gmail is checked while nobody uses Eleonora here (2 hours at first; <a href="#gmail-limits">More</a>); sync between your computers (set up, join, sync now, where settings travel). <a href="#checking">More</a></td></tr>
-<tr><th>Library</th><td>Buttons for Back Up Eleonora…, Restore Eleonora…, Import…, Find Old Attachments…, Export to Classic Eudora…, Optimize Library…, and Forget Sign-ins…; <b>Keep a classic Eudora copy current in this folder</b> (off at first, one way; <a href="#classic-copy">More</a>); <b>Keep original messages exactly, for archive and legal purposes</b> (on at first; <a href="#keep-originals">More</a>); <b>Attachments as files</b>: keep attachments as files, the folder inside the library (with variables such as %year% and %account%), the smallest size, pictures shown in messages, programs and scripts, Move Attachments Out of Older Mail…, Put Attachments Back…, Stop (off at first; <a href="#attachment-files">More</a>); <b>Mail kept on this computer</b>: a slider or any number of days, weeks, months, or years, Keep Only This Period…, Keep Everything (everything at first; <a href="#keep-period">More</a>). <a href="#backup">More</a></td></tr>
-<tr><th>Speed and maintenance</th><td>Memory for speed; when maintenance runs; Run Maintenance Now. <a href="#maintenance">More</a></td></tr>
-<tr><th>Programs and plugins</th><td>Whether programs may ask to use Eleonora, every program's permissions and log, and Plugins…. <a href="#api">More</a></td></tr>
-<tr><th>Updates</th><td>Check when Eleonora starts, and how often. <a href="#updates">More</a></td></tr>
-<tr><th>Web access</th><td>Windows only: for Eleonora's web interface (see below).</td></tr>
+<tr><th>Accounts</th><td><b>Mail accounts</b>: add Microsoft, Google, and other accounts, contacts and calendars from CardDAV / CalDAV servers (<a href="#add-dav">how</a>), names, Change… (IMAP and POP3 switch there; which IMAP folders download, <a href="#add-imap">more</a>; Troubleshoot Receiving…, <a href="#trouble-receiving">more</a>; Troubleshoot Sending…, <a href="#trouble-smtp">more</a>), Remove… (<a href="#remove-account">more</a>), Changes on the server… (<a href="#local-only">more</a>), Import from Classic Eudora…, Sign in to Microsoft 365 again (<a href="#add-microsoft">more</a>). <b>Shared mailboxes</b> (<a href="#shared-mailboxes">more</a>). <b>Checking for mail</b>: download while Eleonora is open, the Online Archive, all of the shared mailboxes, Gmail while nobody uses Eleonora here (<a href="#checking">more</a>, <a href="#gmail-limits">Gmail</a>).</td></tr>
+<tr><th>Appearance</th><td><b>Look and theme</b> (<a href="#looks">more</a>). <b>Language and clock</b> (<a href="#ref-language">more</a>). <b>Message list</b>: organize by folders or labels, columns, how many hours Other Recent Mail shows.</td></tr>
+<tr><th>Reading</th><td><b>Pictures from the web</b>: fetch or keep, people in your Address Book, senders whose pictures always show.</td></tr>
+<tr><th>Writing</th><td><b>Replies and quoting</b> (<a href="#reply-forward">more</a>). <b>Signatures</b>, edited right on the page. <b>Spelling</b>: the language, underlining misspelled words as you type (on or off), fixing them as you type (<a href="#spelling">more</a>). <b>Address completion</b>. <b>Subjects</b>: let me edit the subjects of messages (<a href="#edit-subject">more</a>).</td></tr>
+<tr><th>Organizing</th><td><b>Labels</b> (<a href="#marks">more</a>). <b>Rules</b>, <b>Spam filter</b>, and <b>Subscriptions</b>, each with its editor on the page.</td></tr>
+<tr><th>Calendar and To Do</th><td><b>Calendar</b>: the first day of the week, the business day. <b>Meetings and places</b>: Google Maps key, Zoom room and Zoom app (<a href="#appointments">more</a>). <b>To Do</b>: Twos (<a href="#todo">more</a>).</td></tr>
+<tr><th>Accessibility and sound</th><td><b>Text size and buttons</b>. <b>Read aloud and voices</b>, and saying who a message goes to before sending (<a href="#access-speech">more</a>). <b>New mail sound</b> (<a href="#access-sound">more</a>).</td></tr>
+<tr><th>Data Files</th><td>Where your mail is kept on this computer (it was called the library). <b>Where your library is</b>: its folder, and Move the Library… (<a href="#move-library">more</a>). <b>Mail kept on this computer</b> (<a href="#keep-period">more</a>). <b>Attachments as files</b> (<a href="#attachment-files">more</a>). <b>Back up and restore</b> (<a href="#backup">more</a>). <b>Import and export</b>: Import…, Find Old Attachments…, Export to Classic Eudora…, and keeping a classic Eudora copy current (<a href="#classic-copy">more</a>). <b>Original copies</b> (<a href="#keep-originals">more</a>). <b>Space from deleted mail</b>: Optimize Data Files….</td></tr>
+<tr><th>Sync</th><td><b>Sync between your computers</b>.</td></tr>
+<tr><th>AI models and agents</th><td><b>AI models</b>: the models Draft with AI uses, their keys, Test (<a href="#draft-with-ai">more</a>). <b>AI agents</b>: the connector's settings to copy into an AI app (<a href="#ai-agents">more</a>).</td></tr>
+<tr><th>Privacy and security</th><td><b>Programs and plugins</b>: what other programs may do, their log, Plugins… (<a href="#api">more</a>). <b>Saved passwords and sign-ins</b>: Forget Sign-ins….</td></tr>
+<tr><th>Advanced</th><td><b>Speed and maintenance</b>: memory for speed, with the most each choice can use on this computer worked out from your database's size and the computer's memory, and when maintenance runs (<a href="#maintenance">more</a>). <b>Updates</b> (<a href="#updates">more</a>).</td></tr>
 </table>
-<p class="see">Web access belongs to Eleonora's web interface, an earlier way of reading your mail from a phone on the same network. It's being replaced by the phone apps and gets no new work.</p>
+<h3>The Classic Eudora look</h3>
+<p>Classic Eudora 7.1's own Options list, in its order and with its names: Getting Started, Checking Mail, Incoming Mail, Composing Mail, Replying, Attachments, Fonts, Display, Viewing Mail, Mailboxes, Spell Checking, Auto-completion, Labels, Getting Attention, Background Tasks, Filters, Junk Mail, BossWatch, and <b>New in Eleonora</b> for what classic didn't have (calendar, To Do, sync, Data Files, programs and plugins, updates). First comes <b>Classic Eudora</b>: every "work like classic Eudora" choice in one page (the look and its window tabs, the Classic Eudora keys, one set of mailboxes, "&gt;" quoting, attachments in Attach and pictures in Embedded, deleting attachments with the Trash, pictures from the web in every message, editing subjects, classic's new-mail sound, and keeping a classic copy). In the other looks the same choices are on the pages where they belong (Replies and quoting, Mailboxes, Attachments as files, Pictures from the web…). Classic's options Eleonora left out are explained in <a href="#removed">Removed features</a>.</p>
+<h3>The other looks</h3>
+<p>The Lookout looks arrange Settings as Outlook's File ▸ Options (Account Settings, General, Mail, Calendar, Tasks, Accessibility, Advanced, Trust Center); Thunderbird-style as Thunderbird's Settings; Gmail-style as Gmail's settings tabs; Yahoo-style as Yahoo Mail's settings; Mac Mail-style as Mail's Settings on the Mac (General, Accounts, Junk Mail, Fonts &amp; Colors, Viewing, Composing, Signatures, Rules, Extensions, Privacy). <b>Arranged like</b>, at the top, switches any of them (Classic Eudora too) to Eleonora's arrangement and back; each look remembers its choice.</p>
+<p class="see">Web access for phones isn't offered in Settings until it's finished.</p>
+</section>
+
+<section id="ref-language" data-title="Language, dates, and times" data-index="language; languages; translation; Spanish; Español; French; Français; German; Deutsch; Portuguese; Português; Brazilian Portuguese; European Portuguese; Portugal; Dutch; Nederlands; Norwegian; Norsk; Japanese; 日本語; Italian; Italiano; Chinese; Simplified Chinese; 简体中文; 中文; Korean; 한국어; Slovenian; Slovenščina; Swedish; Svenska; Danish; Dansk; Finnish; Suomi; Polish; Polski; Czech; Čeština; Slovak; Slovenčina; Hungarian; Magyar; Greek; Ελληνικά; Ukrainian; Українська; Russian; Русский; Catalan; Català; Romanian; Română; Croatian; Hrvatski; Bulgarian; Български; Lithuanian; Lietuvių; Latvian; Latviešu; Estonian; Eesti; manual in other languages; Google Translate; translated manual; date format; time format; 12-hour; 24-hour; AM; PM; clock; region; locale; regional format">
+<h1>Language, dates, and times</h1>
+<p>Eleonora's window speaks <b>English, Bulgarian, Catalan, Croatian, Czech, Danish, Dutch, Estonian, Finnish, French, German, Greek, Hungarian, Italian, Japanese, Korean, Latvian, Lithuanian, Norwegian (Bokmål), Polish, Portuguese (Brazil and Portugal), Romanian, Russian, Simplified Chinese, Slovak, Slovenian, Spanish, Swedish, and Ukrainian</b>. Choose one in <span class="ui">Settings ▸ Language</span> (in the Eleonora look under Appearance; in the others under General or Display; or type <b>language</b> in Settings' search box).</p>
+<ul>
+<li><b>As the computer's language</b> (the first choice, and what Eleonora uses until you choose): the computer's display language when Eleonora has it, else English. On Windows that's Settings ▸ Time &amp; language ▸ Language; on a Mac, System Settings ▸ General ▸ Language &amp; Region. A computer set to Traditional Chinese (as in Taiwan, Hong Kong, or Macau) stays in English, since Eleonora's Chinese is Simplified; choose it by name if you read it.</li>
+<li><b>A language by name</b> keeps Eleonora in that language whatever the computer uses.</li>
+</ul>
+<p>Every open window changes at once, the menus and the messages open inside the main window included; no restart is needed. The choice belongs to this computer and isn't synced.</p>
+<p>What stays as it is: your mail, folder and label names, the names of other programs and services, the search words (<code>from:</code>, <code>subject:</code>, <code>OR</code>, <code>NOT</code>…), and the words you type to confirm something (<b>Yes</b>, <b>I agree</b>, <b>REMOVE</b>). <b>This manual is in English</b>; see <a href="#manual-languages">This manual in other languages</a> below.</p>
+<h2 id="manual-languages">This manual in other languages</h2>
+<p>This manual is in English. Each link below opens the online copy of it, translated by Google Translate, in your browser. Google's translation is automatic, so menu and button names may not match Eleonora's own words exactly; opening one sends only the manual's address to Google, nothing about you or your mail.</p>
+<ul class="columns">
+<li lang="bg"><a href="https://translate.google.com/translate?sl=en&amp;tl=bg&amp;u=https://software.planet.net/eleonora-manual/">Прочетете това ръководство на български (Google Преводач)</a></li>
+<li lang="ca"><a href="https://translate.google.com/translate?sl=en&amp;tl=ca&amp;u=https://software.planet.net/eleonora-manual/">Llegiu aquest manual en català (Google Traductor)</a></li>
+<li lang="hr"><a href="https://translate.google.com/translate?sl=en&amp;tl=hr&amp;u=https://software.planet.net/eleonora-manual/">Pročitajte ovaj priručnik na hrvatskom (Google Prevoditelj)</a></li>
+<li lang="cs"><a href="https://translate.google.com/translate?sl=en&amp;tl=cs&amp;u=https://software.planet.net/eleonora-manual/">Přečtěte si tuto příručku v češtině (Překladač Google)</a></li>
+<li lang="da"><a href="https://translate.google.com/translate?sl=en&amp;tl=da&amp;u=https://software.planet.net/eleonora-manual/">Læs denne vejledning på dansk (Google Oversæt)</a></li>
+<li lang="nl"><a href="https://translate.google.com/translate?sl=en&amp;tl=nl&amp;u=https://software.planet.net/eleonora-manual/">Lees deze handleiding in het Nederlands (Google Translate)</a></li>
+<li lang="et"><a href="https://translate.google.com/translate?sl=en&amp;tl=et&amp;u=https://software.planet.net/eleonora-manual/">Lugege seda juhendit eesti keeles (Google&#x27;i tõlge)</a></li>
+<li lang="fi"><a href="https://translate.google.com/translate?sl=en&amp;tl=fi&amp;u=https://software.planet.net/eleonora-manual/">Lue tämä käyttöopas suomeksi (Google Kääntäjä)</a></li>
+<li lang="fr"><a href="https://translate.google.com/translate?sl=en&amp;tl=fr&amp;u=https://software.planet.net/eleonora-manual/">Lire ce manuel en français (Google Traduction)</a></li>
+<li lang="de"><a href="https://translate.google.com/translate?sl=en&amp;tl=de&amp;u=https://software.planet.net/eleonora-manual/">Dieses Handbuch auf Deutsch lesen (Google Übersetzer)</a></li>
+<li lang="el"><a href="https://translate.google.com/translate?sl=en&amp;tl=el&amp;u=https://software.planet.net/eleonora-manual/">Διαβάστε αυτό το εγχειρίδιο στα ελληνικά (Μετάφραση Google)</a></li>
+<li lang="hu"><a href="https://translate.google.com/translate?sl=en&amp;tl=hu&amp;u=https://software.planet.net/eleonora-manual/">Olvassa el ezt a kézikönyvet magyarul (Google Fordító)</a></li>
+<li lang="it"><a href="https://translate.google.com/translate?sl=en&amp;tl=it&amp;u=https://software.planet.net/eleonora-manual/">Leggi questo manuale in italiano (Google Traduttore)</a></li>
+<li lang="ja"><a href="https://translate.google.com/translate?sl=en&amp;tl=ja&amp;u=https://software.planet.net/eleonora-manual/">このマニュアルを日本語で読む (Google 翻訳)</a></li>
+<li lang="ko"><a href="https://translate.google.com/translate?sl=en&amp;tl=ko&amp;u=https://software.planet.net/eleonora-manual/">이 설명서를 한국어로 읽기 (Google 번역)</a></li>
+<li lang="lv"><a href="https://translate.google.com/translate?sl=en&amp;tl=lv&amp;u=https://software.planet.net/eleonora-manual/">Lasiet šo rokasgrāmatu latviski (Google tulkotājs)</a></li>
+<li lang="lt"><a href="https://translate.google.com/translate?sl=en&amp;tl=lt&amp;u=https://software.planet.net/eleonora-manual/">Skaitykite šį vadovą lietuviškai (Google vertėjas)</a></li>
+<li lang="nb"><a href="https://translate.google.com/translate?sl=en&amp;tl=no&amp;u=https://software.planet.net/eleonora-manual/">Les denne håndboken på norsk (Google Oversetter)</a></li>
+<li lang="pl"><a href="https://translate.google.com/translate?sl=en&amp;tl=pl&amp;u=https://software.planet.net/eleonora-manual/">Przeczytaj ten podręcznik po polsku (Tłumacz Google)</a></li>
+<li lang="pt-BR"><a href="https://translate.google.com/translate?sl=en&amp;tl=pt&amp;u=https://software.planet.net/eleonora-manual/">Leia este manual em português do Brasil (Google Tradutor)</a></li>
+<li lang="pt-PT"><a href="https://translate.google.com/translate?sl=en&amp;tl=pt-PT&amp;u=https://software.planet.net/eleonora-manual/">Leia este manual em português europeu (Google Tradutor)</a></li>
+<li lang="ro"><a href="https://translate.google.com/translate?sl=en&amp;tl=ro&amp;u=https://software.planet.net/eleonora-manual/">Citiți acest manual în limba română (Google Traducere)</a></li>
+<li lang="ru"><a href="https://translate.google.com/translate?sl=en&amp;tl=ru&amp;u=https://software.planet.net/eleonora-manual/">Читать это руководство на русском (Google Переводчик)</a></li>
+<li lang="zh-Hans"><a href="https://translate.google.com/translate?sl=en&amp;tl=zh-CN&amp;u=https://software.planet.net/eleonora-manual/">阅读本手册的简体中文版 (Google 翻译)</a></li>
+<li lang="sk"><a href="https://translate.google.com/translate?sl=en&amp;tl=sk&amp;u=https://software.planet.net/eleonora-manual/">Prečítajte si túto príručku po slovensky (Prekladač Google)</a></li>
+<li lang="sl"><a href="https://translate.google.com/translate?sl=en&amp;tl=sl&amp;u=https://software.planet.net/eleonora-manual/">Preberite ta priročnik v slovenščini (Google Prevajalnik)</a></li>
+<li lang="es"><a href="https://translate.google.com/translate?sl=en&amp;tl=es&amp;u=https://software.planet.net/eleonora-manual/">Leer este manual en español (Traductor de Google)</a></li>
+<li lang="sv"><a href="https://translate.google.com/translate?sl=en&amp;tl=sv&amp;u=https://software.planet.net/eleonora-manual/">Läs den här handboken på svenska (Google Översätt)</a></li>
+<li lang="uk"><a href="https://translate.google.com/translate?sl=en&amp;tl=uk&amp;u=https://software.planet.net/eleonora-manual/">Читати цей посібник українською (Перекладач Google)</a></li>
+</ul>
+<h2>Dates and times</h2>
+<p>Dates and times are written the way this computer is set, in every window, the message list, the calendar, reports, and the command line: the order of day, month, and year, their separators, and the computer's own words for weekdays and months. On Windows Eleonora follows your short date and short time exactly, including a format you changed yourself in Settings ▸ Time &amp; language ▸ Language &amp; region ▸ Regional format; on a Mac and on Linux it follows your region (and on a Mac the 24-Hour Time switch).</p>
+<p><b>Date format</b>, beside Language: <b>As this computer</b> (the first choice), or day first with dots (30.11.2026), slashes (30/11/2026), or dashes (30-11-2026), month first (11/30/2026), year first (2026-11-30, ISO), or with the month's name (Nov 30, 2026 or 30 Nov 2026; the name in the window's language). It sets how dates written in numbers look, wherever the computer is; dates with a month's name follow the computer's region.</p>
+<p><b>Clock</b>, beside Language: <b>As this computer</b> (the first choice), <b>12-hour (3:05 PM)</b>, or <b>24-hour (15:05)</b>. The window you're in changes at once; other windows when they open again.</p>
+<h2>Adding a language</h2>
+<p>Each language is one file in Eleonora's <code>languages</code> folder (<code>crates/eleonora-app/ui/languages/&lt;code&gt;.json</code> in the source): its code, its name, and a table of English text and its translation. Any file there becomes a choice, and text a file lacks shows in English. <code>python scripts/i18n_check.py</code> lists what each file still lacks; <code>python scripts/i18n_check.py de</code> lists German's. Corrections and new languages are welcome at software@planet.net.</p>
 </section>
 
 <section id="ref-look-menus" data-title="Menus in the other looks" data-index="Outlook menus; Lookout menus; Thunderbird menus; Gmail menus; Yahoo menus; ribbon; Home tab; Send / Receive; Folder tab; Go menu; Outlook shortcuts; Thunderbird shortcuts">
@@ -222,6 +286,18 @@
 <tr><th>Tools</th><td>Address Book (<kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>B</kbd>), Activity Manager, Message Filters…, Run Filters on Folder, Create Filter From Message…, Run Junk Mail Controls…, Junk Mail Settings…, Subscriptions…, Add-ons…, Import…, Export (Back Up)…, Export Messages as .eml or .msg Files…, Export to Classic Eudora…, Restore…, Account Settings, Settings (<kbd>Ctrl</kbd>+<kbd>,</kbd>)</td></tr>
 <tr><th>Help</th><td>Eleonora Help (<kbd>F1</kbd>; Mac: <kbd>⌘</kbd>+<kbd>?</kbd>), Statistics…, Check for Updates…, About Eleonora</td></tr>
 </table>
+<h2>Mac Mail-style</h2>
+<p>Mail's menu bar on the Mac, with its shortcuts (<kbd>Ctrl</kbd> on Windows and Linux, <kbd>⌘</kbd> on the Mac).</p>
+<table>
+<tr><th>Mail</th><td>Settings… (<kbd>Ctrl</kbd>+<kbd>,</kbd>), Accounts…, Quit (<kbd>Ctrl</kbd>+<kbd>Q</kbd>). On the Mac these are in Eleonora's own menu.</td></tr>
+<tr><th>File</th><td>New Message (<kbd>Ctrl</kbd>+<kbd>N</kbd>), New Event, Open… (<kbd>Ctrl</kbd>+<kbd>O</kbd>), Close, Save, Save As… (<kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>S</kbd>), Attach Files… (<kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>A</kbd>), Import Mailboxes…, Export to Classic Eudora…, Back Up…, Restore…, Print… (<kbd>Ctrl</kbd>+<kbd>P</kbd>)</td></tr>
+<tr><th>Edit</th><td>Undo, Redo (<kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>Z</kbd>), Cut, Copy, Paste, Select All, Mailbox Search (<kbd>Ctrl</kbd>+<kbd>F</kbd>), Find… (<kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>F</kbd>), Check Document Now (<kbd>Ctrl</kbd>+<kbd>6</kbd>), Start Speaking (<kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>Space</kbd>)</td></tr>
+<tr><th>View</th><td>Mailbox List (<kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>M</kbd>), Message Preview, Columns…, Hide Mail I Sent, All Headers (<kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>H</kbd>), Raw Source (<kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>U</kbd>)</td></tr>
+<tr><th>Mailbox</th><td>Get All New Mail (<kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>N</kbd>), Send All, Take All Accounts Offline, New / Rename / Delete Mailbox…, Remove Account…, Go to Inbox (<kbd>Ctrl</kbd>+<kbd>1</kbd>), Go to All Mail, Go to Mailbox…, Erase Deleted Items…, Unsubscribe…, Rebuild (Optimize Data Files)…</td></tr>
+<tr><th>Message</th><td>Send Again (<kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>D</kbd>), Reply (<kbd>Ctrl</kbd>+<kbd>R</kbd>), Reply All (<kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>R</kbd>), Forward (<kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>F</kbd>), Redirect (<kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>E</kbd>), Mark ▸ As Read (<kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>U</kbd>) / As Unread / As Junk Mail (<kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>J</kbd>) / As Not Junk Mail, Flag (To Do) (<kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>L</kbd>), Label…, Edit Subject…, Move to… (<kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>T</kbd>), Copy to…, Apply Rules (<kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>L</kbd>), New Rule from Message…, Rules…, Delete (<kbd>Ctrl</kbd>+<kbd>Backspace</kbd>), Send Message, Send Later…</td></tr>
+<tr><th>Window</th><td>Message Viewer (<kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>N</kbd>), Calendar, Contacts, Reminders (To Do), Activity (<kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>0</kbd>)</td></tr>
+<tr><th>Help</th><td>Eleonora Help (<kbd>F1</kbd>; Mac: <kbd>⌘</kbd>+<kbd>?</kbd>), Statistics…, Check for Updates…, About Eleonora</td></tr>
+</table>
 <h2>Gmail-style and Yahoo-style</h2>
 <p>Gmail and Yahoo Mail have no menu bar, so these looks have a short one in their own words.</p>
 <table>
@@ -239,24 +315,72 @@
 <h2>A message (or several)</h2>
 <p>Reply, Reply to All, Forward, Flag as To Do, Add to Trips; Transfer To…, Copy To…, Delete; Spam, Not Spam, Sort with the Spam Filter…, Run My Rules, Why? (Spam Filter), Why in these Views?; Export as .eml or .msg Files…, View Source; and any commands your plugins add. Right-clicking a message that's part of a selection keeps the selection.</p>
 <h2>A folder, account, or tree</h2>
-<p>Mark All as Read; New Mailbox… / New Mailbox Inside…; Rename…; Delete…; on an account Account Settings… (IMAP, POP3) and Remove Account…; for shared mailboxes Make it active / Make it inactive / Remove from Eleonora….</p>
+<p>Mark All as Read; New Mailbox… / New Mailbox Inside…; Rename…; Move Mailbox To…; Delete… (type Yes to confirm); on an account Account Settings… (IMAP, POP3) and Remove Account…; for shared mailboxes Make it active / Make it inactive / Remove from Eleonora….</p>
 <h2>A calendar event</h2>
 <p>See <a href="#calendar">The calendar</a>.</p>
 <h2>The column headings</h2>
 <p>Choose columns, add a header column, Reset.</p>
 </section>
 
-<section id="ref-files" data-title="Files and folders Eleonora uses" data-index="files; folders; uninstall; delete my data; remove Eleonora; data folder; library folder; log; download log; packs; index; where is my mail; credential store; Keychain">
+<section id="ref-files" data-title="Files and folders Eleonora uses" data-index="files; folders; uninstall; delete my data; remove Eleonora; data folder; what moves with the library; what stays in AppData; Eleonora's own folder; window position; language setting; voices folder; updates folder; web view folder; library folder; move the library; Move the Library; relocate; AppData; another drive; library-moves.txt; log; download log; packs; index; where is my mail; credential store; Keychain">
 <h1>Files and folders Eleonora uses</h1>
 <table>
-<tr><th>The library</th><td>Windows <code>%LOCALAPPDATA%\Eleonora\Library</code>; Mac <code>~/Library/Application Support/Eleonora/Library</code>; Linux <code>~/.local/share/eleonora/library</code>. A restored library can be elsewhere; Eleonora remembers the one it last opened.</td></tr>
-<tr><th>Inside it</th><td><code>packs</code> (every message's original bytes, compressed), <code>eleonora.db</code> (folders, accounts, rules, settings; <code>eudora.db</code> in a library from before 2.0.0 until Eleonora first opens it), <code>index</code> and <code>header-index</code> (search), <code>Attachments</code> (files you opened or saved), <code>logs/download.log</code> (what the background download did).</td></tr>
+<tr><th>The library</th><td>At first: Windows <code>%LOCALAPPDATA%\Eleonora\Library</code>; Mac <code>~/Library/Application Support/Eleonora/Library</code>; Linux <code>~/.local/share/eleonora/library</code>. It can be anywhere else (see <a href="#move-library">Keeping the library somewhere else</a>); Eleonora remembers the one it last opened (<code>last-library.txt</code> in Eleonora's own folder, beside the usual library's). <span class="ui">Settings ▸ Data Files ▸ Where your library is</span> shows where it is now.</td></tr>
+<tr><th>Inside it</th><td><code>packs</code> (every message's original bytes, compressed: <a href="#mail-storage">How your mail is stored</a>), <code>dicts</code> (the compression dictionaries the packs need), <code>eleonora.db</code> (folders, accounts, rules, settings; <code>eudora.db</code> in a library from before 2.0.0 until Eleonora first opens it), <code>index</code> and <code>header-index</code> (search), <code>Attachments</code> (files you opened or saved), <code>logs/download.log</code> (what the background download did), <code>logs/import.log</code> (each import from classic Eudora, step by step, with times).</td></tr>
 <tr><th>The message viewer</th><td>Attachments it opens, and messages it hands to Eleonora's window for Reply or Forward, go in <code>Eleonora msg</code> in the system's temporary folder (Windows <code>%TEMP%\Eleonora msg</code>), removed after a day.</td></tr>
 <tr><th>Passwords and sign-ins</th><td>Windows Credential Manager; the Mac's Keychain; the phone's keychain or keystore. Never in the library.</td></tr>
 <tr><th>The program</th><td>Windows <code>%LOCALAPPDATA%\Programs\Eleonora</code> (or Program Files when installed for everyone); Mac <code>Applications/Eleonora.app</code>.</td></tr>
 </table>
+<h2 id="what-moves">What moves with the library, and what stays on this computer</h2>
+<p>Nearly everything is in the library folder, so moving it (or restoring a backup) takes all your mail and settings along. A few small things belong to this computer rather than to the library, and stay where they are.</p>
+<p><b>In the library folder (moved with it):</b></p>
+<ul>
+<li>Every message (the packs) and the compression dictionaries they need.</li>
+<li>Attachments kept as files, if you keep them that way.</li>
+<li>The database: folders, accounts (without their passwords), rules and filters, labels, contacts, the calendar, To Do, Views, and nearly every setting, including the window choices that travel to your other computers (the look, columns, how mail is organized).</li>
+<li>The search index and the header-search index.</li>
+<li>Your spelling dictionary (words added, always ignored, always changed).</li>
+<li>The logs (the download's, each import's) and the library's own copy of the command-line program that the background download runs.</li>
+</ul>
+<p><b>In Eleonora's own folder, on this computer only</b> (Windows <code>%LOCALAPPDATA%\Eleonora</code>; Mac <code>~/Library/Application Support/Eleonora</code>; Linux <code>~/.local/share/eleonora</code>):</p>
+<ul>
+<li><b>Where the library is</b> (<code>last-library.txt</code>, and <code>library-moves.txt</code> after a move): it has to be outside the library, or Eleonora couldn't find it.</li>
+<li><b>The window's place and size</b> (<code>window.json</code>), and the <b>language, clock, and date format</b> (<code>language.txt</code>, <code>clock.txt</code>, <code>date-format.txt</code>), which are chosen per computer on purpose.</li>
+<li><b>Downloaded updates</b> (<code>updates</code>) and the <b>natural voices</b> (<code>voices</code>, about 385 MB once downloaded): they belong to the program installed here.</li>
+<li>Small working files, none of which you need to keep:
+<ul>
+<li><code>window.lock</code>: says an Eleonora window is open, so a second start hands its files to it instead of opening another.</li>
+<li><code>open-requests</code>: files (.eml, .msg, .ics) given to a second start, waiting for the open window to pick them up.</li>
+<li><code>reopen-drafts.json</code>, <code>keep-drafts-now</code>, <code>drafts-kept</code>: when Eleonora closes for an update, the messages you were writing are saved as drafts (in the library) and these list which ones to open again at the next start.</li>
+<li><code>main-thread.log</code>: written only if the window stops answering, saying what it was doing (see <a href="#trouble-frozen">troubleshooting</a>).</li>
+<li><code>gmail-schedule.json</code>: when each Gmail account was last checked, so a computer nobody is using asks Google less often.</li>
+<li><code>move-library.txt</code>, <code>replace-library.txt</code>, and similar notes: a library move or a restore to finish at the next start; each is deleted once done.</li>
+</ul></li>
+</ul>
+<p><b>Kept by the system:</b></p>
+<ul>
+<li><b>Passwords and sign-ins</b>: Windows Credential Manager, the Mac's Keychain, Linux's secret store. Never in a folder of Eleonora's; a backup carries the ones you typed, never a Microsoft or Google sign-in.</li>
+<li><b>The window's own storage</b> (its web view's folder in AppData, named <code>net.planet.eleonora</code>): small choices such as the theme and text size, and what was on screen last time so the window opens at once. The choices that matter are kept as settings in the library too, so they come back after a move or a restore.</li>
+<li><b>The text-recognition models</b> (12 MB, downloaded the first time a picture's text is read) in the system's cache folder.</li>
+</ul>
+<p><b>Backing up by copying the library folder</b> works, with two cautions. First, close Eleonora (File ▸ Exit) before copying, so the database isn't copied halfway through a change; <a href="#backup">Back Up Eleonora</a> doesn't need that, as it copies the database safely while Eleonora runs. Second, a copied folder has no passwords: after restoring it you type your IMAP, POP3, and SMTP passwords and any keys again (Spamhaus, Google Maps, Zoom), and sign in to Microsoft and Google again (which you'd do after any restore). Keep your settings sync recovery phrase somewhere safe too, since it isn't in the folder. Nothing in Eleonora's own folder needs backing up: without it Eleonora asks where the library is (or finds it in the usual place), and the window opens at its usual size in the computer's language.</p>
+<p>So after moving the library, the AppData folders hold only a few megabytes (plus the voices, if you downloaded them), and none of it is mail. To take everything to a new computer, use <a href="#backup">Back Up Eleonora</a>: the backup holds the library and the passwords you typed.</p>
 <h2 id="uninstall">Uninstalling Eleonora</h2>
 <p>Uninstalling removes the program, its shortcuts, its PATH entry, and its file types. <b>Your library, settings, and saved passwords are kept</b>, so installing Eleonora again later finds everything as it was, with no restore needed.</p>
 <p>On Windows, at the end of uninstalling, Eleonora asks whether to delete them too. It lists the folders it would delete (your library, Eleonora's own folder, and its web view's folder), plus Eleonora's saved passwords and sign-ins in Credential Manager. <b>Keep My Data</b> is the default. <b>Delete</b> works only after you type <code>DELETE</code> in the box. Deleting can't be undone: mail kept only on this computer (POP3 accounts, imported files, and old Eudora mailboxes) is gone for good. Mail on Microsoft 365, Gmail, and IMAP servers stays on those servers. Make a backup first (<a href="#backup">File ▸ Back Up Eleonora…</a>) if you might want it again.</p>
 <p>Eleonora doesn't ask while another copy is still installed on the computer (one for everyone and one for you), because that copy still uses the library, or when uninstalling silently. It deletes only the data of the Windows user who uninstalls it.</p>
+</section>
+<section id="move-library" data-title="Keeping the library somewhere else" data-index="move the library; Move the Library; library folder; data folder; relocate; AppData; another drive; where is my mail; Setup library folder; LIBRARY">
+<h1>Keeping the library somewhere else</h1>
+<p>Your library (your mail, its search indexes, settings, and attachments) is one folder, and it can be anywhere on this computer: another drive with more room, or a folder you back up yourself. Only folders that Dropbox, OneDrive, Google Drive, iCloud Drive, or Box keep in step are refused: their copying damages a library while it's open.</p>
+<p><b>While installing (Windows):</b> Setup's <b>Where to Keep Your Mail</b> page offers the usual place, or any new or empty folder you choose. When Eleonora is already installed, the page shows the library it uses now, which stays there unless you change it: another folder on the same drive is moved the next time Eleonora starts; for another drive, use Move the Library after installing. To choose it in a silent install: <code>Eleonora-Setup.exe /VERYSILENT /LIBRARY="E:\Mail\Eleonora"</code>.</p>
+<p><b>Later, on any computer:</b> <span class="ui">Settings ▸ Data Files ▸ Move the Library…</span>.</p>
+<ol>
+<li>Choose a folder with <b>Browse…</b> (a new one, or an empty one), or type it and click <b>Look</b>. Eleonora says how big the library is, how much room the drive has, and whether it's the same drive.</li>
+<li>Click <b>Move</b>, then <b>Move It</b>.</li>
+<li><b>On the same drive</b> nothing is copied: Eleonora starts again and renames the folder as it starts, in seconds.</li>
+<li><b>On another drive</b> the library is copied first, with downloading paused and its progress shown (file 1,234 of 52,000, 40.2 GB of 106.0 GB). The copy is then checked: every file's size, SQLite's integrity check of the database (a few minutes on a large library), and the copy opening as a library. Only then does Eleonora start again there, and delete the old folder. You can keep reading and writing mail while it copies; what you change meanwhile goes along.</li>
+</ol>
+<p>The new folder needs room for the whole library plus 1 GB; Eleonora checks before it starts. <b>If anything goes wrong, or you press Stop, your library stays where it was, as it was</b>, and the unfinished copy is deleted. A shortcut or command line that still names the old folder opens the library where it went (<code>library-moves.txt</code> in Eleonora's own folder remembers each move).</p>
+<p>From the command line, with Eleonora closed: <code>eleonora-cli move-library E:\Mail\Eleonora</code> (<code>--check</code> only says what it would do). Programs with the <i>Manage the library</i> permission can ask for it through <code>v1.library.move</code>; Eleonora's window then asks you first.</p>
 </section>

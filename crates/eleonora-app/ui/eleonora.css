@@ -127,7 +127,7 @@ body.skin-eudora.compose:not(.classic) .c-row > span { font-weight: 500; color: 
 body.skin-eudora.compose:not(.classic) .c-row input, body.skin-eudora.compose:not(.classic) .c-row select { border-color: var(--line); }
 
 
-/* Roomier rows (Settings ▸ General ▸ Text size and buttons) */
+/* Roomier rows (Settings ▸ Accessibility and sound ▸ Text size and buttons) */
 html.roomy body.skin-eudora:not(.classic) { --row: 40px; --folder-row: 34px; }
 
 @media (prefers-color-scheme: dark) {

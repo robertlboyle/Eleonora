@@ -147,8 +147,10 @@ pub fn send_due(library: &Library, all: bool) -> Result<Sent> {
         let origin = draft.origin.clone();
         let outcome = library.prepare_send(draft).and_then(|o| o.send());
         match outcome {
-            Ok(_) => {
+            Ok(message_id) => {
                 let _ = library.mark_origin(&origin);
+                // (an AI agent's message: its mark is found by the Message-ID from now on)
+                library.ai_mark_sent(id, &message_id)?;
                 library.sent_queued(id)?;
                 done.sent += 1;
                 done.notes.push(format!("Sent (queued): {label}"));

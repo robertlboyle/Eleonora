@@ -358,7 +358,7 @@ pub fn folder() -> Option<PathBuf> {
     crate::library::app_data_dir().map(|d| d.join("updates"))
 }
 
-/// What the user chose (Settings ▸ Updates) and what Eleonora remembers.
+/// What the user chose (Settings ▸ Advanced ▸ Updates) and what Eleonora remembers.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct State {
@@ -752,7 +752,7 @@ pub fn status() -> serde_json::Value {
     serde_json::json!({ "current": CURRENT, "choices": State::read(), "installed": installed(), "url": configured_url(), "waiting": waiting })
 }
 
-/// Settings ▸ Updates: check on start; every N days (0 = never by itself).
+/// Settings ▸ Advanced ▸ Updates: check on start; every N days (0 = never by itself).
 pub fn set_choices(on_start: bool, every_days: u32) -> Result<State> {
     if every_days > 365 {
         return Err(Error::Other("Every 0 to 365 days.".into()));
@@ -798,9 +798,9 @@ pub fn check_now(force: bool, starting: bool, progress: impl FnMut(u64, u64) -> 
     Ok(Outcome::Ready { current: CURRENT.into(), version: r.version.clone(), notes: r.notes.clone(), on_close: state.on_close.as_deref() == Some(r.version.as_str()) })
 }
 
-/// The user's answer to a ready update: "now" (Setup starts, and starts Eleonora again when done:
-/// the caller then closes Eleonora), "close" (installed as Eleonora closes), or "skip" (this version
-/// isn't offered again by the quiet checks). Returns the version.
+/// (Setup starts, and starts Eleonora again when done: the caller then closes Eleonora), "close"
+/// (installed as Eleonora closes), or "skip" (this version isn't offered again by the quiet checks).
+/// Returns the version.
 pub fn answer(when: &str) -> Result<String> {
     let dir = folder().ok_or_else(|| Error::Other("This computer has no folder for Eleonora's own files.".into()))?;
     let (signed, _) = downloaded(&dir, CURRENT).ok_or_else(|| Error::Other("No checked update is waiting (it's downloaded again at the next check).".into()))?;

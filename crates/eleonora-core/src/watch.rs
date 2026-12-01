@@ -46,12 +46,33 @@ impl Watch {
 }
 
 /// Every Microsoft account signed in on this computer (a work account and an Outlook.com one,
-/// say), the default first; none for only the mail servers.
-fn resume_all(w: &Watch) -> Vec<GraphClient> {
+/// say), the default first; none for only the mail servers. One whose sign-in can't be renewed is
+/// recorded for the window (`account_health`), never left out silently.
+fn resume_all(library: &Library, w: &Watch) -> Vec<GraphClient> {
     if w.imap_only {
         return Vec::new();
     }
-    GraphClient::signed_in_accounts().iter().filter_map(|a| GraphClient::resume_best(Some(a), w.scopes).ok()).collect()
+    let root = &library.root;
+    let signed_in = GraphClient::signed_in_accounts();
+    // a Microsoft account in Eleonora with no sign-in on this computer (Forget Sign-ins, or a
+    // library restored here): it can't be checked either
+    for a in library.accounts_counted(false).unwrap_or_default() {
+        let Some(address) = a.address.as_deref().filter(|_| a.kind == "graph") else { continue };
+        if !signed_in.iter().any(|s| s.eq_ignore_ascii_case(address)) {
+            let e = Error::Other(format!("{address} isn't signed in on this computer: sign in again in Settings ▸ Accounts"));
+            crate::account_health::record(root, address, Some(&e));
+        }
+    }
+    signed_in
+        .iter()
+        .filter_map(|a| match GraphClient::resume_best(Some(a), w.scopes) {
+            Ok(client) => Some(client),
+            Err(e) => {
+                crate::account_health::record(root, a, Some(&e));
+                None
+            }
+        })
+        .collect()
 }
 
 /// The Microsoft sign-ins to download with. Watching a library with no account yet (the window's
@@ -77,10 +98,13 @@ pub fn sign_ins(library: &Library, w: &Watch, progress: &dyn Progress) -> Result
                 graph_sync::write_watching(library, "", "No accounts yet: add one in Settings ▸ Accounts (Microsoft 365, Google, IMAP or POP3).", None);
                 said = Instant::now();
             }
-            std::thread::sleep(Duration::from_secs(3));
+            // (the last account removed: its copies still go)
+            if remove_taken_out(library, progress) == 0 {
+                std::thread::sleep(Duration::from_secs(3));
+            }
         }
     }
-    let clients = resume_all(w);
+    let clients = resume_all(library, w);
     if clients.is_empty() && !w.imap_only {
         if servers {
             if has_microsoft {
@@ -114,7 +138,9 @@ pub fn download_all(library: &mut Library, clients: &mut [GraphClient], options:
             each.google = false;
             each.shared = false;
         }
-        match graph_sync::download(library, Some(client), &each, progress) {
+        let result = graph_sync::download(library, Some(client), &each, progress);
+        crate::account_health::record(&library.root, &client.account, result.as_ref().err());
+        match result {
             Ok(r) => {
                 let restart = r.restart;
                 reports.push(r);
@@ -170,6 +196,7 @@ pub fn keep_up(library: &mut Library, clients: &mut Vec<GraphClient>, w: &Watch,
         let next = chrono::Local::now() + chrono::Duration::from_std(every).unwrap_or_default();
         let wake = Instant::now() + every;
         let mut said = Instant::now() - Duration::from_secs(60);
+        let (mut views_batch, mut header_batch) = (2_000usize, 1_000usize);
         // wait for the next check, or Check Mail in the window
         let all_paused = |library: &Library| graph_sync::read_pause(&library.root) == Pause::All;
         let asked = |library: &Library| graph_sync::check_requested(&library.root) || library.root.join(graph_sync::LOOK_FILE).exists();
@@ -206,22 +233,38 @@ pub fn keep_up(library: &mut Library, clients: &mut Vec<GraphClient>, w: &Watch,
                     break;
                 }
             }
-            if said.elapsed() >= Duration::from_secs(20) {
+            // (said before each step below too: one step can take a while on a big library, and
+            // the window takes a status over a minute old for a long step)
+            let say = |library: &Library, said: &mut Instant| {
+                if said.elapsed() < Duration::from_secs(20) {
+                    return;
+                }
                 let paused = all_paused(library);
                 let line = if paused {
                     "Paused: nothing is downloaded until you resume.".to_string()
                 } else if let Some(r) = resting {
-                    format!("Up to date. Next check at {}; nobody is using Eleonora here, so Gmail is checked every {} (at once when you're back)", next.format("%-I:%M %p"), crate::progress::minutes_text(r))
+                    format!("Up to date. Next check at {}; nobody is using Eleonora here, so Gmail is checked every {} (at once when you're back)", crate::locale::time_of(&next), crate::progress::minutes_text(r))
                 } else {
-                    format!("Up to date. Next check at {}", next.format("%-I:%M %p"))
+                    format!("Up to date. Next check at {}", crate::locale::time_of(&next))
                 };
                 graph_sync::write_watching(library, &shown_account(clients, library), &line, (!paused).then(|| next.timestamp()));
-                said = Instant::now();
-            }
-            // idle between checks: prepare header search and the views (a batch a second; each
-            // message's text is read, 2,000 at a time)
-            let views = library.tag_views(2_000).unwrap_or(0);
-            if library.update_header_index(1000).unwrap_or(0) == 0 && views == 0 {
+                *said = Instant::now();
+            };
+            say(library, &mut said);
+            // idle between checks: accounts taken out of Eleonora go now, not at the next check
+            // (a beta tester's removed account stayed in All Mail for minutes), then header
+            // search and the views (each message's text is read); batches sized to take a few
+            // seconds each, so the status stays current and Check Mail is answered quickly
+            let removed = remove_taken_out(library, progress);
+            say(library, &mut said);
+            let started = Instant::now();
+            let views = library.tag_views(views_batch).unwrap_or(0);
+            views_batch = next_batch(views_batch, started.elapsed(), 2_000);
+            say(library, &mut said);
+            let started = Instant::now();
+            let headers = library.update_header_index(header_batch).unwrap_or(0);
+            header_batch = next_batch(header_batch, started.elapsed(), 1_000);
+            if headers == 0 && views == 0 && removed == 0 {
                 std::thread::sleep(Duration::from_secs(1));
             }
         }
@@ -239,7 +282,7 @@ pub fn keep_up(library: &mut Library, clients: &mut Vec<GraphClient>, w: &Watch,
         at_once = false;
         // signed in meanwhile (another Microsoft account, or again with permission to change
         // mail): from this pass on
-        let now_signed_in = resume_all(w);
+        let now_signed_in = resume_all(library, w);
         for c in &now_signed_in {
             match clients.iter().find(|o| o.account.eq_ignore_ascii_case(&c.account)) {
                 None => progress.event(&format!("Signed in to Microsoft as {}: its mail is downloaded from now on.", c.account)),
@@ -276,7 +319,7 @@ pub fn keep_up(library: &mut Library, clients: &mut Vec<GraphClient>, w: &Watch,
                     Ok(s) => s.notes.iter().for_each(|n| progress.event(n)),
                     Err(e) => progress.event(&format!("Queued messages weren't sent ({e}); trying again at the next check.")),
                 }
-                // (Settings ▸ Downloading and sync ▸ Repair leaves a request)
+                // (Settings ▸ Sync ▸ Repair leaves a request)
                 let repair = std::fs::remove_file(library.root.join("status").join("sync-repair")).is_ok();
                 // settings and filing, with this person's other computers: through each account's
                 // own server (Microsoft 365, Gmail, IMAP), else the home account's
@@ -290,6 +333,52 @@ pub fn keep_up(library: &mut Library, clients: &mut Vec<GraphClient>, w: &Watch,
         }
     }
     Ok(())
+}
+
+/// The next batch size for background work between checks: halved when a batch took over 8
+/// seconds, grown back (up to `most`) when it took under 2.
+fn next_batch(batch: usize, took: Duration, most: usize) -> usize {
+    if took > Duration::from_secs(8) {
+        (batch / 2).max(50)
+    } else if took < Duration::from_secs(2) {
+        (batch * 2).min(most)
+    } else {
+        batch
+    }
+}
+
+/// Accounts and shared mailboxes taken out of Eleonora: a batch of their copies removed (the
+/// download's writer does the same during a check). Returns how many messages went.
+pub fn remove_taken_out(library: &Library, progress: &dyn Progress) -> u64 {
+    let thousands = crate::progress::thousands;
+    let mut done = 0;
+    match library.remove_shared_step(2000) {
+        Ok(Some((address, n, 0))) => {
+            done += n.max(1);
+            crate::activity::did("shared-remove", "Removing shared mailboxes", n, &format!("{address} removed from Eleonora"));
+            progress.event(&format!("{address} is removed from Eleonora (its mail stays on the server)."));
+        }
+        Ok(Some((address, n, left))) => {
+            done += n.max(1);
+            crate::activity::did("shared-remove", "Removing shared mailboxes", n, &format!("{address}: {} removed, {} to go", thousands(n), thousands(left)));
+        }
+        Ok(None) => {}
+        Err(e) => progress.event(&format!("Removing a shared mailbox paused ({e}); trying again.")),
+    }
+    match library.remove_account_step(2000) {
+        Ok(Some((name, n, 0))) => {
+            done += n.max(1);
+            crate::activity::did("account-remove", "Removing accounts", n, &format!("{name} removed from Eleonora"));
+            progress.event(&format!("{name} is removed from Eleonora (its mail stays on the server)."));
+        }
+        Ok(Some((name, n, left))) => {
+            done += n.max(1);
+            crate::activity::did("account-remove", "Removing accounts", n, &format!("{name}: {} removed, {} to go", thousands(n), thousands(left)));
+        }
+        Ok(None) => {}
+        Err(e) => progress.event(&format!("Removing an account paused ({e}); trying again.")),
+    }
+    done
 }
 
 /// Someone used the window in the last minute and a half (it says so at most once a minute).

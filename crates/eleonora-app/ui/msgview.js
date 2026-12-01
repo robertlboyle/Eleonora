@@ -43,7 +43,7 @@ function sizeText(n) {
   return `${n} bytes`;
 }
 
-const fullFormat = new Intl.DateTimeFormat(undefined, { weekday: "short", month: "short", day: "numeric", year: "numeric", hour: "numeric", minute: "2-digit", timeZoneName: "short" });
+const fullFormat = dateFormat({ weekday: "short", month: "short", day: "numeric", year: "numeric", hour: "numeric", minute: "2-digit", timeZoneName: "short" });
 
 /** Web addresses in (already escaped) plain text become links; a fraud's stay plain text. */
 function textToHtml(text) {
@@ -292,7 +292,7 @@ document.addEventListener("keydown", (e) => {
   current = opened.view;
   renderHead(current, opened.file);
   showPictureBar(current);
-  // senders on the always-show list (Eleonora's Settings ▸ Mail): their pictures load by themselves
+  // senders on the always-show list (Eleonora's Settings ▸ Reading ▸ Pictures from the web): their pictures load by themselves
   if (opened.pictures && current.web_pictures?.length && !current.warning) loadPictures(current);
   renderBody();
 })();

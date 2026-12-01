@@ -4,7 +4,7 @@ use rusqlite::{Connection, OptionalExtension, params};
 
 use crate::error::Result;
 
-pub const SCHEMA_VERSION: i64 = 29;
+pub const SCHEMA_VERSION: i64 = 30;
 
 /// Version 21: folders listed in full with nothing missing, at the server's count then
 /// (`listed_folders`). Folders whose count includes items Eleonora leaves on the server (calendar
@@ -527,6 +527,7 @@ pub fn kind_name(kind: &str) -> &'static str {
         "pop3" => "POP3",
         "eudora" => "classic Eudora",
         "mbox" => "mailbox files",
+        "mailboxes" => "Mailboxes (this computer)",
         _ => "imported files",
     }
 }
@@ -797,6 +798,7 @@ pub fn open(path: &std::path::Path, now: i64) -> Result<Connection> {
         conn.execute_batch(JOB_LOG)?;
         conn.execute_batch(DETACHED)?;
         conn.execute_batch(DETACHED_PLACES)?;
+        conn.execute_batch(crate::ai_marks::SCHEMA)?;
         let library_id = blake3::hash(format!("{now}-{}-{:?}", std::process::id(), path).as_bytes()).to_hex();
         conn.execute("INSERT INTO meta VALUES ('schema_version', ?1)", params![SCHEMA_VERSION.to_string()])?;
         conn.execute("INSERT INTO meta VALUES ('library_id', ?1)", params![&library_id[..32]])?;
@@ -899,6 +901,9 @@ fn upgrade(conn: &Connection) -> Result<()> {
     }
     if version < 29 {
         conn.execute_batch(DETACHED_PLACES)?;
+    }
+    if version < 30 {
+        conn.execute_batch(crate::ai_marks::SCHEMA)?; // the AI mark (docs/AI.md)
     }
     conn.execute("UPDATE meta SET value = ?1 WHERE key = 'schema_version'", params![SCHEMA_VERSION.to_string()])?;
     conn.execute_batch("COMMIT")?;

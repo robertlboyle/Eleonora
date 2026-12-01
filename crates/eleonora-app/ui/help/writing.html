@@ -1,4 +1,4 @@
-<section id="new-message" data-title="Writing a new message" data-index="new message; compose; Ctrl+N; message window; To; Cc; Bcc; subject; recipients; address separators">
+<section id="new-message" data-title="Writing a new message" data-index="Tab key; indent; tab stops; new message; compose; Ctrl+N; message window; To; Cc; Bcc; subject; recipients; address separators">
 <h1>Writing a new message</h1>
 <p>Choose <span class="ui">Message ▸ New Message</span> (<kbd>Ctrl</kbd>+<kbd>N</kbd>) or <span class="ui">New</span> on the toolbar. A message window opens in the main window's look.</p>
 <ol>
@@ -11,25 +11,26 @@
 <p>The people in Bcc receive the message, but their addresses aren't in what's sent.</p>
 </section>
 
-<section id="reply-forward" data-title="Replying, forwarding, redirecting" data-index="reply; reply to all; forward; redirect; send again; quoting; Ctrl+R; Ctrl+Shift+R; forward as attachment; forward several; bottom posting; top posting; > quoting; classic quoting; Shift Reply; Ctrl Reply">
+<section id="reply-forward" data-title="Replying, forwarding, redirecting" data-index="reply; reply to all; duplicate recipients; same address twice; forward; redirect; send again; quoting; Ctrl+R; Ctrl+Shift+R; forward as attachment; forward several; bottom posting; top posting; > quoting; classic quoting; Shift Reply; Ctrl Reply">
 <h1>Replying, forwarding, redirecting</h1>
+<p><b>Each person gets a message once.</b> When you send any message, an address that appears more than once is kept only in its highest place: To before Cc, Cc before Bcc, and only the first time within one field (whatever its capitals or the name written with it). A field nothing was taken out of goes exactly as you typed it.</p>
 <table>
 <tr><th>Reply</th><td><kbd>Ctrl</kbd>+<kbd>R</kbd></td><td>To the sender (or the address they asked replies to go to), with the original quoted under "At 05:29 PM 12/31/1999, Ann Smith wrote:". The reply comes from the address the message was sent to.</td></tr>
-<tr><th>Reply to All</th><td><kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>R</kbd></td><td>To the sender and everyone else on the message except you; Cc stays Cc.</td></tr>
+<tr><th>Reply to All</th><td><kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>R</kbd></td><td>To the sender and everyone else on the message except you; Cc stays Cc. Anyone named twice gets it once (see below).</td></tr>
 <tr><th>Forward</th><td></td><td>"Fwd:" with the original and its attachments. Untick any attachment you don't want to send along. With several messages selected, each is attached whole to one message.</td></tr>
 <tr><th>Redirect</th><td></td><td>Sends the message on as it is, from you "by way of" the original sender; replies go to the original sender.</td></tr>
 <tr><th>Send Again</th><td></td><td>Opens the message again as a new message, ready to send: the same recipients (To, Cc, and Bcc), subject, text, and attachments, all of which you can change before sending. For a message that needs sending again, or one to send to someone else as it was. <b>Hold <kbd>Shift</kbd> or <kbd>Ctrl</kbd> while clicking Send Again</b> (the toolbar button or the right-click menu) to start it with no recipients, ready to send to other people as a new message. On the toolbar beside Forward, in the Message menu, the right-click menu on a message, Outlook look's <span class="ui">Resend This Message…</span>, Thunderbird look's <span class="ui">Edit as New Message…</span>, and Gmail and Yahoo looks' <span class="ui">Send again</span>.</td></tr>
 </table>
 <p>Once sent, the original is marked replied, forwarded, or redirected, on the server too (Outlook and your phone show it). Mail you answer in Outlook, on your phone, or in webmail is marked in Eleonora too: Microsoft 365 is asked about its newest messages every few minutes, an IMAP server about each folder it checks. (Gmail keeps no such mark.)</p>
 <h2 id="quoting">How replies quote the original</h2>
-<p><span class="ui">Settings ▸ Mail ▸ Replies</span> chooses one of two ways:</p>
+<p><span class="ui">Settings ▸ Writing ▸ Replies and quoting</span> chooses one of two ways:</p>
 <ul>
 <li><b>Write above the original</b> (the usual way): the original is quoted below, with a line down its side, and the cursor waits above it. Your signature goes between your words and the original.</li>
 <li><b>Classic Eudora</b>: the reply is plain text, with "&gt; " before each line of the original ("&gt;&gt; " for lines it had quoted already, long lines wrapped first), and you write <b>below</b> it (bottom posting). The cursor waits under the quote, and your signature goes at the end.</li>
 </ul>
 <p><b>Just this once the other way:</b> hold <kbd>Shift</kbd> or <kbd>Ctrl</kbd> while you click <b>Reply</b> or <b>Reply to All</b> (on the toolbar, in the right-click menu, or on the message). The keyboard shortcuts always use the way chosen in Settings.</p>
-<p>A classic reply is plain text. Switch it to HTML with the message window's <a href="#formatting">HTML / Plain Text</a> switch if you want to format it: the "&gt;" lines stay as they are.</p>
-<p>In <span class="ui">Settings ▸ General ▸ Look</span> you can map <kbd>Ctrl</kbd>+<kbd>R</kbd> to Reply to All, as classic Eudora allowed.</p>
+<p>As in classic Eudora 7.1, the "&gt;" lines are for a plain-text original: a reply to an <b>HTML</b> message quotes it with classic's gray excerpt bar down its side instead, formatting and all, and you still write below it. A classic reply to plain text is plain text; switch it to HTML with the message window's <a href="#formatting">HTML / Plain Text</a> switch if you want to format it: the "&gt;" lines stay as they are.</p>
+<p>In <span class="ui">Settings ▸ Appearance ▸ Look and theme</span> you can map <kbd>Ctrl</kbd>+<kbd>R</kbd> to Reply to All, as classic Eudora allowed.</p>
 <p>In the Gmail-style look, replies and forwards are written in the message's place rather than in a window.</p>
 </section>
 
@@ -51,7 +52,7 @@
 <p><b>Full names:</b> each person is suggested with their full name: the one they give themselves on mail they send, else the one used when writing to them. <b>An address you type on its own</b> (mreyes@reyeslaw.example) <b>gets the full name known for it</b> (Maria Reyes &lt;mreyes@reyeslaw.example&gt;) when you leave the field or send.</p>
 <p><b>Taking out a wrong or old address:</b> point at a suggestion and click <b>×</b> at its right (or highlight it with the arrows and press <kbd>Shift</kbd>+<kbd>Delete</kbd>). It isn't suggested again, from your mail, the Address Book, or the directory, and writing to it doesn't add it back, until you allow it again in the editor.</p>
 <h2>Settings and the editor</h2>
-<p><span class="ui">Settings ▸ General ▸ Address completion</span>:</p>
+<p><span class="ui">Settings ▸ Writing ▸ Address completion</span>:</p>
 <ul>
 <li><b>People you've written to</b> and <b>People who've written to you, even if you never replied</b> (off at first).</li>
 <li><b>Add people from mail of the last</b> 6 months, year, <b>2 years</b> (at first), 5 years, 10 years, or all your mail: how far back Eleonora reads your mail for people. People already in the list stay whatever you choose; a longer period adds the older ones at once.</li>
@@ -63,6 +64,7 @@
 
 <section id="formatting" data-title="Formatting, plain text, and pictures" data-index="HTML; plain text; mailing list; listserv; base64; character set; format; strikethrough; highlight; Ctrl+Shift+X; Ctrl+Shift+H; right-click formatting; remove formatting; HTML / Plain Text switch; lose formatting; bold; italic; link; list; paste picture; screenshot; inline image; priority">
 <h1>Formatting, plain text, and pictures</h1>
+<p><b>Tab while writing:</b> <kbd>Tab</kbd> in the text puts in spaces up to the next tab stop (every four characters), as classic Eudora did; in a bulleted or numbered list it indents the item, and <kbd>Shift</kbd>+<kbd>Tab</kbd> takes it back out. Elsewhere <kbd>Shift</kbd>+<kbd>Tab</kbd> moves from the text back to the fields above it, so the keyboard can always leave the text; <kbd>Ctrl</kbd>+<kbd>Tab</kbd> goes to the next window. A plain-text message sends the spaces as ordinary spaces.</p>
 <p>The <b>HTML / Plain Text</b> switch on the message window's toolbar chooses how the message is sent, any time before you send it. The half in use is filled in. With the keyboard, <kbd>Tab</kbd> to it and use the arrow keys.</p>
 <ul>
 <li><b>HTML</b>: formatted, with bold, italic, underline, strikethrough, highlight, lists, links, and pictures in the text. Each message goes with a plain-text copy for mail programs that show only text.</li>
@@ -77,6 +79,7 @@
 <tr><th>Strikethrough</th><td><kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>X</kbd></td></tr>
 <tr><th>Highlight</th><td><kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>H</kbd> (yellow; the same again takes it off)</td></tr>
 </table>
+<p><b>Font, size (in points), and color:</b> the Font and Size menus and the <b>A</b> button beside Link change the words chosen, or what you type next. The color button offers the usual colors, Automatic (the reader's own text color), and More Colors…. New messages start in the font, size, and color set in <span class="ui">Settings ▸ Font for new messages</span> (see <a href="#fonts">Fonts in messages</a>).</p>
 <p>Each button shows whether its formatting is on where the cursor is. <b>Right-click</b> in the text (or press <kbd>Shift</kbd>+<kbd>F10</kbd> or the Menu key) for Cut, Copy, Paste, <b>Paste as Plain Text</b> (<kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>V</kbd>: the words only, taking the formatting where the cursor is), every formatting above, Bulleted and Numbered List, Make Hyperlink…, Remove Formatting, Select All, and Check Spelling. In a plain-text message the formatting items are grayed, with <b>Switch to HTML to format…</b> below them.</p>
 <p><b>Switching to plain text loses the formatting, so Eleonora warns first.</b> It lists exactly what would go (bold, italic, or underlined text; fonts, sizes, and colors; lists; tables; pictures in the text; clickable links) and lets you keep HTML. Quoted parts become "&gt; " lines, and each link's address is kept in the text after its words. Switching back to HTML doesn't bring the lost formatting back. A message with nothing but words switches without asking.</p>
 <p>A reply to a plain-text message starts as plain text, as does a reply quoted <a href="#reply-forward">classic Eudora's way</a>.</p>
@@ -84,7 +87,15 @@
 <p><b>Priority</b> marks the message highest to lowest for the people who receive it.</p>
 </section>
 
-<section id="attaching" data-title="Attaching files" data-index="attach; attach file; Ctrl+H; drag and drop; attachment size; recent files; Browse">
+<section id="fonts" data-title="Fonts in messages" data-index="font; fonts; font size; size; text color; colour; color; default font; Font for new messages; typeface; Arial; Calibri; Verdana; Tahoma; Trebuchet MS; Georgia; Times New Roman; Garamond; Courier New; embedded fonts; reader doesn't have the font">
+<h1>Fonts in messages</h1>
+<p>In an HTML message, the toolbar's font and size menus (each font shown in itself) and its color button change the words you choose, or what you type next. Arial, Calibri, Verdana, Tahoma, and Trebuchet MS are all plain sans-serif fonts and look much alike; Georgia, Times New Roman, and Garamond are serif fonts, and Courier New is typewriter-like. <span class="ui">Settings ▸ Font for new messages</span> sets what every new message, reply, and forward starts in: a font, a size, and, if you like, a color. A change there reaches message windows already open, and the setting follows you to your other computers with settings sync.</p>
+<p><b>Fonts aren't sent with a message.</b> The person reading it sees your font only if their computer or phone has it; otherwise their mail program uses the next font Eleonora names after it (Calibri, then Arial, then any plain font of that kind). So Eleonora offers only fonts nearly every Windows computer, Mac, phone, and webmail has: Arial, Calibri, Verdana, Tahoma, Trebuchet MS, Georgia, Times New Roman, Garamond, and Courier New. <b>Default</b> leaves the font to the reader's own mail program.</p>
+<p>Sizes are in points (8 to 48), as Outlook and Word have them. <b>Default</b> in Settings leaves the size to the reader's own mail program.</p>
+<p>Plain-text messages have no fonts, sizes, or colors: the reader's mail program shows them in its own font.</p>
+</section>
+
+<section id="attaching"data-title="Attaching files" data-index="attach; attach file; Ctrl+H; drag and drop; attachment size; recent files; Browse">
 <h1>Attaching files</h1>
 <p>Click <b>Attach</b> in the message window, or choose <span class="ui">Message ▸ Attach File…</span> (<kbd>Ctrl</kbd>+<kbd>H</kbd>). A list opens of the <b>files you used most recently on this computer</b> (up to 20, newest first, each with its folder, size, and when it was used): click one to attach it. <kbd>Ctrl</kbd> or <kbd>Shift</kbd> + click attaches it and keeps the list open, for attaching several. <b>Browse…</b> at the bottom opens the usual window for any other file. The arrow keys move in the list, <kbd>Enter</kbd> attaches, and <kbd>Esc</kbd> closes it.</p>
 <p>The list is the one your computer already keeps: on Windows, the Recent files Explorer and your programs record; on the Mac, the files Spotlight has seen you use in the last 30 days (the Finder's Recents); on Linux, the recently used list most programs keep. Folders, programs, and files that are gone are left out. Eleonora reads it only when you click Attach, and it never leaves your computer.</p>
@@ -93,21 +104,70 @@
 
 <section id="signatures" data-title="Signatures" data-index="signature; signatures; Tools Signatures; default signature">
 <h1>Signatures</h1>
-<p><span class="ui">Tools ▸ Signatures…</span> keeps as many named signatures as you like, with formatting. Choose which one each From address starts with, and one for any other address.</p>
+<p><span class="ui">Tools ▸ Signatures…</span> keeps as many named signatures as you like, with formatting. Choose which one each From address starts with (or No signature), and one for any other address. On the Signatures page in Settings, Settings’ <span class="ui">Save</span> saves them with everything else; opened from the Tools menu, the window has its own <span class="ui">Save</span>. Canceling (or Esc) after a change asks first: <span class="ui">Save Changes</span>, <span class="ui">Don’t Save</span>, or <span class="ui">Keep Editing</span>.</p>
 <p>A new message ends with the signature; a reply or forward has it right under where you type, above the original. Changing From swaps the signature, unless you edited it. The message window's <b>Signature</b> menu picks another or none. Signatures travel to your other computers with <a href="#sync">sync</a>.</p>
 </section>
 
-<section id="spelling" data-title="Checking spelling" data-index="spelling; spell check; Ctrl+6; Add to Dictionary; dictionary; spelling language; language for spelling; check spelling in another language">
+<section id="spelling" data-title="Checking spelling" data-index="spelling; spell check; turn off spell checking; no red wavy lines; underline misspelled words; right-click a misspelled word; spelling suggestions; red wavy line; Ctrl+6; Add to Dictionary; Ignore Once; Ignore Always; Change Always; autocorrect; fix as you type; typos; your dictionary; custom dictionary; uignore.tlx; dictionary; spelling language; language for spelling; check spelling in another language">
 <h1>Checking spelling</h1>
-<p><span class="ui">Edit ▸ Check Spelling</span> (<kbd>Ctrl</kbd>+<kbd>6</kbd>) or the <b>Spelling</b> button checks the message with your computer's own spell checker. For each word: <b>Change</b>, <b>Ignore</b>, <b>Ignore All</b>, or <b>Add</b> (to your computer's dictionary, which other programs share). The quoted original and the signature are skipped.</p>
+<p><b>Right-click a misspelled word</b> (the red wavy line) to fix just that word: the spell checker's suggestions come first in the menu (click one to put it in place of the word; <kbd>Ctrl</kbd>+<kbd>Z</kbd> takes it back), then <b>Ignore</b> (for this message) and <b>Add to Dictionary</b>, then the usual menu. Check Spelling below goes through the whole message.</p>
+<p><span class="ui">Edit ▸ Check Spelling</span> (<kbd>Ctrl</kbd>+<kbd>6</kbd>) or the <b>Spelling</b> button checks the message with your computer's own spell checker. For each word: <b>Change</b>; <b>Change Always</b> (change it, and change this word the same way from now on); <b>Ignore Once</b> (skip it here); <b>Ignore All</b> (skip it everywhere in this message); <b>Ignore Always</b> (never flag it again, in any message, in any capitals); or <b>Add to Dictionary</b> (it's right as spelled here: "Eleonora" is then right as "ELEONORA" too, but "eleonora" is still flagged). The quoted original and the signature are skipped.</p>
+<p>Check Spelling first changes every word on your <b>Always change</b> list by itself, and says how many it changed.</p>
+<p><b>No red wavy lines.</b> If underlining as you type is only a nuisance, turn off <span class="ui">Settings ▸ Writing ▸ Spelling ▸ Underline misspelled words as you type</span>. Nothing is marked while you write, and Check Spelling still checks a message whenever you ask.</p>
+<p><b>Fix spelling as you type.</b> With <span class="ui">Settings ▸ Writing ▸ Spelling ▸ Fix spelling as you type</span> on, a word on your Always change list is changed the moment you type the space or punctuation after it ("teh " becomes "the "); <kbd>Ctrl</kbd>+<kbd>Z</kbd> takes it back. Capitals follow what you typed: "Teh" becomes "The". It's on at first, except in the Classic Eudora look, where classic Eudora's way was Check Spelling only.</p>
+<p><b>Your dictionary.</b> The words you add, those you always ignore, and your Always change pairs are kept in your library, so they go to your other computers with your settings and into your backups. <span class="ui">Settings ▸ Writing ▸ Spelling ▸ Your Dictionary…</span> lists all three, one a line, to change, add, or remove (a change is written "teh → the"; Save keeps them). An added word also goes into your computer's own dictionary, so the red wavy line under it goes too. <b>Bring In Classic Eudora's Dictionary…</b> there takes the words you added in classic Eudora (its <code>uignore.tlx</code>, beside eudora.ini) and your change pairs (<code>UCHANGE.TLX</code>), and offers classic's own list of about 350 common typos (<code>AUTOCORR.TLX</code>) as Always change pairs too. Import from Classic Eudora offers the same as ticks.</p>
 <h2>The language</h2>
-<p>The message is checked in your computer's own spelling language: on Windows, Windows' display language; on the Mac, the one chosen in <span class="ui">System Settings ▸ Keyboard ▸ Text Input ▸ Edit… ▸ Spelling</span>. To check in another language your computer has installed, choose it in the <b>Language</b> list at the top of the Check Spelling window, which checks the message again in it, or in <span class="ui">Settings ▸ Mail ▸ Spelling</span>. Eleonora keeps that choice for the next message, on this computer only; <b>Default</b> goes back to the computer's own language. The list shows only languages your computer can check: on Windows, add one under <span class="ui">Settings ▸ Time &amp; language ▸ Language &amp; region</span> (with its basic typing); on the Mac, the languages for spelling come with macOS.</p>
+<p>The message is checked in your computer's own spelling language: on Windows, Windows' display language; on the Mac, the one chosen in <span class="ui">System Settings ▸ Keyboard ▸ Text Input ▸ Edit… ▸ Spelling</span>. To check in another language your computer has installed, choose it in the <b>Language</b> list at the top of the Check Spelling window, which checks the message again in it, or in <span class="ui">Settings ▸ Writing ▸ Spelling</span>. Eleonora keeps that choice for the next message, on this computer only; <b>Default</b> goes back to the computer's own language. The list shows only languages your computer can check: on Windows, add one under <span class="ui">Settings ▸ Time &amp; language ▸ Language &amp; region</span> (with its basic typing); on the Mac, the languages for spelling come with macOS.</p>
 <p>Eleonora always checks in one language and never lets the computer guess it: on a Mac with many typing languages listed, a guess could take misspelled English words for another language and find nothing.</p>
 </section>
 
 <section id="dictation" data-title="Dictation" data-index="dictation; voice typing; microphone; speak">
 <h1>Dictation</h1>
 <p>The 🎤 button in the message window starts your computer's voice typing where the cursor is: on Windows, Windows' voice typing; on the Mac, the Mac's dictation. Speak, and the words appear in the message.</p>
+</section>
+
+<section id="draft-with-ai" data-title="Draft with AI" data-index="Draft with AI; AI; artificial intelligence; write a reply with AI; model; ChatGPT; OpenAI; Claude; Anthropic; Grok; xAI; Llama; Meta; Gemini; Ollama; LM Studio; local model; AI mark; ai:yes">
+<h1>Draft with AI</h1>
+<p>When you reply, <b>✨ Draft with AI</b> in the message window has an AI model write a start of the reply (the button shows once a model is set up in <span class="ui">Settings ▸ AI models and agents</span>), for you to change as you like before you send it. Type what it should say if you like ("yes, Thursday at 2 works", "decline politely"), then <b>Write</b> (or <kbd>Enter</kbd>). Leave the box empty and it answers the message as best it can.</p>
+<ul>
+<li><b>What it reads:</b> the message you're answering, and up to five of your own earlier messages to that person (your words only, quoted text left out), so it writes the way you do with them.</li>
+<li><b>Where the words go:</b> where your cursor is in the message (at first, above the quoted original). <span class="ui">Edit ▸ Undo</span> takes them back.</li>
+<li><b>What it never does:</b> send anything. It doesn't make up facts, prices, dates, or promises either: where it doesn't know, it leaves a short note in [square brackets] for you to fill in. Read what it wrote before you send.</li>
+<li><b>The model:</b> the first one in <span class="ui">Settings ▸ AI models and agents</span>, which you add: any OpenAI-compatible service (OpenAI, xAI's Grok, Meta's Llama API, Google Gemini, Mistral, Groq, OpenRouter), a model on this computer (Ollama, LM Studio, llama.cpp), or Anthropic's Claude. Choose one under <b>Start from</b>, paste its key, and <b>Add Model</b>; <b>Test</b> checks that it answers. Where to get a key: <a href="#ai-keys">Setting up an AI model</a>. Its key is kept in this computer's credential store, never in your library, backups, or the log.</li>
+<li><b>Your mail and other companies:</b> a model on another company's computers asks you the first time, saying exactly what will be sent to it; nothing goes until you allow it. A model on this computer sends nothing anywhere. Every request is in the log (<span class="ui">Settings ▸ Programs and plugins ▸ Show the log…</span>): which model, which messages, how much.</li>
+<li><b>The AI mark:</b> a message written this way is marked as written by AI, with the model and when, and whether you changed its words. Only you see the mark: nothing in the message you send says so. See <a href="#ai-mark">The AI mark</a>.</li>
+</ul>
+</section>
+
+<section id="ai-keys" data-title="Setting up an AI model (getting a key)" data-index="AI key; API key; key; set up AI; AI model setup; Anthropic Console; OpenAI platform; xAI console; Google AI Studio; Gemini key; Mistral; Groq; OpenRouter; Meta Llama API; Ollama; LM Studio; local model; billing; how much does AI cost">
+<h1>Setting up an AI model (getting a key)</h1>
+<p>Draft with AI and other AI features use a model you choose. Eleonora has no key of its own: the key comes from the company whose model you use, and their charges for using it go to your account there. A model on your own computer needs no key, and nothing leaves your computer.</p>
+<h2>1. Make a key on the company's website</h2>
+<p>Sign in (or make an account) on its site for developers, open its API keys page, and make a new key. <b>Copy it when it's shown</b>: most sites show it only once.</p>
+<table>
+<tr><th>Model</th><th>Where to make a key</th></tr>
+<tr><td>Anthropic (Claude)</td><td><code>console.anthropic.com</code> ▸ API Keys</td></tr>
+<tr><td>OpenAI (GPT)</td><td><code>platform.openai.com/api-keys</code></td></tr>
+<tr><td>xAI (Grok)</td><td><code>console.x.ai</code> ▸ API Keys</td></tr>
+<tr><td>Google Gemini</td><td><code>aistudio.google.com/apikey</code></td></tr>
+<tr><td>Mistral</td><td><code>console.mistral.ai</code> ▸ API Keys</td></tr>
+<tr><td>Groq</td><td><code>console.groq.com/keys</code></td></tr>
+<tr><td>OpenRouter (many companies' models with one key)</td><td><code>openrouter.ai/keys</code></td></tr>
+<tr><td>Meta (Llama API)</td><td><code>llama.developer.meta.com</code></td></tr>
+<tr><td>Ollama or LM Studio, on your computer</td><td>No key: install the program, download a model in it, and leave it running</td></tr>
+</table>
+<p><b>A chat subscription isn't the same as a key.</b> A Claude Pro or Max plan, or ChatGPT Plus, doesn't include use by other programs: these developer sites bill separately, by how much you use. Writing one reply costs from a fraction of a cent to a few cents, depending on the model. Most sites need a payment method or prepaid credit before a key works.</p>
+<h2>2. Add the model in Eleonora</h2>
+<ol>
+<li>Open <span class="ui">Settings ▸ AI models and agents</span>.</li>
+<li>Under <b>Start from</b>, choose the company: the name, kind, address, and a model fill in. Change the model if you want another of theirs (the name they give it, such as <code>claude-opus-5-5</code> or <code>gpt-5</code>).</li>
+<li>Paste the key into <b>Key</b>, and choose <b>Add Model</b>. A model on another company's computers can't be added without its key.</li>
+<li>Choose <b>Test</b> in its row: it says how quickly the model answered, and what it said, or why it didn't answer (a mistyped key, no credit on the account, a model name it doesn't know).</li>
+</ol>
+<p>To add or change a key later, choose <b>Edit</b> in the model's row, paste the key, and <b>Save Changes</b> (leaving the key box empty keeps the key already kept). The first model in the list is the one Draft with AI uses; <b>Use This One</b> moves another to the top.</p>
+<h2>Where the key is kept</h2>
+<p>In this computer's own credential store (Windows Credential Manager, the Mac's Keychain), like your mail passwords: never in your library, a backup, the log, or anything sent. Each computer that uses a model needs its key added there. <b>Remove</b> deletes the model and its key from this computer; to stop the key working everywhere, delete it on the company's website too.</p>
+<p class="see">Using it: <a href="#draft-with-ai">Draft with AI</a>. What it's sent, and the AI mark: <a href="#ai-mark">The AI mark</a>.</p>
 </section>
 
 <section id="drafts" data-title="Drafts and autosave" data-index="draft; drafts; save draft; Ctrl+S; autosave; crash; Don't save; Drafts folder; Continue Writing; drafts on the server; drafts on the phone">
@@ -121,7 +181,8 @@
 <li><span class="ui">File ▸ Drafts…</span> lists the drafts saved on this computer; open one to carry on, or delete it (its copy on the server goes too).</li>
 <li>A message in an account's Drafts folder, whether saved by Eleonora, Outlook, Gmail, or your phone, shows <b>A draft, not sent yet</b> with <span class="ui">Continue Writing</span>. It opens the draft as written; saving it replaces the copy on the server, and sending it removes it from Drafts there.</li>
 </ul>
-<p>Closing a message asks whether to keep it as a draft; <b>Don't save</b> removes the autosaved copy too (a draft opened from the server's Drafts folder stays there).</p>
+<p>Closing a message asks whether to keep it as a draft; <b>Don't save</b> removes the autosaved copy too (a draft opened from the server's Drafts folder stays there). It asks however the message is closed: its Close button, <kbd>Ctrl</kbd>+<kbd>F4</kbd>, or its window's own ×. Closing Eleonora asks the same about every message you're writing that has unsaved changes (<b>Save Drafts and Close</b>, <b>Close Without Saving</b>, or <b>Keep Eleonora Open</b>), so nothing you've written is lost without your say.</p>
+<p>When Eleonora is closed to install an update (<b>Restart Now</b>, or Setup run while it's open), it doesn't ask: every message you're writing is saved as a draft on this computer first, and when Eleonora starts again those messages open again, where you left them.</p>
 </section>
 
 <section id="send-later" data-title="Send Later and the Out mailbox" data-index="send later; queue; queuing; scheduled send; Out mailbox; outbox; Send Queued Messages; Ctrl+T; Ctrl+0">
@@ -129,6 +190,22 @@
 <p>In the message window choose <span class="ui">Send Later…</span> (<span class="ui">Message ▸ Change ▸ Queuing…</span> in Classic mode) and pick a date and time, or <b>In an hour</b> or <b>Tomorrow 8 AM</b>. The message waits in the <b>Out</b> mailbox and is sent by itself when its time comes, while Eleonora is open. If Eleonora was closed at that time, it goes as soon as Eleonora starts.</p>
 <p><span class="ui">Mailbox ▸ Out</span> (<kbd>Ctrl</kbd>+<kbd>0</kbd>) lists what waits: <b>Change</b> makes it a draft again; <b>Send now</b> sends it. <span class="ui">File ▸ Send Queued Messages</span> (<kbd>Ctrl</kbd>+<kbd>T</kbd>) sends everything waiting.</p>
 <p>A message is never sent twice: if sending was cut off partway, Eleonora says so and leaves it for you to check.</p>
+<p>While anything waits, <b>Out</b> shows at the top of the sidebar with how many; a click opens it. With one set of mailboxes for every account (<a href="#mailboxes-mode">Mailboxes mode</a>), what waits is listed in the Mailboxes tree's <b>Out</b> instead, above the mail you sent, as in classic Eudora.</p>
+<h2>When a message can't be sent</h2>
+<p>Eleonora never lets a message fail quietly:</p>
+<ul>
+<li><b>A problem in the message itself</b> (an address that isn't one, no From): <b>Send</b> says so in a window of its own and leaves the message open to correct.</li>
+<li><b>Refused by the server later:</b> a window says why, and the message opens again as a draft, ready to correct and Send again. <b>Out</b> in the sidebar turns red meanwhile.</li>
+<li><b>No connection:</b> a window says it's waiting; it goes by itself once the connection is back, or <b>Change It</b> opens it to change.</li>
+</ul>
+<p>Names written last name first, as Outlook writes them (<code>Smith, Ann &lt;ann@example.com&gt;</code>), are one person, comma and all.</p>
+<h2>Mail you sent somewhere else</h2>
+<p>Out holds only messages still waiting to be sent, so mail you sent from webmail, a phone, or another program never belongs there: it belongs in the account's <b>Sent</b> folder, and Eleonora brings it there by itself where the server keeps it.</p>
+<ul>
+<li><b>Microsoft 365, Outlook.com, and Gmail</b>: the server's Sent folder comes in with everything else.</li>
+<li><b>IMAP</b>: webmail and phones put what they send in the server's Sent folder (Sent, Sent Items, or Sent Messages), and Eleonora downloads it like any other folder, into the account's Sent. If it isn't coming in, check the account's <span class="ui">Download</span> choice in <span class="ui">Settings ▸ Accounts ▸ Change…</span> includes Sent (<a href="#add-imap">more</a>), and that your webmail is set to keep a copy of sent mail.</li>
+<li><b>POP3</b>: POP3 reads only the server's Inbox, so mail sent from webmail can't come in that way. Switch the account to IMAP (<a href="#switch-protocol">how</a>) if your provider offers it, or Bcc yourself when sending from webmail. Mail sent from Eleonora itself is always kept in the account's Sent folder here.</li>
+</ul>
 </section>
 
 <section id="printing" data-title="Printing" data-index="print; Ctrl+P">

@@ -135,19 +135,26 @@ pub fn discover_with(paths: &[PathBuf], progress: &dyn crate::Progress) -> Resul
             continue;
         }
         let mut entries: Vec<PathBuf> = Vec::new();
+        let mut folders = 0u64;
         for e in walkdir::WalkDir::new(path).sort_by_file_name().into_iter().filter_map(|e| e.ok()) {
-            if e.file_type().is_file() {
+            if e.file_type().is_dir() {
+                folders += 1;
+                if folders % 20 == 0 {
+                    progress.report(0, 0, &format!("Looking through {}: {} folders and {} files so far", path.display(), folders, entries.len()));
+                }
+            } else if e.file_type().is_file() {
                 entries.push(e.into_path());
-                if entries.len() % 500 == 0 {
-                    progress.report(0, 0, &format!("Looking through {}: {} files found so far", path.display(), entries.len()));
+                if entries.len() % 200 == 0 {
+                    progress.report(0, 0, &format!("Looking through {}: {} folders and {} files so far", path.display(), folders, entries.len()));
                 }
             }
         }
         entries.sort();
         let total = entries.len() as u64;
         for (n, file) in entries.into_iter().enumerate() {
-            if n % 50 == 0 {
-                progress.report(n as u64, total, &format!("Looking for mailboxes: file {} of {} in {}", n + 1, total, path.display()));
+            if n % 20 == 0 {
+                let found = sources.iter().filter(|s| s.kind == SourceKind::Mbox).count();
+                progress.report(n as u64, total, &format!("Looking for mailboxes: file {} of {}, {} mailboxes found so far", n + 1, total, found));
             }
             let relative = file.strip_prefix(path).unwrap_or(&file);
             let dirs: Vec<String> = relative

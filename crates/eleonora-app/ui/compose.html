@@ -13,8 +13,10 @@
   <link rel="stylesheet" href="lookout-new.css">
   <link rel="stylesheet" href="gmail.css">
   <link rel="stylesheet" href="yahoo.css">
+  <link rel="stylesheet" href="mac-mail.css">
   <link rel="stylesheet" href="compose.css">
   <script src="icons/set.js"></script>
+  <script src="l10n.js"></script>
 </head>
 <body class="skin-eudora compose">
   <header id="c-bar" role="toolbar" aria-label="Message commands">
@@ -36,6 +38,10 @@
     <button id="c-highlight" aria-label="Highlight" aria-pressed="false" title="Highlight (Ctrl+Shift+H)"><span class="c-hl-mark">H</span></button>
     <button data-cmd="insertUnorderedList" title="Bulleted list">• List</button>
     <button id="c-link" title="Make Hyperlink">Link</button>
+    <button id="c-font" class="c-menu" aria-label="Font" aria-haspopup="true" aria-expanded="false" title="Font (Settings ▸ Font for new messages sets the one new messages start in)"><span class="c-menu-label">Default</span> ▾</button>
+    <button id="c-size" class="c-menu" aria-label="Size in points" aria-haspopup="true" aria-expanded="false" title="Size, in points"><span class="c-menu-label">12</span> ▾</button>
+    <button id="c-color" aria-label="Text color" aria-haspopup="true" aria-expanded="false" title="Text color"><span class="c-color-mark">A</span></button>
+    <div id="c-colors" class="c-colors" role="menu" aria-label="Text color" hidden></div>
     <span id="c-format" class="c-toggle" role="radiogroup" aria-label="Format" title="Format: HTML (bold, links, lists, pictures in the text) or plain text (words only)">
       <button type="button" role="radio" data-format="html" aria-checked="true">HTML</button><button type="button" role="radio" data-format="plain" aria-checked="false">Plain Text</button>
     </span>
@@ -48,6 +54,8 @@
     </select>
     <select id="c-signature" aria-label="Signature" title="Signature (Tools ▸ Signatures)"><option value="">No signature</option></select>
     <button id="c-spell" title="Check Spelling (Ctrl+6)">Spelling</button>
+    <button id="c-ai" hidden title="Draft with AI: the model you chose in Settings ▸ AI models and agents writes a start of the reply where the cursor is, from the message and your earlier messages to this person; you change it as you like before sending">✨ Draft with AI</button>
+    <span id="c-ai-box" class="c-later" hidden><input id="c-ai-say" type="text" aria-label="What the reply should say (optional)" placeholder="What should it say? (optional)" spellcheck="true"><button id="c-ai-go" class="primary">Write</button></span>
     <button id="c-dictate" aria-label="Dictate" title="Dictate: talk and it types where the cursor is (the system's voice typing, Windows+H)">🎤</button>
     <span id="c-status" role="status" aria-live="polite"></span>
     <button id="c-popout" title="Pop out: in a window of its own" hidden>⇱ Pop out</button>
@@ -71,9 +79,11 @@
     <select id="c-spell-list" aria-label="Suggestions" size="6"></select>
     <div class="p-buttons">
       <button id="c-spell-change">Change</button>
-      <button id="c-spell-ignore">Ignore</button>
-      <button id="c-spell-ignore-all">Ignore All</button>
-      <button id="c-spell-add" title="Add to your dictionary (Windows', shared with your other programs)">Add to Dictionary</button>
+      <button id="c-spell-change-always" title="Change it, and change this word the same way from now on (Settings ▸ Writing ▸ Spelling ▸ Your Dictionary lists the changes)">Change Always</button>
+      <button id="c-spell-ignore" title="Skip it here only">Ignore Once</button>
+      <button id="c-spell-ignore-all" title="Skip it everywhere in this message">Ignore All</button>
+      <button id="c-spell-ignore-always" title="Never flag it again, in any message, in any capitals (kept in your dictionary: Settings ▸ Writing ▸ Spelling)">Ignore Always</button>
+      <button id="c-spell-add" title="Add it to your dictionary as it's spelled here (Settings ▸ Writing ▸ Spelling lists and edits it)">Add to Dictionary</button>
       <button id="c-spell-done">Done</button>
     </div>
   </dialog>
@@ -83,6 +93,7 @@
   <script src="find.js"></script>
   <div id="c-menu" class="popup-menu" role="menu" aria-label="Text" hidden></div>
   <div id="c-attach-menu" class="popup-menu attach-menu" role="menu" aria-label="Attach a file" hidden></div>
+  <script src="fonts.js"></script>
   <script src="compose.js"></script>
 </body>
 </html>

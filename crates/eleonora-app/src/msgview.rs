@@ -123,7 +123,9 @@ pub fn run(context: tauri::Context<tauri::Wry>, path: PathBuf) {
         });
     }
     let title = format!("{} – Eleonora", path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default());
+    crate::i18n::load();
     tauri::Builder::default()
+        .plugin(tauri::plugin::Builder::<tauri::Wry, ()>::new("eleonora-l10n").js_init_script(crate::i18n::script()).build())
         .manage(Viewer { job, started })
         .invoke_handler(tauri::generate_handler![
             msgview_message,

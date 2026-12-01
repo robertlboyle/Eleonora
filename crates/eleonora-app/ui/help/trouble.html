@@ -17,6 +17,17 @@
 <p>If an older Eudora is still on this computer and runs after Eleonora has moved the folder, it makes a new <b>Eudora</b> folder of its own. Eleonora tidies that up each time it starts, and always keeps using its own library: anything the old Eudora left there moves into Eleonora's folder, and the old folder goes. If the old Eudora made a library with mail or accounts in it, nothing is deleted: it's kept inside Eleonora's folder as <b>Library from Eudora</b> with the date and time, and listed in <code>libraries-from-eudora.txt</code> beside it. To look at it, start Eleonora with that folder named; delete it once you no longer need it. An empty one is simply removed. Uninstalling the older Eudora stops it happening again.</p>
 </section>
 
+<section id="trouble-edge-keys" data-title="A Browser Task Manager or developer tools window appeared" data-index="Browser Task Manager; Shift+Esc; F12; developer tools; DevTools; WebView2; Edge shortcuts; End task; Diagnostics">
+<h1>A Browser Task Manager or developer tools window appeared</h1>
+<p>Eleonora's windows are drawn by Microsoft Edge WebView2, which has shortcuts of its own: <kbd>Shift</kbd>+<kbd>Esc</kbd> opens its Browser Task Manager, <kbd>F12</kbd> its developer tools, <kbd>F5</kbd> reloads a window. Eleonora turns them off, so they can't pop up by accident. If one appears anyway, close it with its ×; never press <b>End task</b> there (the window goes blank until Eleonora starts again).</p>
+<p>For troubleshooting, when asked to, <span class="ui">Settings ▸ Advanced ▸ Diagnostics ▸ Edge's own shortcuts in Eleonora's windows</span> turns them back on, at once, in every window (this computer only; Windows only). Eleonora's own keys work either way.</p>
+</section>
+
+<section id="trouble-frozen" data-title="The window stops responding" data-index="frozen; not responding; hangs; unresponsive; locked up; freezes; end task; Task Manager; main-thread.log">
+<h1>The window stops responding</h1>
+<p>If Eleonora's window ever stops answering clicks and keys (sometimes holding up other windows too) while its status bar still changes, end it in Task Manager (<kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>Esc</kbd>, then <span class="ui">End task</span>) and start it again: your mail and settings are safe, and messages being written are kept as drafts every few seconds.</p>
+<p>Eleonora keeps a note of it: when its window doesn't answer for 10 seconds, it writes what it was doing, and the few things it did before, to <b>main-thread.log</b> in its own folder (on Windows, <span class="ui">%LOCALAPPDATA%\Eleonora</span>; on the Mac, <span class="ui">~/Library/Application Support/Eleonora</span>). Nothing is sent anywhere. Please send that file to <a href="mailto:software@planet.net">software@planet.net</a> with a word about what you were doing; it shows where to fix it.</p>
+</section>
 <section id="trouble-no-mail"data-title="New mail isn't arriving" data-index="no new mail; mail not arriving; download stopped; waiting for the network; not checking; stuck">
 <h1>New mail isn't arriving</h1>
 <ol>
@@ -25,9 +36,22 @@
 <li>Choose <span class="ui">File ▸ Check Mail</span> (<kbd>Ctrl</kbd>+<kbd>M</kbd>).</li>
 <li>Is the account checked rarely? See <span class="ui">Check every</span> in the Accounts settings.</li>
 <li>Was the mail sorted out of the Inbox? Look in <b>Other Recent Mail</b>, and use <span class="ui">Special ▸ Why? (Spam Filter)</span> on it.</li>
-<li>"Still working… (a long step)" means the download is busy with something large; it's not stuck. "Stopped" means it stopped unexpectedly; Eleonora starts it again by itself.</li>
+<li>"Still working… (a long step)" means the download is busy with something large; it's not stuck. Between checks, while it keeps the library up (sorting into Views, making header search ready), it says "Up to date" with the time of the next check. "Stopped" means it stopped unexpectedly; Eleonora starts it again by itself.</li>
 <li>For a Microsoft or Google account that says it needs signing in, choose <span class="ui">Sign in to Microsoft 365 again…</span> or add the Google account again.</li>
 </ol>
+</section>
+
+<section id="trouble-account-check" data-title="An account can't be checked" data-index="can't check account; account not updating; account error; sign-in failed; password refused; Microsoft sign-in expired; Google sign-in ended; server can't be reached; Ignore Until It Works; offline; Work Offline; red account">
+<h1>An account can't be checked</h1>
+<p>Eleonora never lets an account stop updating without telling you. Each time it checks an account for new mail and can't (the password or sign-in is refused, a Microsoft or Google sign-in has run out, the server can't be reached, or anything else goes wrong), a window says which account, since when, and what the server answered. Several accounts failing together are said in one window. The account's name turns red in the sidebar while it fails, and its tooltip says why.</p>
+<p>The window comes back at every check (every 5 minutes at first: <span class="ui">Settings ▸ Accounts ▸ Check every</span>) until the account works again. Its buttons:</p>
+<ul>
+<li><b>Fix It</b>: for Microsoft 365, Outlook.com, or Gmail, signs in again in your browser; for IMAP and POP3, opens the account's settings, where you can type the password again or choose <span class="ui">Troubleshoot Receiving…</span> to try the usual settings (see <a href="#trouble-receiving">Mail doesn't come in</a>).</li>
+<li><b>Ignore Until It Works</b>: stops the window for that account (it stays red in the sidebar). Once the account works again, Eleonora forgets you said this, so the next time it fails you're told again.</li>
+<li><b>OK</b>: closes the window; you're told again at the next check.</li>
+</ul>
+<p><b>Offline:</b> when you're working offline (<span class="ui">File ▸ Work Offline</span>), or this computer has no connection so no account's server can be reached, there's no window: the status bar says mail can't be checked while offline, and Eleonora checks again by itself once the connection is back. One account whose server can't be reached while the others work is said in the window, as the server may be down or its name or port wrong.</p>
+<p>Programs and scripts can read the same thing: <code>v1.accounts.health</code> in the <a href="#api">local API</a>.</p>
 </section>
 
 <section id="trouble-signin" data-title="Sign-in and password problems" data-index="sign in failed; password rejected; app password; authentication failed; consent; administrator approval; Keychain asks; IMAP login">
@@ -52,6 +76,22 @@
 <li><b>Old servers</b> without the UIDL command are read too: Eleonora tells their messages apart by their headers.</li>
 <li><b>Mail on two computers</b>: POP3 keeps nothing on the server about what you've read or filed. To read the same account on several computers or a phone, IMAP is better.</li>
 </ul>
+<p>To try every port, kind of encryption, and user name for you, use <a href="#trouble-receiving">Troubleshoot Receiving</a>.</p>
+</section>
+
+<section id="trouble-receiving" data-title="Mail doesn't come in (IMAP and POP3 accounts)" data-index="Troubleshoot Receiving; incoming-test; IMAP not working; POP3 not working; can't connect to the mail server; incoming server; port 993; port 143; port 995; port 110; IMAP port; POP3 port; SSL/TLS or STARTTLS; STLS; older encryption; Compatible encryption; certificate name mismatch; certificate for another name; expired certificate; self-signed certificate; refused the user name or password; LOGINDISABLED; POP3 server not IMAP; IMAP server not POP3">
+<h1>Mail doesn't come in (IMAP and POP3 accounts)</h1>
+<p>Microsoft 365, Outlook.com, and Gmail accounts sign in through their own pages and never need this. When an IMAP or POP3 account can't reach or sign in to its incoming server, Eleonora can try the usual ways for you, as it does for sending (<a href="#trouble-smtp">Troubleshoot Sending</a>). Open <span class="ui">Settings ▸ Accounts</span>, choose <span class="ui">Change…</span> beside the account, and choose <span class="ui">Troubleshoot Receiving…</span> (save any changes first: it works from the saved settings and the passwords saved on this computer), then <span class="ui">Start</span>. In order, Eleonora tries:</p>
+<ol>
+<li><b>Each port</b>: the one saved, then IMAP's 993 with SSL/TLS and 143 with STARTTLS (POP3: 995 with SSL/TLS and 110 with STARTTLS). For each it says whether it answered, the encryption agreed, and which sign-ins it offers. A port that turns out to be the other protocol's (a POP3 server on an IMAP account's port, or the other way round) is said plainly. When a port's usual encryption fails, it's tried in its other kind of encryption (SSL/TLS or STARTTLS), then with older encryption one level at a time from the account's own <span class="ui">Encryption</span> setting, and under the name the server's certificate is made out to (shared hosting), the certificate checked in full. An expired, untrusted, or revoked certificate is never accepted.</li>
+<li><b>Signing in</b> on each port that answered, exactly as checking mail does: the user name saved, the full address, and the part before the @, with the passwords saved on this computer (the incoming one, then the one for sending, if you gave one). Once in, it reads how many messages the Inbox holds.</li>
+</ol>
+<p><b>Nothing on the server is changed</b>: no message is opened, marked, moved, or deleted (IMAP's Inbox is opened read-only; POP3 only counts). Your password is never shown, written to a log, or sent unencrypted. A user name and password the server refused aren't tried again on another port, and Eleonora stops after 8 refused sign-ins so the server doesn't lock the account out.</p>
+<p>When something works, Eleonora <b>saves it for the account at once</b> (the server's name when its certificate is for another, the port, SSL/TLS or STARTTLS, the encryption level, the user name; if only the password for sending worked, it's kept as the incoming one too) and checks mail with it right away. The account's window shows the new settings. If the settings already saved work, it says so and changes nothing: then look at <span class="ui">Tools ▸ Activity</span> (downloading may be paused) and the account's <span class="ui">Download</span> choice (it may download only some folders).</p>
+<h2>From the command line</h2>
+<pre>eleonora-cli incoming-test you@example.com
+eleonora-cli incoming-test you@example.com --no-save --json</pre>
+<p>It prints each step and the summary; what works is saved at once and mail is checked (<code>--no-save</code> only reports). The exit code is 0 when something worked, 1 when nothing did.</p>
 </section>
 
 <section id="trouble-sending" data-title="A message won't send" data-index="can't send; stuck in Out; sending failed; SMTP error; send as refused">
@@ -62,7 +102,45 @@
 <li>Is <span class="ui">Work Offline</span> on?</li>
 <li>Sending from a shared mailbox needs Send As or Send on Behalf rights given by your administrator.</li>
 <li>A send cut off partway is never repeated by itself, so the message isn't sent twice: check the recipient got it, then use Send now in Out if not.</li>
+<li>The server refuses the sign-in, the sender, or the recipient (for an IMAP or POP3 account: "550 SMTP AUTH is required", "535 authentication failed", "relaying denied"): see <a href="#trouble-smtp">Sending fails</a>.</li>
 </ul>
+</section>
+
+<section id="trouble-smtp" data-title="Sending fails (IMAP and POP3 accounts)" data-index="sending fails; Troubleshoot Sending; smtp-test; SMTP AUTH; 550 SMTP AUTH; 530 authentication required; 535; authentication failed; relaying denied; relay access denied; 5.7.1; sender address rejected; not owned by user; POP before SMTP; POP-before-SMTP; port 587; port 465; port 25; port 2525; submission port; outgoing server; SMTP user name; AUTH LOGIN; AUTH PLAIN; SSL/TLS or STARTTLS; implicit TLS; older encryption; Compatible encryption; TLS 1.2; TLS 1.0; certificate name mismatch; certificate for another name; shared hosting certificate; expired certificate; self-signed certificate">
+<h1>Sending fails (IMAP and POP3 accounts)</h1>
+<p>Microsoft 365, Outlook.com, and Gmail accounts send through their own sign-in and never need this. An IMAP or POP3 account sends through an outgoing (SMTP) server, and the settings a provider gives aren't always the ones its server takes. A refusal such as <b>550 SMTP AUTH is required</b>, <b>530 Authentication required</b>, <b>535 Authentication failed</b>, <b>Relaying denied</b>, or <b>Sender address rejected</b> nearly always means one of these:</p>
+<ul>
+<li>The server wants a sign-in it didn't get: <span class="ui">Sign in to send</span> is off, or the port you use doesn't take sign-ins (port 25 is often for servers handing mail to each other).</li>
+<li>The sign-in takes a different user name: the full address (<code>you@example.com</code>) where only <code>you</code> was typed, or the other way round.</li>
+<li>Sending has its own password, or the one saved for sending is old.</li>
+<li>The server takes the LOGIN sign-in but not PLAIN.</li>
+<li>Your network blocks the port (many home and hotel networks block port 25; some offices block 465 or 587).</li>
+<li>The port is set up with the other kind of encryption: SSL/TLS from the start where STARTTLS was chosen, or the other way round.</li>
+<li>The server only offers older encryption than Eleonora's usual (High) setting allows.</li>
+<li>The server's security certificate is made out to another name: common with shared hosting, where <code>mail.yourdomain.com</code> reaches a server whose certificate names the host's own server (<code>server12.hostingcompany.com</code>).</li>
+<li>An old server wants <b>POP-before-SMTP</b>: you must read your mail first, and it then lets your computer send for a while without a sign-in.</li>
+</ul>
+<h2>Troubleshoot Sending</h2>
+<p>Eleonora can try all of these for you. Open <span class="ui">Settings ▸ Accounts</span>, choose <span class="ui">Change…</span> beside the account, and choose <span class="ui">Troubleshoot Sending…</span> (save any changes to the account first: it works from the saved settings and the passwords saved on this computer). Optionally type a <b>test recipient</b> at another provider (yours at Gmail, say): that also shows whether the server passes your mail on to other providers. If the server signs you in but refuses that recipient (an address that doesn't exist, or a domain with no mail server), Eleonora checks your own address too: when that's accepted, the settings work and are saved, and the summary says the refusal was about that recipient. Then choose <span class="ui">Start</span>. In order, Eleonora tries:</p>
+<ol>
+<li><b>Each port</b>: the one saved, then 587 with STARTTLS, 465 with SSL/TLS, 25 with STARTTLS, and 2525 with STARTTLS. For each it says whether it answered, the encryption agreed, and which sign-ins it offers. A port that doesn't answer within 10 seconds is passed over. When a port answers but its usual encryption fails, Eleonora goes on trying it:
+<ul>
+<li><b>The other kind of encryption</b>: SSL/TLS from the start in place of STARTTLS, or STARTTLS in place of SSL/TLS.</li>
+<li><b>Older encryption</b>, one level at a time from the account's own <span class="ui">Encryption</span> setting: Strict (TLS 1.3 only), then High (TLS 1.3 and current TLS 1.2), then Compatible (older TLS 1.2 ciphers, and TLS 1.0 / 1.1 where your computer still allows them).</li>
+<li><b>The name on the server's certificate</b>, when the certificate is valid but made out to another name: the name the certificate gives, the name the server gives in its greeting, and your incoming server's name. The certificate is checked in full under that name, as always.</li>
+</ul>
+A certificate that has expired, isn't trusted (self-signed, say), or has been revoked is never accepted: Eleonora says which, and never sends your password over a connection it can't verify. No encryption at all is tried only when the account is already set to send unencrypted.</li>
+<li><b>Signing in</b> on each port that offers it: the user name saved for sending, the incoming one, the full address, and the part before the @, with the passwords saved on this computer (the one for sending if you gave one, then the incoming one), by PLAIN and by LOGIN.</li>
+<li><b>POP-before-SMTP</b>, when no sign-in worked: Eleonora signs in to your incoming server (by POP3, and by IMAP for an IMAP account), then tries to send without a sign-in.</li>
+</ol>
+<p>Each line says what was tried and what the server answered, in its own words. <b>Nothing is ever sent</b>: each try stops once the server accepts the sender and the recipient, then cancels (RSET). Your password is never shown, written to a log, or sent unencrypted. To keep the server from locking the account out, a user name and password the server refused aren't tried again on another port, and Eleonora stops after 8 refused sign-ins.</p>
+<p>When something works, Eleonora says which settings did it and <b>saves them for the account at once</b>: from then on it sends that way, and messages waiting in <span class="ui">Mailbox ▸ Out</span> after a failed try are sent again right away. What's saved: the server's name (when its certificate is for another), the port, SSL/TLS or STARTTLS, the encryption level, the user name, the sign-in method, or POP-before-SMTP; if the incoming password is what worked, the separate sending password is forgotten. The account's window shows the new settings. If only older encryption worked, the summary says so: the account then allows it (Compatible) for sending, and it's worth asking your provider to update their server. If the settings already saved work, it says so and changes nothing: the refusal is then about the message itself (a recipient, its size, or what's in it), and the message's error in <span class="ui">Mailbox ▸ Out</span> says which.</p>
+<p>When nothing works, the last line says what to do next: check the password by signing in to your provider's webmail, or send the provider the list of steps (it holds no password) and ask which port, encryption, and user name their server takes for sending. If it signed in but the server refused the sender, your provider may require that you sign in with the very address you send from.</p>
+<h2>From the command line</h2>
+<pre>eleonora-cli smtp-test you@example.com
+eleonora-cli smtp-test you@example.com --to someone@gmail.com
+eleonora-cli smtp-test you@example.com --no-save --json</pre>
+<p>It prints each step as it goes and the summary at the end. As in the window, what works is saved at once and messages waiting in Out go again; <code>--no-save</code> only reports. The exit code is 0 when something worked, 1 when nothing did.</p>
 </section>
 
 <section id="trouble-missing" data-title="I can't find a message" data-index="missing message; lost message; where did it go; deleted; moved by rules; sorted away; not in Inbox">
@@ -81,7 +159,7 @@
 <ul>
 <li>The first download of a big mailbox takes hours; newest mail comes first, and the window stays usable.</li>
 <li>Give Eleonora more memory: <a href="#speed">Speed settings</a>.</li>
-<li>Run maintenance: <span class="ui">Settings ▸ Speed and maintenance ▸ Run Maintenance Now</span>.</li>
+<li>Run maintenance: <span class="ui">Settings ▸ Advanced ▸ Speed and maintenance ▸ Run Maintenance Now</span>.</li>
 <li>The library holds every message's original bytes, compressed, plus the search indexes. Online Archive mail also keeps Microsoft's own copy of each item, which you can turn off: see <a href="#keep-originals">Keeping original messages exactly</a>. <span class="ui">Help ▸ Statistics…</span> shows where the space goes.</li>
 <li>Never keep the library in Dropbox, OneDrive, or another syncing folder.</li>
 </ul>
@@ -95,4 +173,12 @@
 <li>Both teach the filter. To change where a kind of mail goes, see <a href="#mail-filter-rules">Mail Filter Rules</a>: switch a rule off, or give it exceptions.</li>
 <li>A rule of yours above the spam filter that stops ("Skip the rest") keeps the spam filter from those messages, by design.</li>
 </ul>
+</section>
+
+<section id="classic-utf8" data-title="Classic Eudora's mail shows “Ã©” or “â€™”" data-index="garbled letters; accented letters; Ã©; â€™; mojibake; UTF-8; Windows-1252; character set; encoding; classic Eudora 7.1; strange characters">
+<h1>Classic Eudora's mail shows “Ã©” or “â€™”</h1>
+<p>Eudora 7.1 stored many messages written in UTF-8 as if they were in Windows-1252, its own character set. Each accented letter or curly quote then became two or three odd characters: “café” as “cafÃ©”, “it’s” as “itâ€™s”, “—” as “â€””. Classic Eudora showed them that way too.</p>
+<p>Eleonora puts them right when it shows a message from classic Eudora (one imported from a classic folder, into its own account or another). Each run of odd characters is read back as the UTF-8 it was; text that really was in Windows-1252, such as “café” written in an older program, never reads as UTF-8 that way and is left as it is. Only how the message is shown changes: the stored message, and anything you export or forward, keep classic's bytes.</p>
+<p>It's on at first. To see classic's messages exactly as stored, turn off <b>Put right accented letters classic Eudora stored wrongly</b> in Settings, beside Pictures from the web (type “accented” in Settings' search box to find it; in the Classic Eudora look it's also on the Classic Eudora page).</p>
+<p>The search and the message list still use the text as stored, so search for such a word the way classic stored it, or by another word in the message.</p>
 </section>

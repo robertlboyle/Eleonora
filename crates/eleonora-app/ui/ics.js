@@ -24,9 +24,9 @@ applySkin();
 window.addEventListener("storage", (e) => { if (e.key === "eudora.skin") applySkin(); });
 TAURI.event.listen("skin", (e) => applySkin(e.payload));
 
-const day = new Intl.DateTimeFormat(undefined, { weekday: "short", month: "short", day: "numeric", year: "numeric" });
-const dayTime = new Intl.DateTimeFormat(undefined, { weekday: "short", month: "short", day: "numeric", year: "numeric", hour: "numeric", minute: "2-digit" });
-const time = new Intl.DateTimeFormat(undefined, { hour: "numeric", minute: "2-digit" });
+const day = dateFormat({ weekday: "short", month: "short", day: "numeric", year: "numeric" });
+const dayTime = dateFormat({ weekday: "short", month: "short", day: "numeric", year: "numeric", hour: "numeric", minute: "2-digit" });
+const time = dateFormat({ hour: "numeric", minute: "2-digit" });
 
 /** When an event is, in this computer's time (all day: its dates as written). */
 function when(e) {
@@ -65,7 +65,7 @@ async function show() {
   document.title = `${file.name} – Eleonora`;
   const what = { REQUEST: "An invitation. ", CANCEL: "A cancellation. ", REPLY: "An answer to an invitation. " }[file.method] || "";
   $("i-about").textContent = file.events.length
-    ? `${what}${file.events.length === 1 ? "One event" : `${file.events.length.toLocaleString()} events`} in it. Times are shown in this computer's time.`
+    ? `${what}${file.events.length === 1 ? "One event" : `${numberFormat().format(file.events.length)} events`} in it. Times are shown in this computer's time.`
     : "There are no events in this file that Eleonora can read.";
 
   // the calendars an event can be added to (the default one first)

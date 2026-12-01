@@ -1,19 +1,19 @@
 //! Classic Eudora's settings, without its mail. From a folder holding classic's files:
 //!
 //! - `eudora.ini` (over `deudora.ini`, classic's defaults file): each personality (the dominant
-//!   one in `[Settings]`, the others in `[Persona-<name>]`) as an IMAP / POP3 account, with its
-//!   servers, ports, encryption, user name, and leave-mail-on-server choice (key names from
-//!   classic 7.1's EudoraRes.rc: POPAccount, LoginName, PopServer, IMAPServer, UsesIMAP,
-//!   POPPort, IMAPPort, SSLReceiveUse, SMTPServer, SMTPPort, SSLSendUse, UseSubmissionPort,
-//!   SmtpAuthAllowed, LeaveMailOnServer, DeleteMailFromServer, LeaveOnServerDays). Passwords
-//!   aren't read from it: the user types them.
-//! - `Filters.pce`: the rules (`rules::import_classic_with`), each personality's «Personality»
-//!   tests named by address.
-//! - `NNdbase.txt` and the `Nickname` folder's `.txt` files: the nicknames, as contacts.
-//! - The mailboxes (any of them, chosen one by one), each message's status, priority, and label
-//!   from its `.toc`, and the attachments in `Attach` / `Embedded` (`import_all`, a job).
-//! - The signatures (`Sigs/*.txt`, each personality's own as its default), the labels
-//!   (`[Labels]`), and how often mail was checked (`CheckForMailEvery`).
+//! one in `[Settings]`, the others in `[Persona-<name>]`) as an IMAP / POP3 account, with its
+//! servers, ports, encryption, user name, and leave-mail-on-server choice (key names from
+//! classic 7.1's EudoraRes.rc: POPAccount, LoginName, PopServer, IMAPServer, UsesIMAP, POPPort,
+//! IMAPPort, SSLReceiveUse, SMTPServer, SMTPPort, SSLSendUse, UseSubmissionPort,
+//! SmtpAuthAllowed, LeaveMailOnServer, DeleteMailFromServer, LeaveOnServerDays). Passwords
+//! aren't read from it: the user types them. - `Filters.pce`: the rules
+//! (`rules::import_classic_with`), each personality's «Personality» tests named by address. -
+//! The nickname database (`NNdbase.txt`, also named `NNdbase.nnt` or `NNdbase.toc`, any
+//! capitals) and the `Nickname` folder's `.txt` / `.nnt` files: the nicknames, as contacts. -
+//! The mailboxes (any of them, chosen one by one), each message's status, priority, and label
+//! from its `.toc`, and the attachments in `Attach` / `Embedded` (`import_all`, a job). - The
+//! signatures (`Sigs/*.txt`, each personality's own as its default), the labels (`[Labels]`),
+//! and how often mail was checked (`CheckForMailEvery`).
 //!
 //! Nothing of classic's is changed: its files are only read.
 
@@ -73,6 +73,11 @@ pub struct ClassicSettings {
     /// Signature names (in Sigs).
     pub signatures: Vec<String>,
     pub labels: Vec<crate::marks::LabelDef>,
+    /// The words in classic's own spelling dictionary (`u*.tlx`).
+    pub dictionary: usize,
+    /// Its Always change pairs (UCHANGE.TLX), and the typo pairs classic came with (AUTOCORR.TLX).
+    pub dictionary_pairs: usize,
+    pub typos: usize,
     /// Minutes between checks in classic (0: by hand only).
     pub check_minutes: u32,
     /// Files in Attach and Embedded (attachments and pictures the mailboxes point to).
@@ -83,6 +88,48 @@ pub struct ClassicSettings {
     pub missing: Vec<String>,
     /// Classic's "Delete attachments when emptying Trash" (TidyAttach) was on.
     pub tidy_attach: bool,
+    /// The look-and-feel choices classic's eudora.ini (or deudora.ini) holds, for Eleonora to
+    /// take on when the person wants. Only what the files set: classic writes a setting there
+    /// once it's changed.
+    pub look: ClassicLook,
+}
+
+/// Classic Eudora's display and keyboard choices Eleonora has its own of (None: not set, so
+/// classic's default, which Eleonora's Classic Eudora look already follows).
+#[derive(Clone, Debug, Default, Serialize, PartialEq)]
+pub struct ClassicLook {
+    /// "Show message preview pane" (MailboxPreviewPane).
+    pub preview_pane: Option<bool>,
+    /// The tabs for open windows (ShowMDITaskbar).
+    pub window_tabs: Option<bool>,
+    /// "Map Ctrl+R to Reply to All" (ReplyToAll).
+    pub ctrl_r_all: Option<bool>,
+    /// Ctrl+J marks Junk rather than Filter Messages (CtrlJMapping = 1).
+    pub ctrl_j_junk: Option<bool>,
+    /// The font messages were shown and written in (MessageFont).
+    pub message_font: Option<String>,
+    /// Its size in points (MessageFontBaseSize 0 to 4 = 9, 10, 12, 14, 16: classic's font.cpp).
+    pub message_font_points: Option<u32>,
+}
+
+impl ClassicLook {
+    pub fn is_empty(&self) -> bool {
+        *self == ClassicLook::default()
+    }
+}
+
+/// The look-and-feel choices in classic's [Settings].
+fn read_look(settings: &HashMap<String, String>) -> ClassicLook {
+    let flag = |key: &str| settings.get(key).map(|v| v.trim()).filter(|v| !v.is_empty()).map(|v| v != "0");
+    let number = |key: &str| settings.get(key).and_then(|v| v.trim().parse::<i64>().ok());
+    ClassicLook {
+        preview_pane: flag("mailboxpreviewpane"),
+        window_tabs: flag("showmditaskbar"),
+        ctrl_r_all: flag("replytoall"),
+        ctrl_j_junk: number("ctrljmapping").map(|n| n == 1),
+        message_font: settings.get("messagefont").map(|v| v.trim().to_string()).filter(|v| !v.is_empty()),
+        message_font_points: number("messagefontbasesize").and_then(|n| [9u32, 10, 12, 14, 16].get(usize::try_from(n).ok()?).copied()),
+    }
 }
 
 /// What to bring in.
@@ -114,6 +161,12 @@ pub struct ClassicChoice {
     /// The mail goes into the main personality's account (its plain mailbox names; In = its
     /// Inbox) when it's here; false = an account of its own ("classic Eudora"), named as classic did.
     pub mail_into_personality: bool,
+    /// Every mailbox into this account, one already here, under the mailboxes' plain
+    /// names; wins over `mail_into_personality`.
+    pub mail_into_account: Option<i64>,
+    /// Every mailbox into the account of this personality (one added by this import, or
+    /// already here), for people who want every folder under one personality.
+    pub mail_into_address: Option<String>,
     /// When the mail's address has an account from somewhere else (the import's question).
     pub merge_account: Option<bool>,
     /// Each message's status, priority, and label from its mailbox's .toc.
@@ -122,6 +175,10 @@ pub struct ClassicChoice {
     pub attachments: bool,
     pub signatures: bool,
     pub labels: bool,
+    /// Classic's own spelling dictionary words added to Eleonora's (`spell_words`).
+    pub dictionary: bool,
+    /// With the dictionary: classic's own typo list (AUTOCORR.TLX) as Always change pairs too.
+    pub typos: bool,
     /// Each new account checked as often as classic checked (the nearest of Eleonora's choices).
     pub check_every: bool,
 }
@@ -145,6 +202,9 @@ pub struct ClassicApplied {
     pub contacts_skipped: usize,
     pub signatures: usize,
     pub labels: usize,
+    /// Dictionary words and Always change pairs new to Eleonora's.
+    pub dictionary: usize,
+    pub dictionary_pairs: usize,
     pub notes: Vec<String>,
 }
 
@@ -153,6 +213,13 @@ pub struct ClassicApplied {
 pub struct ClassicImported {
     pub settings: ClassicApplied,
     pub mail: Option<String>,
+    /// The mail brought in: messages new to Eleonora, mailboxes read, and the size of those
+    /// messages as classic kept them.
+    pub messages: u64,
+    pub mailboxes: u64,
+    pub mail_bytes: u64,
+    /// Where the mail went (the account's address or name).
+    pub mail_into: Option<String>,
     /// Messages given their classic status, priority, or label.
     pub marked: u64,
     pub attachments: Option<String>,
@@ -211,7 +278,13 @@ fn address_in(value: &str) -> String {
 /// read is left out and named in `missing`; only a folder with nothing of classic Eudora's in it is
 /// an error.
 pub fn read(path: &Path) -> Result<ClassicSettings> {
+    read_with(path, &crate::progress::Silent)
+}
+
+/// `read`, saying how far it is at each step.
+pub fn read_with(path: &Path, progress: &dyn crate::Progress) -> Result<ClassicSettings> {
     let dir = folder_of(path);
+    progress.report(0, 0, &format!("Reading eudora.ini in {}", dir.display()));
     if !dir.is_dir() {
         return Err(Error::Other(format!("{} isn't a folder here", dir.display())));
     }
@@ -264,22 +337,32 @@ pub fn read(path: &Path) -> Result<ClassicSettings> {
         },
     }
     let files = nickname_files(&dir);
+    let mut seen_nicks: std::collections::HashSet<String> = std::collections::HashSet::new();
     if files.is_empty() {
-        out.missing.push("No nicknames here (NNdbase.txt or a Nickname folder): there are none to import.".into());
+        out.missing.push("No nicknames here (NNdbase.txt, .nnt, or .toc, or a Nickname folder): there are none to import.".into());
     }
     for file in files {
         match read_file(&file) {
             Ok(bytes) => {
-                out.nicknames += parse_nicknames(&decode_8bit(&bytes)).len();
+                // (each nickname once, though the database may be there under two names)
+                for card in parse_nicknames(&decode_8bit(&bytes)) {
+                    if seen_nicks.insert(card.nickname.to_lowercase()) {
+                        out.nicknames += 1;
+                    }
+                }
                 out.nickname_files.push(file.display().to_string());
             }
             Err(e) => out.missing.push(format!("{e}: its nicknames won't be imported.")),
         }
     }
     out.owner = out.personalities.first().map(|p| p.address.clone()).unwrap_or_default();
-    match crate::sources::discover(&[dir.clone()]) {
+    match crate::sources::discover_with(&[dir.clone()], progress) {
         Ok(found) => {
-            for source in found.sources {
+            let total = found.sources.len() as u64;
+            for (n, source) in found.sources.into_iter().enumerate() {
+                if n % 10 == 0 {
+                    progress.report(n as u64, total, &format!("Measuring the mailboxes: {} of {}", n + 1, total));
+                }
                 let bytes: u64 = source.files.iter().filter_map(|f| std::fs::metadata(f).ok()).map(|m| m.len()).sum();
                 let toc = matches!(source.kind, crate::sources::SourceKind::Mbox) && source.files.first().is_some_and(|f| toc_beside(f).is_some());
                 let shown = if source.folder.is_empty() { "Inbox".into() } else { crate::rules::plain_folder_path(&source.folder) };
@@ -291,19 +374,29 @@ pub fn read(path: &Path) -> Result<ClassicSettings> {
     if out.mailboxes.is_empty() {
         out.missing.push("No mailboxes (.mbx files) here: no mail will be imported.".into());
     }
-    let without_toc = out.mailboxes.iter().filter(|m| !m.toc).count();
-    if without_toc > 0 {
+    // named: the first few here, each one marked in the list, and every one in the import's
+    // report and log
+    let without: Vec<&str> = out.mailboxes.iter().filter(|m| !m.toc).map(|m| m.shown.as_str()).collect();
+    if !without.is_empty() {
+        let n = without.len();
+        let named = if n <= 8 { without.join(", ") } else { format!("{}, and {} more (each marked \"no .toc file\" in the list)", without[..8].join(", "), n - 8) };
         out.missing.push(format!(
-            "{without_toc} {} no .toc file: {} messages come in without classic's status, priority, and labels.",
-            if without_toc == 1 { "mailbox has" } else { "mailboxes have" },
-            if without_toc == 1 { "its" } else { "their" }
+            "{n} {} no .toc file beside {} .mbx file ({named}): {} messages come in without classic's status, priority, and labels.",
+            if n == 1 { "mailbox has" } else { "mailboxes have" },
+            if n == 1 { "its" } else { "their" },
+            if n == 1 { "its" } else { "their" }
         ));
     }
+    progress.report(0, 0, "Reading the signatures, labels, and spelling dictionaries");
     out.signatures = read_signatures(&dir).into_iter().map(|s| s.name).collect();
     out.labels = crate::marks::classic_labels(&ini_text);
+    let found = crate::spell_words::read_classic(&dir);
+    (out.dictionary, out.dictionary_pairs, out.typos) = (found.words.len(), found.pairs.len(), found.typos.len());
     out.check_minutes = dominant.get("checkformailevery").and_then(|v| v.trim().parse().ok()).unwrap_or(0);
     out.tidy_attach = dominant.get("tidyattach").is_some_and(|v| v.trim() != "0" && !v.trim().is_empty());
+    out.look = read_look(&dominant);
     for name in ["Attach", "Embedded"] {
+        progress.report(0, 0, &format!("Counting the files in {name}"));
         if let Some(sub) = find_file(&dir, name).filter(|p| p.is_dir()) {
             out.attachment_files += std::fs::read_dir(sub).map(|r| r.flatten().filter(|e| e.path().is_file()).count()).unwrap_or(0);
         }
@@ -463,6 +556,8 @@ fn personality(persona: &str, keys: &HashMap<String, String>, dominant: &HashMap
         pop_delete_after_days,
         pop_skip_over_mb: None,
         server_writes: None,
+        // (every folder, the usual sign-in method, no POP-before-SMTP)
+        ..Default::default()
     };
     if config.server.is_empty() {
         notes.push("No mail server in classic's settings: type it in Settings ▸ Accounts.".into());
@@ -471,13 +566,16 @@ fn personality(persona: &str, keys: &HashMap<String, String>, dominant: &HashMap
     Some(ClassicPersonality { persona: persona.to_string(), address, config, leave_on_server: leave || imap, exists: false, notes, signature })
 }
 
-/// Classic's nickname files: NNdbase.txt, and each .txt in its Nickname folder.
+/// Classic's nickname files: the nickname database under each of its names (NNdbase.txt,
+/// NNdbase.nnt, NNdbase.toc, any capitals), and each .txt / .nnt in its Nickname folder.
 fn nickname_files(dir: &Path) -> Vec<PathBuf> {
-    let mut out: Vec<PathBuf> = find_file(dir, "NNdbase.txt").into_iter().collect();
+    let mut out: Vec<PathBuf> = ["NNdbase.txt", "NNdbase.nnt", "NNdbase.toc"].iter().filter_map(|n| find_file(dir, n)).collect();
     for name in ["Nickname", "Nicknames"] {
         if let Some(sub) = find_file(dir, name).filter(|p| p.is_dir()) {
             let mut files: Vec<PathBuf> = std::fs::read_dir(&sub)
-                .map(|r| r.flatten().map(|e| e.path()).filter(|p| p.extension().is_some_and(|e| e.eq_ignore_ascii_case("txt"))).collect())
+                .map(|r| {
+                    r.flatten().map(|e| e.path()).filter(|p| p.extension().is_some_and(|e| e.eq_ignore_ascii_case("txt") || e.eq_ignore_ascii_case("nnt"))).collect()
+                })
                 .unwrap_or_default();
             files.sort();
             out.extend(files);
@@ -532,7 +630,7 @@ pub fn parse_nicknames(text: &str) -> Vec<Card> {
                 card.emails.push(Labeled { kind: "home".into(), value: address });
             }
         }
-        let (fields, free) = note_fields(notes.get(&key).map(String::as_str).unwrap_or(""));
+        let (mut fields, free) = note_fields(notes.get(&key).map(String::as_str).unwrap_or(""));
         let f = |k: &str| fields.get(k).cloned().unwrap_or_default();
         card.name = f("name");
         card.given = f("first");
@@ -551,6 +649,27 @@ pub fn parse_nicknames(text: &str) -> Vec<Card> {
                 card.phones.push(Labeled { kind: kind.into(), value: p.to_string() });
             }
         }
+        // an "address" holding email addresses and no street ("<address:also abuse@isp.example>"):
+        // the addresses are more of this contact's, the words go to the notes
+        let mut extra_notes: Vec<String> = Vec::new();
+        for k in ["address", "address2"] {
+            let v = fields.get(k).cloned().unwrap_or_default();
+            if v.contains('@') {
+                let words: Vec<&str> = v.split_whitespace().collect();
+                let emails: Vec<String> = words.iter().map(|w| w.trim_matches(|c: char| matches!(c, '<' | '>' | ',' | ';' | '"' | '(' | ')'))).filter(|w| w.contains('@') && w.contains('.')).map(str::to_string).collect();
+                let rest: Vec<&str> = words.iter().copied().filter(|w| !w.contains('@')).collect();
+                if !emails.is_empty() && !rest.iter().any(|w| w.chars().any(|c| c.is_ascii_digit())) {
+                    for e in emails {
+                        if !card.emails.iter().any(|x| x.value.eq_ignore_ascii_case(&e)) {
+                            card.emails.push(Labeled { kind: "other".into(), value: e });
+                        }
+                    }
+                    extra_notes.push(v.clone());
+                    fields.remove(k);
+                }
+            }
+        }
+        let f = |k: &str| fields.get(k).cloned().unwrap_or_default();
         for (suffix, kind) in [("", "home"), ("2", "work")] {
             let postal = Postal {
                 kind: kind.into(),
@@ -569,7 +688,7 @@ pub fn parse_nicknames(text: &str) -> Vec<Card> {
                 card.websites.push(w.to_string());
             }
         }
-        card.notes = free;
+        card.notes = [free.trim().to_string()].into_iter().chain(extra_notes).filter(|n| !n.is_empty()).collect::<Vec<_>>().join("\n");
         if card.emails.len() > 1 && card.name.is_empty() && card.given.is_empty() && card.family.is_empty() && list.len() > 1 {
             card.categories.push("Eudora group".into());
         }
@@ -647,7 +766,12 @@ fn note_fields(note: &str) -> (HashMap<String, String>, String) {
 impl crate::Library {
     /// A classic Eudora folder's settings, each personality marked when Eleonora has it already.
     pub fn classic_settings(&self, path: &Path) -> Result<ClassicSettings> {
-        let mut settings = read(path)?;
+        self.classic_settings_with(path, &crate::progress::Silent)
+    }
+
+    /// `classic_settings`, saying how far it is.
+    pub fn classic_settings_with(&self, path: &Path, progress: &dyn crate::Progress) -> Result<ClassicSettings> {
+        let mut settings = read_with(path, progress)?;
         for p in &mut settings.personalities {
             p.exists = self.imap_account_id(&p.address)?.is_some();
         }
@@ -735,6 +859,11 @@ impl crate::Library {
             self.set_label_list(&settings.labels, &[])?;
             done.labels = settings.labels.len();
         }
+        if choice.dictionary {
+            let (added, pairs, _) = self.import_classic_spelling(&dir, choice.typos)?;
+            done.dictionary = added;
+            done.dictionary_pairs = pairs;
+        }
         if choice.check_every && settings.check_minutes > 0 {
             // the nearest of Eleonora's choices
             let minutes = *crate::graph_sync::CHECK_CHOICES
@@ -754,7 +883,7 @@ impl crate::Library {
             };
             let files = nickname_files(&dir);
             if files.is_empty() {
-                done.notes.push("No nickname files were found (NNdbase.txt or a Nickname folder), so no contacts were imported.".into());
+                done.notes.push("No nickname files were found (NNdbase.txt, .nnt, or .toc, or a Nickname folder), so no contacts were imported.".into());
             } else if target.is_none() {
                 done.notes.push("The nicknames weren't imported: there's no address book to put them in (add an account, then import again with only Nicknames ticked).".into());
             }
@@ -822,8 +951,24 @@ pub fn import_all(library: &mut crate::Library, path: &Path, choice: &ClassicCho
         if here.is_empty() || wanted.as_ref().is_some_and(|w| w.is_empty()) {
             out.settings.notes.push("No mail was imported: none of the mailboxes chosen are in that folder.".into());
         } else {
-            let into = if choice.mail_into_personality && !owner.is_empty() { library.imap_account_id(&owner)? } else { None };
-            if choice.mail_into_personality && into.is_none() {
+            let chosen = match (&choice.mail_into_account, &choice.mail_into_address) {
+                (Some(id), _) => Some(*id),
+                (None, Some(address)) => library.account_id_of(address)?,
+                _ => None,
+            };
+            if chosen.is_none() && (choice.mail_into_account.is_some() || choice.mail_into_address.is_some()) {
+                out.settings.notes.push("The account chosen for the mail isn't here, so the mail went into the main personality's account.".into());
+            }
+            let into = match chosen {
+                Some(id) => Some(id),
+                None if choice.mail_into_personality && !owner.is_empty() => library.imap_account_id(&owner)?,
+                None => None,
+            };
+            out.mail_into = match into {
+                Some(id) => library.account_name_of(id)?,
+                None => None,
+            };
+            if choice.mail_into_personality && chosen.is_none() && into.is_none() {
                 let who = if owner.is_empty() { "The main personality".to_string() } else { owner.clone() };
                 out.settings.notes.push(format!("{who} isn't an account here, so the mail went into an account of its own (classic Eudora)."));
             }
@@ -831,6 +976,7 @@ pub fn import_all(library: &mut crate::Library, path: &Path, choice: &ClassicCho
             match crate::import(library, &[dir.clone()], &options, progress) {
                 Ok(r) => {
                     let c = &r.counts;
+                    (out.messages, out.mailboxes, out.mail_bytes) = (c.imported, r.sources as u64, c.bytes);
                     out.mail = Some(format!(
                         "{} mailboxes: {} messages read, {} new, {} already here, {} merged with copies from elsewhere, {} unreadable (kept as text)",
                         r.sources, c.seen, c.imported, c.duplicates + c.new_locations, c.merged, c.unreadable
@@ -839,6 +985,20 @@ pub fn import_all(library: &mut crate::Library, path: &Path, choice: &ClassicCho
                         return Ok(out);
                     }
                     if choice.marks {
+                        // the mailboxes chosen that have no .toc, every one by name
+                        let without: Vec<String> = found
+                            .as_ref()
+                            .map(|f| f.mailboxes.iter().filter(|m| !m.toc && wanted.as_ref().is_none_or(|w| w.contains(&m.folder))).map(|m| m.shown.clone()).collect())
+                            .unwrap_or_default();
+                        if !without.is_empty() {
+                            out.settings.notes.push(format!(
+                                "{} {} no .toc file, so {} messages came in without classic's status, priority, and labels: {}.",
+                                without.len(),
+                                if without.len() == 1 { "mailbox has" } else { "mailboxes have" },
+                                if without.len() == 1 { "its" } else { "their" },
+                                without.join(", ")
+                            ));
+                        }
                         next("status, priority, and labels from the .toc files");
                         match library.classic_marks(&dir, wanted.as_deref(), progress) {
                             Ok((marked, notes)) => {
@@ -1014,12 +1174,60 @@ mod tests {
     }
 
     #[test]
+    fn the_look_and_feel_classic_was_set_to_is_read() {
+        let ini = "[Settings]\r\nReturnAddress=a@x.com\r\nMailboxPreviewPane=0\r\nShowMDITaskbar=1\r\nReplyToAll=1\r\nCtrlJMapping=1\r\nMessageFont=Georgia\r\nMessageFontBaseSize=3\r\n";
+        let dir = folder(&[("eudora.ini", ini)]);
+        let look = read(dir.path()).unwrap().look;
+        assert_eq!(look, ClassicLook {
+            preview_pane: Some(false),
+            window_tabs: Some(true),
+            ctrl_r_all: Some(true),
+            ctrl_j_junk: Some(true),
+            message_font: Some("Georgia".into()),
+            message_font_points: Some(14),
+        });
+        // nothing set: nothing to take on
+        let dir = folder(&[("eudora.ini", "[Settings]\r\nReturnAddress=a@x.com\r\n")]);
+        assert!(read(dir.path()).unwrap().look.is_empty());
+    }
+
+    #[test]
     fn pop3_delete_choices_follow_classic() {
         let ini = "[Settings]\r\nPOPAccount=a@pop.x.com\r\nReturnAddress=a@x.com\r\nLeaveMailOnServer=0\r\n[Persona-B]\r\nPOPAccount=b@pop.x.com\r\nReturnAddress=b@x.com\r\nLeaveMailOnServer=1\r\nDeleteMailFromServer=1\r\nLeaveOnServerDays=7\r\n";
         let dir = folder(&[("Eudora.INI", ini)]);
         let s = read(&dir.path().join("Eudora.INI")).unwrap();
         assert_eq!(s.personalities[0].config.pop_delete_after_days, Some(0));
         assert_eq!(s.personalities[1].config.pop_delete_after_days, Some(7));
+    }
+
+    #[test]
+    fn a_nickname_with_spaces_and_an_address_note_reads_as_classic_wrote_it() {
+        // from a real classic nickname database
+        let text = "alias \"Acme help desk\" help@isp.example\r\nnote \"Acme help desk\" <address:also abuse@isp.example><phone:555-0142><name:Acme help desk>\r\n";
+        let cards = parse_nicknames(text);
+        assert_eq!(cards.len(), 1);
+        let c = &cards[0];
+        assert_eq!(c.nickname, "Acme help desk");
+        assert_eq!(c.name, "Acme help desk");
+        let emails: Vec<&str> = c.emails.iter().map(|e| e.value.as_str()).collect();
+        assert_eq!(emails, ["help@isp.example", "abuse@isp.example"]);
+        assert_eq!(c.phones.len(), 1);
+        assert_eq!(c.phones[0].value, "555-0142");
+        assert!(c.addresses.is_empty(), "{:?}", c.addresses);
+        assert!(c.notes.contains("also abuse@isp.example"));
+    }
+
+    #[test]
+    fn every_name_of_the_nickname_database_is_found() {
+        let dir = std::env::temp_dir().join(format!("eleonora-nn-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("Nickname")).unwrap();
+        for n in ["nndbase.NNT", "NNdbase.toc", "Nickname/friends.nnt", "Nickname/work.txt", "Nickname/skip.doc"] {
+            std::fs::write(dir.join(n), "alias a a@b.c\r\n").unwrap();
+        }
+        let names: Vec<String> = nickname_files(&dir).iter().map(|p| p.file_name().unwrap().to_string_lossy().to_lowercase()).collect();
+        assert_eq!(names, ["nndbase.nnt", "nndbase.toc", "friends.nnt", "work.txt"]);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
@@ -1161,5 +1369,26 @@ mod tests {
         // a folder with nothing of classic Eudora's in it is the only failure
         let empty = folder(&[("readme.txt", "hello")]);
         assert!(read(empty.path()).is_err());
+    }
+}
+
+#[cfg(test)]
+mod timing {
+    /// Times reading a real classic folder: `ELEONORA_CLASSIC=C:\OldMail cargo test -p eleonora-core --lib classic_read_timing -- --ignored --nocapture`.
+    #[test]
+    #[ignore]
+    fn classic_read_timing() {
+        struct Say(std::time::Instant);
+        impl crate::Progress for Say {
+            fn report(&self, done: u64, total: u64, stage: &str) {
+                if done % 200 == 0 || total == 0 {
+                    eprintln!("{:>7.2} s  {stage}", self.0.elapsed().as_secs_f64());
+                }
+            }
+        }
+        let dir = std::env::var("ELEONORA_CLASSIC").unwrap_or_else(|_| r"C:\OldMail".into());
+        let say = Say(std::time::Instant::now());
+        let s = super::read_with(std::path::Path::new(&dir), &say).unwrap();
+        eprintln!("{:>7.2} s  done: {} mailboxes", say.0.elapsed().as_secs_f64(), s.mailboxes.len());
     }
 }

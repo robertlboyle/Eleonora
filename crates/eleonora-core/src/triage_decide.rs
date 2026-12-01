@@ -332,6 +332,15 @@ pub struct Context {
     pub phrases: Phrases,
     /// Bulk senders with a mailbox of their own: sender key → folder ("Bulk/Travelzoo").
     pub bulk_folders: HashMap<String, String>,
+    /// Each mailing list in a folder of its own inside Lists (setting `triage-list-folders`; on
+    /// unless "off").
+    pub list_folders: bool,
+    /// Which List-Ids are real mailing lists: your choices, then each list's behavior
+    /// (`list_kinds`).
+    pub list_judge: crate::list_kinds::ListJudge,
+    /// Your kinds for senders and lists, from Mailing Lists and Subscriptions (key →
+    /// "notifications" | "marketing").
+    pub sub_kinds: HashMap<String, String>,
     /// The user's primary languages (ISO 639-1 codes: "en", "it").
     pub languages: Vec<String>,
     /// The priority phrase groups (each is a rule of its own).
@@ -595,6 +604,28 @@ fn sender_key(kind: Category, sender: &str) -> String {
     format!("{}:{sender}", if kind == Category::Notification { "notifications" } else { "marketing" })
 }
 
+/// Where mailing lists go.
+pub const LISTS_FOLDER: &str = "Lists";
+
+/// A mailing list's own folder inside Lists: its name from List-Id ("Eudora-Dev"), else the
+/// List-Id's first part ("eudora-dev" of "eudora-dev.hades.listmoms.net"), else Lists itself.
+pub fn list_folder(s: &crate::triage::Signals) -> String {
+    let clean = |n: &str| -> String {
+        let n: String = n.chars().map(|c| if matches!(c, '/' | '\\' | '"' | ':' | '*' | '?' | '<' | '>' | '|') { ' ' } else { c }).collect();
+        n.split_whitespace().collect::<Vec<_>>().join(" ").chars().take(60).collect::<String>().trim().trim_matches('.').trim().to_string()
+    };
+    let name = s
+        .list_name
+        .as_deref()
+        .map(clean)
+        .filter(|n| !n.is_empty())
+        .or_else(|| s.list_id.as_deref().and_then(|id| id.split('.').next()).map(clean).filter(|n| !n.is_empty()));
+    match name {
+        Some(n) => format!("{LISTS_FOLDER}/{n}"),
+        None => LISTS_FOLDER.into(),
+    }
+}
+
 /// The mailbox a bulk message goes to: its sender's own, else the kind's.
 fn bulk_destination(kind: Category, sender: &str, folders: &HashMap<String, String>) -> String {
     let own = folders.get(&sender_key(kind, sender)).or_else(|| if kind == Category::Bulk { folders.get(sender) } else { None });
@@ -808,7 +839,11 @@ pub fn decide_full(s: &Signals, subject: &str, text: &str, facts: Option<&Facts>
     let marketing = gate.hit("bulk", marketing_natural);
     let notification = if marketing.is_some() { None } else { gate.hit("notifications", bulk_natural && !marketing_natural) };
     let bulkish = marketing.is_some() || notification.is_some();
-    let is_list = gate.hit("list", s.list_id.is_some());
+    // (a discussion list only: newsletters and vendor announcements carry List-Id too)
+    // (your word on the list first, then how the list behaves across your mail, then this
+    // message's own headers: list_kinds)
+    let judged = ctx.list_judge.judge_message(s.list_id.as_deref(), &s.recipients);
+    let is_list = gate.hit("list", judged.unwrap_or(s.discussion_list));
     // what this mailbox has learned (a message whose mailbox has learned enough)
     let learned = facts.and_then(|f| ctx.bayes.get(&f.personality.to_lowercase()).map(|m| m.score(&crate::bayes::tokens(f))));
     if let Some(score) = learned {
@@ -916,9 +951,21 @@ pub fn decide_full(s: &Signals, subject: &str, text: &str, facts: Option<&Facts>
         // a person you correspond with; a mass mailing only from senders you added yourself
         // (replying to one Zoom or Amazon message mustn't bring all their marketing back in)
         (Category::People, None)
+    } else if let Some(kind) = (!ctx.sub_kinds.is_empty()).then(|| ctx.sub_kinds.get(&crate::subscriptions::key_of(s.list_id.as_deref(), &s.from))).flatten().filter(|k| *k == "notifications" || *k == "marketing") {
+        // your own word for this sender or list (Mailing Lists and Subscriptions' Kind)
+        let category = if kind == "notifications" { Category::Notification } else { Category::Bulk };
+        decided("YOUR_KIND", if kind == "notifications" { "notifications" } else { "bulk" }.into(), format!("you said its mail is {}", if kind == "notifications" { "notifications" } else { "marketing" }));
+        (category, Some(Action::Move { folder: bulk_destination(category, &sender, &ctx.bulk_folders) }))
     } else if let Some(inc) = is_list {
-        decided("LIST", "list".into(), if inc { "your inclusion for “Mailing lists”".into() } else { format!("it's from the mailing list {}", s.list_id.as_deref().unwrap_or("?")) });
-        (Category::List, Some(Action::Move { folder: "Lists".into() }))
+        let address = ctx.list_judge.list_address(&s.recipients);
+        decided("LIST", "list".into(), if inc { "your inclusion for “Mailing lists”".into() } else { format!("it's from the mailing list {}", address.or(s.list_id.as_deref()).unwrap_or("?")) });
+        // (a list without a List-Id is named after its address: eudora-dev@… → Lists/eudora-dev)
+        let folder = match (ctx.list_folders, address) {
+            (false, _) => LISTS_FOLDER.into(),
+            (true, Some(a)) if s.list_id.is_none() => format!("{LISTS_FOLDER}/{}", a.split('@').next().unwrap_or(a)),
+            (true, _) => list_folder(s),
+        };
+        (Category::List, Some(Action::Move { folder }))
     } else if let Some(inc) = marketing {
         let (rule, why) = match (&hint_why, inc) {
             (_, true) => ("bulk", "your inclusion for “Marketing”".to_string()),
@@ -983,7 +1030,7 @@ pub const BUILT_IN_RULES: [(&str, &str, &str); 31] = [
     ("security-notice", "Security notices", "Security advisories and patch notices (CISA, vendors' PSIRT lists, “security update”, “known exploited vulnerability”, CVE…) from a sender that proves who it is, or forwarded by someone you write to or a colleague: stay in the Inbox and are a Red Alert. Not a security product's or SOC service's detections, not marketing about security."),
     ("spam", "Spam", "A spam score of 5 or more (and not whitelisted): to Spam."),
     ("other-language", "Other languages", "Written in a language that isn't one of yours: to Spam."),
-    ("list", "Mailing lists", "Has a List-Id: to Lists."),
+    ("list", "Mailing lists", "A real discussion list (members can post to it, list software such as Mailman, Sympa, LISTSERV, Google Groups, or Groups.io sent it, or it is written to the list's own address, as old lists such as ListMom and Majordomo do): to Lists, each list in its own folder, with a rule of your own made for it. Newsletters and vendor announcements with a List-Id are marketing or notifications."),
     ("bulk", "Marketing", "Mass mailings (an unsubscribe link, Precedence: bulk, a marketing service, Microsoft's bulk rating): to Bulk/Marketing (a mailbox of its own over 100 messages)."),
     ("notifications", "Notifications", "Machine-sent mail about you, without an unsubscribe link (orders, alerts, receipts, signatures, tickets): to Bulk/Notifications/<sender> (from 10 messages; rare senders share Bulk/Notifications)."),
     ("known-senders", "Well-known senders", "Eleonora knows which addresses of Amazon, DocuSign, Jira, LinkedIn, GitHub, UPS… send notifications and which send marketing, and names their folders."),
@@ -1048,6 +1095,49 @@ pub struct Proposal {
     pub destination: Option<String>,
 }
 
+impl Library {
+    /// Sort Mailing Lists Again: mail in Lists and its folders is sorted as usual (with no
+    /// sender folders: `only_list_folders`); mail looked at elsewhere (Notifications, where old
+    /// lists were filed as notices) moves only when it's a mailing list's, into Lists, and
+    /// otherwise stays where it is.
+    pub fn lists_only(&self, preview: &mut Preview) {
+        let mut in_lists: HashMap<i64, bool> = HashMap::new();
+        for p in &mut preview.proposals {
+            let lists = *in_lists.entry(p.folder).or_insert_with(|| {
+                let path = self.folder_path_of(p.folder);
+                let shown = path.strip_prefix("Online Archive/").unwrap_or(&path);
+                shown.eq_ignore_ascii_case(LISTS_FOLDER) || shown.to_ascii_lowercase().starts_with("lists/")
+            });
+            if !lists && !p.destination.as_deref().is_some_and(|d| d == LISTS_FOLDER || d.starts_with("Lists/")) {
+                p.destination = None;
+                p.decision.action = None;
+                p.decision.sender_key = None;
+            }
+        }
+        preview.only_list_folders();
+    }
+}
+
+impl Preview {
+    /// Only mailing lists get folders of their own: a marketing or notification sender's own
+    /// mailbox (Bulk/Marketing/<name>, Notifications/<name>) becomes Bulk/Marketing or
+    /// Notifications itself, and none is made for it.
+    pub fn only_list_folders(&mut self) {
+        for p in &mut self.proposals {
+            for top in [MARKETING_FOLDER, NOTIFICATIONS_FOLDER] {
+                let inside = format!("{top}/");
+                if p.destination.as_deref().is_some_and(|d| d.starts_with(&inside)) {
+                    p.destination = Some(top.to_string());
+                    if let Some(Action::Move { folder }) = &mut p.decision.action {
+                        *folder = top.to_string();
+                    }
+                    p.decision.sender_key = None;
+                }
+            }
+        }
+    }
+}
+
 /// A message read for deciding: (id, folder, date, from, subject, where its bytes are).
 type Row = (i64, i64, i64, String, String, crate::pack::Location);
 
@@ -1107,6 +1197,8 @@ fn destination(action: &Option<Action>) -> Option<String> {
 const RULES_SETTING: &str = "triage-like-rules";
 const PHRASES_SETTING: &str = "triage-phrases";
 const BULK_FOLDERS_SETTING: &str = "triage-bulk-folders";
+/// Each mailing list in a folder of its own inside Lists: on unless "off".
+pub const LIST_FOLDERS_SETTING: &str = "triage-list-folders";
 /// The mailboxes the spam filter works in (account addresses, lowercase; JSON list). Unset =
 /// the default (`FilterMailbox::default_on`).
 const MAILBOXES_SETTING: &str = "triage-mailboxes";
@@ -1187,6 +1279,9 @@ impl Library {
             rules: self.like_rules()?,
             phrases: Phrases::new(&groups),
             bulk_folders: self.bulk_folders()?,
+            list_folders: self.setting(LIST_FOLDERS_SETTING)?.as_deref() != Some("off"),
+            list_judge: crate::list_kinds::ListJudge::load(self)?,
+            sub_kinds: self.subscription_kinds()?,
             languages: self.primary_languages()?,
             phrases_groups: groups,
             rule_settings: self.rule_settings()?,
@@ -1682,7 +1777,57 @@ impl Library {
             self.conn.execute_batch(if result.is_ok() { "COMMIT" } else { "ROLLBACK" })?;
             result?;
         }
+        self.rules_for_new_lists(chosen)?;
         Ok(moved)
+    }
+
+    /// A rule of your own for each mailing list the spam filter gave a folder, so you can edit it
+    /// later: "List-Id contains <the list's id>" → Transfer to its folder, then Stop, put ahead of
+    /// the spam filter's own rule. A list one of your rules already matches gets none. Returns the
+    /// rules made.
+    pub fn rules_for_new_lists(&self, chosen: &[Chosen]) -> Result<usize> {
+        let prefix = format!("{LISTS_FOLDER}/");
+        // one message per list folder
+        let mut lists: std::collections::BTreeMap<String, i64> = Default::default();
+        for c in chosen {
+            if let Some(Action::Move { folder }) = &c.action {
+                if folder.starts_with(&prefix) {
+                    lists.entry(folder.clone()).or_insert(c.id);
+                }
+            }
+        }
+        if lists.is_empty() {
+            return Ok(0);
+        }
+        let mut rules = self.rules()?;
+        let mut made = 0;
+        for (folder, id) in lists {
+            let Ok(raw) = self.raw_message(id) else { continue };
+            let facts = crate::rules::Facts::of(&raw, "");
+            let Some(list_id) = crate::triage::signals(&facts.headers).list_id else { continue };
+            // (a rule of yours already handles it, the spam filter's own excepted)
+            if rules.iter().any(|r| r.enabled && !r.actions.contains(&crate::rules::Action::Sort) && r.matches(&facts)) {
+                continue;
+            }
+            let name = folder.strip_prefix(&prefix).unwrap_or(&folder).to_string();
+            let rule = crate::rules::Rule {
+                name: format!("Mailing list: {name}"),
+                enabled: true,
+                incoming: true,
+                manual: true,
+                all: true,
+                tests: vec![crate::rules::Test { field: "List-Id:".into(), verb: crate::rules::Verb::Contains, value: list_id, unless: false }],
+                actions: vec![crate::rules::Action::Transfer { account: None, folder }, crate::rules::Action::Stop],
+                ..Default::default()
+            };
+            let at = rules.iter().position(|r| r.actions.contains(&crate::rules::Action::Sort)).unwrap_or(rules.len());
+            rules.insert(at, rule);
+            made += 1;
+        }
+        if made > 0 {
+            self.set_rules(&rules)?;
+        }
+        Ok(made)
     }
 
     /// Sorts messages now (what the "sort" rule action and Sort Selected do): decides and moves.
@@ -1753,11 +1898,46 @@ mod tests {
     use super::*;
     use crate::header_index::read_headers;
 
+    #[test]
+    fn each_mailing_list_gets_a_folder_named_after_it() {
+        let named = crate::triage::signals(&[("list-id".into(), "Eudora-Dev <eudora-dev.hades.listmoms.net>".into())]);
+        assert_eq!(named.list_name.as_deref(), Some("Eudora-Dev"));
+        assert_eq!(list_folder(&named), "Lists/Eudora-Dev");
+        let bare = crate::triage::signals(&[("list-id".into(), "<nanog.nanog.org>".into())]);
+        assert_eq!(list_folder(&bare), "Lists/nanog");
+        let odd = crate::triage::signals(&[("list-id".into(), "\"Q&A: tips/tricks\" <qa.example.org>".into())]);
+        assert_eq!(list_folder(&odd), "Lists/Q&A tips tricks");
+        assert_eq!(list_folder(&crate::triage::Signals::default()), "Lists");
+        // an old list (ListMom: no List-Post, no software header) written to the list itself
+        let h = |pairs: &[(&str, &str)]| pairs.iter().map(|(n, v)| (n.to_string(), v.to_string())).collect::<Vec<_>>();
+        let post = h(&[
+            ("from", "Ann <ann@example.com>"),
+            ("to", "Eudora-Dev <Eudora-Dev@hades.listmoms.net>"),
+            ("reply-to", "eudora-dev@hades.listmoms.net"),
+            ("list-id", "Eudora-Dev <eudora-dev.hades.listmoms.net>"),
+            ("list-unsubscribe", "<mailto:eudora-dev-request@hades.listmoms.net?subject=unsubscribe>"),
+        ]);
+        assert!(crate::triage::signals(&post).discussion_list);
+        // a bounce address alone is any bulk sender's
+        let bounced = h(&[("from", "Bob <bob@example.org>"), ("to", "someone@example.net"), ("return-path", "<deals-bounces@shop.example>"), ("list-id", "<deals.shop.example>")]);
+        assert!(!crate::triage::signals(&bounced).discussion_list);
+        // marketing addressed to its list through a marketing service isn't one
+        let mut sent = h(&[("from", "Shop <hello@shop.example>"), ("to", "deals@shop.example"), ("list-id", "<deals.shop.example>")]);
+        assert!(crate::triage::signals(&sent).discussion_list);
+        sent.push(("feedback-id".into(), "123:abc:esp".into()));
+        assert!(!crate::triage::signals(&sent).discussion_list);
+        // a newsletter from its own list address, and one to you alone, aren't
+        let news = h(&[("from", "News <news@example.com>"), ("to", "news@example.com"), ("list-id", "<news.example.com>")]);
+        assert!(!crate::triage::signals(&news).discussion_list);
+        let mine = h(&[("from", "Shop <deals@shop.example>"), ("to", "me@example.net"), ("list-id", "<weekly.shop.example>")]);
+        assert!(!crate::triage::signals(&mine).discussion_list);
+    }
+
     fn ctx() -> Context {
         let mut lists = SenderLists::default();
         lists.allowed.insert("carol@customer.example".into());
         lists.blocked.push(("@spammy.example".into(), Action::Trash, 1));
-        Context { lists, mailbox_lists: HashMap::new(), rules: Vec::new(), phrases: Phrases::new(&default_phrases()), bulk_folders: HashMap::new(), languages: vec!["en".into(), "it".into()], phrases_groups: default_phrases(), rule_settings: HashMap::new(), own_domains: vec!["corp.example".into()], bayes: HashMap::new(), domains: HashMap::new(), listings: HashMap::new() }
+        Context { lists, mailbox_lists: HashMap::new(), rules: Vec::new(), phrases: Phrases::new(&default_phrases()), bulk_folders: HashMap::new(), list_folders: true, list_judge: Default::default(), sub_kinds: HashMap::new(), languages: vec!["en".into(), "it".into()], phrases_groups: default_phrases(), rule_settings: HashMap::new(), own_domains: vec!["corp.example".into()], bayes: HashMap::new(), domains: HashMap::new(), listings: HashMap::new() }
     }
 
     fn decide_raw(raw: &str, ctx: &Context) -> Decision {
@@ -1770,9 +1950,27 @@ mod tests {
     fn mail_is_sorted_with_reasons() {
         let c = ctx();
         let newsletter = "From: Deals <news@shop.example>\r\nList-Id: <deals.shop.example>\r\nList-Unsubscribe: <https://shop.example/u>\r\nSubject: 20% off\r\n\r\nbuy now";
-        let d = decide_raw(newsletter, &c);
+        // a shop's newsletter carries a List-Id too, but it's marketing, not a mailing list
+        assert_eq!(decide_raw(newsletter, &c).category, Category::Bulk);
+        let list = "From: Ann <ann@member.example>
+List-Id: Eudora-Dev <eudora-dev.lists.example>
+List-Post: <mailto:eudora-dev@lists.example>
+List-Unsubscribe: <mailto:eudora-dev-leave@lists.example>
+Subject: Re: importing toc files
+
+I tried it too";
+        let d = decide_raw(list, &c);
         assert_eq!(d.category, Category::List);
-        assert!(d.symbols.iter().any(|s| s.why.contains("deals.shop.example")));
+        assert!(d.symbols.iter().any(|s| s.why.contains("eudora-dev.lists.example")));
+        assert_eq!(d.action, Some(Action::Move { folder: "Lists/Eudora-Dev".into() }));
+        let announce = "From: news@vendor.example
+List-Id: <announce.vendor.example>
+List-Post: NO
+List-Unsubscribe: <https://vendor.example/u>
+Subject: New firmware
+
+out now";
+        assert_ne!(decide_raw(announce, &c).category, Category::List);
         let bulk = "From: no-reply@app.example\r\nX-SG-EID: x\r\nList-Unsubscribe: <https://app.example/u>\r\nSubject: Your weekly report\r\n\r\nstats";
         assert_eq!(decide_raw(bulk, &c).category, Category::Bulk);
         let spam = "From: winner@lotto.example\r\nX-Forefront-Antispam-Report: SFV:SPM;SCL:9\r\nAuthentication-Results: x; dmarc=fail\r\nSubject: you won\r\n\r\nclaim";
@@ -2074,7 +2272,8 @@ List-Unsubscribe: <https://travelzoo.com/u>\r\nSubject: Deal {i}\r\n\r\nx"))
         assert_eq!(decide_raw(upset, &c).category, Category::Priority);
         // marketing copy isn't an upset customer; a failing sender saying "final notice" is suspicious
         let promo = "From: deals@shop.example\r\nList-Id: <deals.shop.example>\r\nSubject: Don't miss out\r\n\r\nPrices this low are unacceptable!";
-        assert_eq!(decide_raw(promo, &c).category, Category::List);
+        // (marketing with a List-Id isn't a mailing list now: still never priority)
+        assert_ne!(decide_raw(promo, &c).category, Category::Priority);
         let phish = "From: support@bank.example\r\nAuthentication-Results: x; spf=fail; dkim=fail; dmarc=fail\r\nSubject: FINAL NOTICE: account suspended\r\n\r\nclick here";
         let d = decide_raw(phish, &c);
         assert!(!d.priority && d.symbols.iter().any(|s| s.name == "SUSPICIOUS_NOTICE"), "{d:?}");

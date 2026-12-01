@@ -1,4 +1,4 @@
-//! Mailboxes made, renamed and deleted in Eleonora, and on the server.
+//! Mailboxes made, renamed, moved, and deleted in Eleonora, and on the server.
 //!
 //! Each change is made in the library at once and queued (`pending_ops` kind `folder-change`)
 //! for the server: Microsoft 365 folders are made, renamed, or moved to Deleted Items (as Outlook
@@ -28,6 +28,8 @@ const SPECIAL: &[&str] = &[
 pub enum Action {
     Create,
     Rename,
+    /// Moved inside another folder of its account, or to its top level (the name kept).
+    Move,
     /// Moved into the account's Deleted Items / Trash (as Outlook deletes a folder).
     Delete,
 }
@@ -102,7 +104,7 @@ impl Library {
             .optional()?;
         match action {
             // not on the server yet: made there with its new name, or not at all
-            Action::Rename if !has_server_id => return Ok(()),
+            Action::Rename | Action::Move if !has_server_id => return Ok(()),
             Action::Delete if !has_server_id => {
                 if let Some(op) = waiting_create {
                     self.conn.execute("DELETE FROM pending_ops WHERE id = ?1", params![op])?;
@@ -114,6 +116,7 @@ impl Library {
         let name = match action {
             Action::Create => "create",
             Action::Rename => "rename",
+            Action::Move => "move",
             Action::Delete => "delete",
         };
         self.conn.execute(
@@ -165,6 +168,12 @@ impl Library {
 
     /// Renames a mailbox (its last name; the folders inside go with it), here and on the server.
     pub fn rename_folder(&self, folder: i64, name: &str) -> Result<String> {
+        Ok(self.rename_folder_and_rules(folder, name)?.0)
+    }
+
+    /// As `rename_folder`, and the names of the rules that pointed at it (or a folder inside
+    /// it) and now point at its new path.
+    pub fn rename_folder_and_rules(&self, folder: i64, name: &str) -> Result<(String, Vec<String>)> {
         let name = name.trim();
         if name.is_empty() || name.contains('/') {
             return Err(Error::Other("a mailbox's name can't be empty or hold a \"/\" (that makes levels)".into()));
@@ -178,12 +187,48 @@ impl Library {
             None => name.to_string(),
         };
         if to == path {
-            return Ok(to);
+            return Ok((to, Vec::new()));
         }
         let parent: Option<i64> = self.conn.query_row("SELECT parent FROM folders WHERE id = ?1", params![folder], |r| r.get(0))?;
         self.repath_folder(account, folder, &path, &to, parent)?;
         self.queue_folder_change(&kind, folder, Action::Rename)?;
-        Ok(to)
+        let rules = crate::rules::retarget_rules(&self.conn, account, &path, &to)?;
+        Ok((to, rules))
+    }
+
+    /// Moves a mailbox (with the folders inside) into another folder of the same account, or to
+    /// the account's top level (`parent` None), here and on the server; rules pointing at it
+    /// follow. Its new path and the rules changed. The server's own folders and the Online
+    /// Archive are never moved, nor is anything moved into the Online Archive or into itself.
+    pub fn move_folder(&self, folder: i64, parent: Option<i64>) -> Result<(String, Vec<String>)> {
+        let (account, path, role, kind) = self.folder_row(folder)?;
+        if special(&path, role.as_deref()) {
+            return Err(Error::Other(format!("{path} is one of the mail server's own folders, or in the Online Archive: it can't be moved")));
+        }
+        let name = path.rsplit('/').next().unwrap_or(&path).to_string();
+        let to = match parent {
+            None => name.clone(),
+            Some(p) => {
+                let (to_account, to_path, _, _) = self.folder_row(p)?;
+                if to_account != account {
+                    return Err(Error::Other("a mailbox moves within its own account (to put its mail in another account, transfer the messages)".into()));
+                }
+                if to_path == path || to_path.starts_with(&format!("{path}/")) {
+                    return Err(Error::Other(format!("{path} can't go inside itself")));
+                }
+                if in_online_archive(&to_path) || to_path == "Online Archive" {
+                    return Err(Error::Other("mailboxes can't be moved into the Online Archive (Eleonora never changes it)".into()));
+                }
+                format!("{to_path}/{name}")
+            }
+        };
+        if to == path {
+            return Ok((to, Vec::new()));
+        }
+        self.repath_folder(account, folder, &path, &to, parent)?;
+        self.queue_folder_change(&kind, folder, Action::Move)?;
+        let rules = crate::rules::retarget_rules(&self.conn, account, &path, &to)?;
+        Ok((to, rules))
     }
 
     /// Deletes a mailbox as Outlook does: it (with its mail and the folders inside) goes into the
@@ -234,6 +279,69 @@ impl Library {
         Ok(Some(to))
     }
 
+    /// Joins the mailboxes a classic import made twice under two names: "356Stuff.fol/911" (an import
+    /// into an account of its own kept classic's file names, before 2.0.18) and "356Stuff/911" (one
+    /// into an account kept the plain name), in accounts with no server. Each message moves into the
+    /// plain-named twin (a message in both is kept once), and a classic name with no twin takes its
+    /// plain name. Rules already match either spelling. (folders joined, renamed).
+    pub fn join_classic_names(&self) -> Result<(usize, usize)> {
+        let accounts: Vec<(i64, String)> = {
+            let mut stmt = self.conn.prepare("SELECT id, kind FROM accounts")?;
+            stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?.collect::<rusqlite::Result<_>>()?
+        };
+        let (mut joined, mut renamed) = (0, 0);
+        for (account, kind) in accounts {
+            if on_server(&kind) {
+                continue;
+            }
+            let folders: Vec<(i64, String)> = {
+                let mut stmt = self.conn.prepare("SELECT id, path FROM folders WHERE account = ?1 ORDER BY length(path), path")?;
+                stmt.query_map(params![account], |r| Ok((r.get(0)?, r.get(1)?)))?.collect::<rusqlite::Result<_>>()?
+            };
+            for (id, path) in folders {
+                let plain = crate::import::without_classic_endings(&path);
+                if plain.is_empty() || plain == path {
+                    continue;
+                }
+                self.in_transaction(|| {
+                    let twin: Option<i64> = self
+                        .conn
+                        .query_row("SELECT id FROM folders WHERE account = ?1 AND lower(path) = lower(?2) AND id <> ?3", params![account, plain, id], |r| r.get(0))
+                        .optional()?;
+                    match twin {
+                        Some(twin) => {
+                            // (the triggers keep each folder's counts)
+                            self.conn.execute("UPDATE OR IGNORE locations SET folder = ?2 WHERE folder = ?1", params![id, twin])?;
+                            self.conn.execute("DELETE FROM locations WHERE folder = ?1", params![id])?;
+                            self.conn.execute("UPDATE copies SET folder = ?2 WHERE folder = ?1", params![id, twin])?;
+                            self.conn.execute("UPDATE OR IGNORE server_items SET folder = ?2 WHERE folder = ?1", params![id, twin])?;
+                            self.conn.execute("DELETE FROM server_items WHERE folder = ?1", params![id])?;
+                            self.conn.execute("UPDATE folders SET parent = ?2 WHERE parent = ?1", params![id, twin])?;
+                            for table in ["folder_counts", "sync_state", "listed_folders"] {
+                                // (tables an older library may not have yet)
+                                let _ = self.conn.execute(&format!("DELETE FROM {table} WHERE folder = ?1"), params![id]);
+                            }
+                            self.conn.execute("DELETE FROM pending_ops WHERE kind = ?1 AND json_extract(payload, '$.folder') = ?2", params![KIND, id])?;
+                            self.conn.execute("DELETE FROM folders WHERE id = ?1", params![id])?;
+                            joined += 1;
+                        }
+                        None => {
+                            let parent: Option<i64> = match plain.rsplit_once('/') {
+                                Some((up, _)) => self.conn.query_row("SELECT id FROM folders WHERE account = ?1 AND lower(path) = lower(?2)", params![account, up], |r| r.get(0)).optional()?,
+                                None => None,
+                            };
+                            let name = plain.rsplit('/').next().unwrap_or(&plain).to_string();
+                            self.conn.execute("UPDATE folders SET path = ?2, name = ?3, parent = ?4 WHERE id = ?1", params![id, plain, name, parent])?;
+                            renamed += 1;
+                        }
+                    }
+                    Ok(())
+                })?;
+            }
+        }
+        Ok((joined, renamed))
+    }
+
     /// The path steps of a folder, top first, each with its server id when known.
     fn folder_steps(&self, folder: i64) -> Result<Vec<FolderStep>> {
         let (account, path): (i64, String) = self.conn.query_row("SELECT account, path FROM folders WHERE id = ?1", params![folder], |r| Ok((r.get(0)?, r.get(1)?)))?;
@@ -268,6 +376,7 @@ impl Library {
             let action = match v["action"].as_str() {
                 Some("create") => Action::Create,
                 Some("rename") => Action::Rename,
+                Some("move") => Action::Move,
                 Some("delete") => Action::Delete,
                 _ => {
                     self.conn.execute("DELETE FROM pending_ops WHERE id = ?1", params![op])?;
@@ -309,13 +418,16 @@ impl Library {
 /// Makes the folder changes on Microsoft 365 (the change thread: no database here).
 pub fn carry_out_graph(client: &mut crate::graph::GraphClient, jobs: &[FolderJob]) -> Vec<FolderDone> {
     let mut done = Vec::with_capacity(jobs.len());
+    // (a folder moved earlier in this round may have a new id: later jobs use it)
+    let mut renumbered: std::collections::HashMap<String, String> = std::collections::HashMap::new();
     for job in jobs {
         client.set_mailbox(job.mailbox.clone());
         let mut ids = Vec::new();
+        let server_id = job.server_id.as_ref().map(|id| renumbered.get(id).cloned().unwrap_or_else(|| id.clone()));
         let outcome = (|| -> Result<()> {
-            match (job.action, &job.server_id) {
-                // made (or, renamed before it was ever on the server, made with its new name)
-                (Action::Create, _) | (Action::Rename, None) => {
+            match (job.action, &server_id) {
+                // made (or, renamed or moved before it was ever on the server, made where it is now)
+                (Action::Create, _) | (Action::Rename | Action::Move, None) => {
                     let mut parent: Option<String> = None;
                     for step in &job.path {
                         let id = match &step.server_id {
@@ -333,6 +445,27 @@ pub fn carry_out_graph(client: &mut crate::graph::GraphClient, jobs: &[FolderJob
                 (Action::Rename, Some(id)) => {
                     let name = job.path.last().map(|s| s.name.as_str()).unwrap_or_default();
                     client.rename_folder(id, name)
+                }
+                (Action::Move, Some(id)) => {
+                    // into its new parent (the folders above it made there first when they aren't),
+                    // or the mailbox's top ("msgfolderroot")
+                    let mut parent: Option<String> = None;
+                    for step in &job.path[..job.path.len().saturating_sub(1)] {
+                        let pid = match &step.server_id {
+                            Some(pid) => renumbered.get(pid).cloned().unwrap_or_else(|| pid.clone()),
+                            None => {
+                                let pid = client.ensure_folder(parent.as_deref(), &step.name)?;
+                                ids.push((step.folder, pid.clone()));
+                                pid
+                            }
+                        };
+                        parent = Some(pid);
+                    }
+                    let new_id = client.move_folder(id, parent.as_deref().unwrap_or("msgfolderroot"))?;
+                    if !new_id.is_empty() {
+                        ids.push((job.folder, new_id));
+                    }
+                    Ok(())
                 }
                 (Action::Delete, Some(id)) => {
                     let to = job.trash.as_deref().unwrap_or("deleteditems");
@@ -352,6 +485,11 @@ pub fn carry_out_graph(client: &mut crate::graph::GraphClient, jobs: &[FolderJob
             Err(e) => Err(e.to_string()),
         };
         let stop = matches!(&outcome, Err(e) if e == "canceled");
+        if let (Some(old), Some((_, new))) = (&server_id, ids.iter().find(|(f, _)| *f == job.folder)) {
+            if old != new {
+                renumbered.insert(old.clone(), new.clone());
+            }
+        }
         done.push(FolderDone { op: job.op, ids, outcome });
         if stop {
             break;
@@ -395,7 +533,7 @@ pub fn carry_out_imap(session: &mut crate::imap_sync::Session, delimiter: &str, 
         let name = last.first().map(|s| s.name.clone()).unwrap_or_default();
         let outcome = (|| -> Result<()> {
             match (job.action, &job.server_id) {
-                (Action::Create, _) | (Action::Rename, None) => {
+                (Action::Create, _) | (Action::Rename | Action::Move, None) => {
                     let full = name_under(session, parents, &name, &mut ids)?;
                     if let Err(e) = session.create(&full) {
                         let exists = session.list(Some(""), Some(&full)).map(|l| l.iter().next().is_some()).unwrap_or(false);
@@ -407,7 +545,7 @@ pub fn carry_out_imap(session: &mut crate::imap_sync::Session, delimiter: &str, 
                     ids.push((job.folder, full));
                     Ok(())
                 }
-                (Action::Rename, Some(old)) => {
+                (Action::Rename | Action::Move, Some(old)) => {
                     let full = name_under(session, parents, &name, &mut ids)?;
                     session.rename(old, &full).map_err(|e| Error::Other(format!("renaming the folder: {e}")))?;
                     let _ = session.subscribe(&full);
@@ -438,7 +576,19 @@ pub fn record(library: &Library, done: &[FolderDone]) -> Result<(u64, u64, Optio
     library.in_transaction(|| {
         for d in done {
             for (folder, id) in &d.ids {
+                let (old, account, path): (Option<String>, i64, String) =
+                    conn.query_row("SELECT server_id, account, path FROM folders WHERE id = ?1", params![folder], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?;
                 conn.execute("UPDATE folders SET server_id = ?2 WHERE id = ?1", params![folder, id])?;
+                // (IMAP: the folders inside were renamed with it there; their server names are the
+                // old name plus the delimiter and their own, so they take the new name in front.
+                // Microsoft's and Google's ids don't start with the parent's: untouched.)
+                if let Some(old) = old.filter(|o| o != id && !o.is_empty()) {
+                    conn.execute(
+                        "UPDATE folders SET server_id = ?3 || substr(server_id, length(?2) + 1) \
+                         WHERE account = ?1 AND path LIKE ?4 || '/%' AND substr(server_id, 1, length(?2)) = ?2 AND length(server_id) > length(?2) + 1",
+                        params![account, old, id, path],
+                    )?;
+                }
             }
             match &d.outcome {
                 Ok(()) => {
@@ -506,6 +656,133 @@ mod tests {
         assert!(l.rename_folder(inbox, "In").is_err() && l.delete_folder(inbox).is_err());
         assert!(l.create_folder(7, "Online Archive/X").is_err());
         assert!(l.rename_folder(id, "a/b").is_err());
+    }
+
+    #[test]
+    fn classic_mailboxes_imported_under_two_names_are_joined() {
+        let (_dir, l) = library();
+        l.conn.execute("INSERT INTO accounts (id, kind, address, name, created) VALUES (8, 'eudora', 'old@x.com', '', 0)", []).unwrap();
+        let f = |p: &str| db::ensure_folder(&l.conn, 8, p).unwrap();
+        let (fol, fol_911, fol_only, plain_911) = (f("356Stuff.fol"), f("356Stuff.fol/911"), f("356Stuff.fol/Only.mbx"), f("356Stuff/911"));
+        let server = f("Work.fol/Projects");
+        let put = |n: i64, folder: i64| {
+            l.conn.execute(
+                "INSERT OR IGNORE INTO messages (id, content_hash, message_id, date, date_source, from_display, subject, snippet, size, attachment_count, parse_status, pack, pack_offset, pack_len, added)
+                 VALUES (?1, ?2, ?3, 1, 0, '', 's', '', 1, 0, 0, 0, 0, 0, 1)",
+                params![n, format!("h{n}").into_bytes(), format!("<{n}@x>")],
+            ).unwrap();
+            l.conn.execute("INSERT INTO locations (message, folder, date) VALUES (?1, ?2, 1)", params![n, folder]).unwrap();
+        };
+        put(1, fol_911); // only under the classic name
+        put(2, fol_911); // under both
+        put(2, plain_911);
+        put(3, fol_only);
+        put(4, server);
+        // a server account's folder is never touched
+        let g = db::ensure_folder(&l.conn, 7, "Keep.fol").unwrap();
+        assert_eq!(l.join_classic_names().unwrap(), (2, 3));
+        let paths: Vec<String> = {
+            let mut stmt = l.conn.prepare("SELECT path FROM folders WHERE account = 8 ORDER BY path").unwrap();
+            stmt.query_map([], |r| r.get(0)).unwrap().collect::<rusqlite::Result<_>>().unwrap()
+        };
+        assert_eq!(paths, vec!["356Stuff", "356Stuff/911", "356Stuff/Only", "Work", "Work/Projects"]);
+        let in_911: i64 = l.conn.query_row("SELECT COUNT(*) FROM locations WHERE folder = ?1", [plain_911], |r| r.get(0)).unwrap();
+        assert_eq!(in_911, 2, "each message once");
+        let count: i64 = l.conn.query_row("SELECT messages FROM folder_counts WHERE folder = ?1", [plain_911], |r| r.get(0)).unwrap();
+        assert_eq!(count, 2);
+        let parent: Option<i64> = l.conn.query_row("SELECT parent FROM folders WHERE id = ?1", [fol_only], |r| r.get(0)).unwrap();
+        let top: i64 = l.conn.query_row("SELECT id FROM folders WHERE account = 8 AND path = '356Stuff'", [], |r| r.get(0)).unwrap();
+        assert_eq!(parent, Some(top));
+        assert!(top != fol, "the classic name's folder joined the plain one");
+        let kept: String = l.conn.query_row("SELECT path FROM folders WHERE id = ?1", [g], |r| r.get(0)).unwrap();
+        assert_eq!(kept, "Keep.fol");
+        assert_eq!(l.join_classic_names().unwrap(), (0, 0));
+    }
+
+    #[test]
+    fn renaming_a_mailbox_points_the_rules_at_its_new_name() {
+        use crate::rules::{Action, Rule};
+        let (_dir, l) = library();
+        l.create_folder(7, "Clients/Acme").unwrap();
+        let rule = |name: &str, actions: Vec<Action>| Rule { name: name.into(), enabled: true, manual: true, all: true, actions, ..Default::default() };
+        l.set_rules(&[
+            rule("Acme", vec![Action::Transfer { account: Some("ME@x.com".into()), folder: "Clients/Acme".into() }]),
+            rule("Classic", vec![Action::Copy { account: None, folder: "Clients.fol/Acme.mbx".into() }]),
+            rule("Other account", vec![Action::Transfer { account: Some("else@y.com".into()), folder: "Clients/Acme".into() }]),
+            rule("Elsewhere", vec![Action::Transfer { account: None, folder: "Clientele".into() }]),
+        ])
+        .unwrap();
+        let top: i64 = l.conn.query_row("SELECT id FROM folders WHERE path = 'Clients'", [], |r| r.get(0)).unwrap();
+        let (to, changed) = l.rename_folder_and_rules(top, "Customers").unwrap();
+        assert_eq!(to, "Customers");
+        assert_eq!(changed, vec!["Acme".to_string(), "Classic".to_string()]);
+        let folders: Vec<String> = l
+            .rules()
+            .unwrap()
+            .iter()
+            .flat_map(|r| r.actions.iter().map(|a| match a { Action::Transfer { folder, .. } | Action::Copy { folder, .. } => folder.clone(), _ => String::new() }).collect::<Vec<_>>())
+            .collect();
+        assert_eq!(folders, vec!["Customers/Acme", "Customers/Acme", "Clients/Acme", "Clientele"]);
+        // a rule for each message's own account stays while another account still has the old name
+        db::ensure_folder(&l.conn, 7, "Old").unwrap();
+        l.conn.execute("INSERT INTO accounts (id, kind, address, name, created) VALUES (8, 'imap', 'else@y.com', '', 0)", []).unwrap();
+        db::ensure_folder(&l.conn, 8, "Old").unwrap();
+        l.set_rules(&[rule("Own", vec![Action::Transfer { account: None, folder: "Old".into() }])]).unwrap();
+        let old: i64 = l.conn.query_row("SELECT id FROM folders WHERE account = 7 AND path = 'Old'", [], |r| r.get(0)).unwrap();
+        assert!(l.rename_folder_and_rules(old, "New").unwrap().1.is_empty());
+    }
+
+    #[test]
+    fn a_mailbox_moves_inside_another_or_to_the_top_with_its_rules() {
+        use crate::rules::{Action as R, Rule};
+        let (_dir, l) = library();
+        let acme = l.create_folder(7, "Clients/Acme/Invoices").unwrap();
+        let _ = acme;
+        let archive = l.create_folder(7, "Old/2019").unwrap();
+        l.conn.execute("UPDATE folders SET server_id = 'S' || id", []).unwrap();
+        l.conn.execute("DELETE FROM pending_ops", []).unwrap();
+        l.set_rules(&[Rule { name: "Acme".into(), enabled: true, manual: true, all: true, actions: vec![R::Transfer { account: None, folder: "Clients/Acme/Invoices".into() }], ..Default::default() }])
+            .unwrap();
+        let id = |p: &str| -> i64 { l.conn.query_row("SELECT id FROM folders WHERE account = 7 AND path = ?1", [p], |r| r.get(0)).unwrap() };
+        let path = |f: i64| -> String { l.conn.query_row("SELECT path FROM folders WHERE id = ?1", [f], |r| r.get(0)).unwrap() };
+        let acme = id("Clients/Acme");
+        let invoices = id("Clients/Acme/Invoices");
+        // into another folder: what's inside goes along, the rule follows, a move is queued
+        let (to, rules) = l.move_folder(acme, Some(archive)).unwrap();
+        assert_eq!(to, "Old/2019/Acme");
+        assert_eq!(path(invoices), "Old/2019/Acme/Invoices");
+        assert_eq!(rules, vec!["Acme".to_string()]);
+        let action: String = l.conn.query_row("SELECT json_extract(payload, '$.action') FROM pending_ops", [], |r| r.get(0)).unwrap();
+        assert_eq!(action, "move");
+        let parent: i64 = l.conn.query_row("SELECT parent FROM folders WHERE id = ?1", [acme], |r| r.get(0)).unwrap();
+        assert_eq!(parent, archive);
+        // to the top level
+        assert_eq!(l.move_folder(acme, None).unwrap().0, "Acme");
+        assert_eq!(path(invoices), "Acme/Invoices");
+        // never into itself, into the Online Archive, into another account, or a special folder
+        assert!(l.move_folder(acme, Some(invoices)).is_err());
+        let inbox = l.create_folder(7, "Inbox").unwrap();
+        assert!(l.move_folder(inbox, Some(archive)).is_err());
+        let oa = db::ensure_folder(&l.conn, 7, "Online Archive/Stuff").unwrap();
+        assert!(l.move_folder(acme, Some(oa)).is_err());
+        l.conn.execute("INSERT INTO accounts (id, kind, address, name, created) VALUES (8, 'imap', 'else@y.com', '', 0)", []).unwrap();
+        let other = db::ensure_folder(&l.conn, 8, "Elsewhere").unwrap();
+        assert!(l.move_folder(acme, Some(other)).is_err());
+        // a name taken where it goes
+        l.create_folder(7, "Old/2019/Acme").unwrap();
+        assert!(l.move_folder(acme, Some(archive)).is_err());
+    }
+
+    #[test]
+    fn an_imap_folders_inside_follow_its_new_server_name() {
+        let (_dir, l) = library();
+        let top = l.create_folder(7, "Work").unwrap();
+        let inner = l.create_folder(7, "Work/Notes").unwrap();
+        l.conn.execute("UPDATE folders SET server_id = 'Work' WHERE id = ?1", [top]).unwrap();
+        l.conn.execute("UPDATE folders SET server_id = 'Work.Notes' WHERE id = ?1", [inner]).unwrap();
+        record(&l, &[FolderDone { op: 0, ids: vec![(top, "Old.Work".into())], outcome: Ok(()) }]).unwrap();
+        let name: String = l.conn.query_row("SELECT server_id FROM folders WHERE id = ?1", [inner], |r| r.get(0)).unwrap();
+        assert_eq!(name, "Old.Work.Notes");
     }
 
     #[test]

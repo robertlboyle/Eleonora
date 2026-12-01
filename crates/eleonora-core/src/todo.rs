@@ -605,7 +605,7 @@ impl Library {
         let t = self.todo(id)?;
         let mut text = t.title.clone();
         if let Some(d) = t.due {
-            text.push_str(&format!(" (due {})", chrono::DateTime::from_timestamp(d, 0).unwrap_or_default().format("%a %b %-d")));
+            text.push_str(&format!(" (due {})", crate::locale::day_of(&chrono::DateTime::from_timestamp(d, 0).unwrap_or_default().date_naive())));
         }
         if !t.notes.trim().is_empty() {
             text.push_str(&format!(" — {}", t.notes.trim()));
@@ -617,7 +617,7 @@ impl Library {
     /// own apps use.
     pub fn twos_add(&self, text: &str) -> Result<()> {
         let (Some(user), true) = self.twos_settings()? else {
-            return Err(Error::Other("Twos isn't set up: Settings ▸ To Do ▸ Twos (your user id and token)".into()));
+            return Err(Error::Other("Twos isn't set up: Settings ▸ Calendar and To Do ▸ To Do (your user id and token)".into()));
         };
         let token = crate::graph::load_secret(&format!("twos:{user}")).and_then(|b| String::from_utf8(b).ok()).ok_or_else(|| Error::Other("Twos' token isn't on this computer".into()))?;
         crate::twos::add_to_today(&user, &token, text)

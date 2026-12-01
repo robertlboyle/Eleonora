@@ -88,7 +88,7 @@ fn with_program<T>(handle: &tauri::AppHandle, f: impl FnOnce(&mut Running) -> Re
         }
     }
     if slot.is_none() {
-        let (_, dir) = eleonora_core::voices::installed().ok_or("The natural voices aren't downloaded: Settings ▸ General ▸ Speech ▸ Download Natural Voices.")?;
+        let (_, dir) = eleonora_core::voices::installed().ok_or("The natural voices aren't downloaded: Settings ▸ Accessibility and sound ▸ Read aloud and voices ▸ Download Natural Voices.")?;
         let program = eleonora_core::voices::program_in(&dir);
         let mut cmd = Command::new(&program);
         // its error output goes into the log

@@ -579,14 +579,15 @@ fn folder_change(client: &mut GoogleClient, job: &crate::folder_changes::FolderJ
     let labels = client.labels()?;
     let by_id = |id: &str| labels.iter().find(|(l, _, _)| l == id).map(|(_, n, _)| n.clone());
     match (job.action, &job.server_id) {
-        (Action::Create, _) | (Action::Rename, None) => {
+        (Action::Create, _) | (Action::Rename | Action::Move, None) => {
             let id = match labels.iter().find(|(_, n, _)| n.eq_ignore_ascii_case(&name)) {
                 Some((id, _, _)) => id.clone(),
                 None => client.make_label(&name)?,
             };
             ids.push((job.folder, id));
         }
-        (Action::Rename, Some(id)) => {
+        // (a move is the label renamed to its new full path)
+        (Action::Rename | Action::Move, Some(id)) => {
             let Some(old) = by_id(id) else {
                 // (gone in Gmail: made again under its new name)
                 let made = client.make_label(&name)?;

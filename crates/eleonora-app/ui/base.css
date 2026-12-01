@@ -77,7 +77,8 @@ button, select, input { font: inherit; color: inherit; }
   border-radius: var(--field-radius);
 }
 .search:focus-within { border-color: var(--accent); box-shadow: 0 0 0 2px var(--accent-soft); }
-.search-icon { color: var(--muted); }
+.search-icon { color: var(--muted); background: none; border: 0; padding: 0; margin: 0; font: inherit; cursor: pointer; display: inline-flex; align-items: center; }
+.search-icon:hover { color: inherit; }
 .search input { flex: 1; min-width: 0; border: 0; outline: 0; padding: 6px 0; background: transparent; user-select: text; }
 .search select { border: 0; background: transparent; color: var(--muted); outline: 0; }
 
@@ -111,6 +112,12 @@ button, select, input { font: inherit; color: inherit; }
 .cw-inner .cw-head { cursor: move; background: linear-gradient(#f3f1ee, #e1ddd7); }
 .cw-inner.max { left: 0 !important; top: 0 !important; width: 100% !important; height: 100% !important; resize: none; border-radius: 0; }
 .cw-inner.min { height: auto !important; resize: none; }
+/* a maximized window minimized: a title bar along the bottom, side by side, out of the way of the
+   tree and the list (Ctrl+1 / Ctrl+Tab with the reading pane hidden) */
+.cw-inner.max.min { top: auto !important; bottom: 0; left: calc(var(--min-at, 0) * 264px) !important; width: 260px !important; }
+/* a message beside the Mailboxes pane (its □ button): over the list and preview only */
+.cw-inner.max.beside { left: var(--beside-left, 0px) !important; width: calc(100% - var(--beside-left, 0px)) !important; }
+.cw-inner.max.beside.min { left: calc(var(--beside-left, 0px) + var(--min-at, 0) * 264px) !important; width: 260px !important; }
 .cw-inner.min .cw-frame, .cw-dock.min .cw-frame { display: none; }
 /* Gmail: boxes docked at the bottom right */
 #dock { position: fixed; right: 16px; bottom: 0; z-index: 40; display: flex; flex-direction: row-reverse; align-items: flex-end; gap: 12px; pointer-events: none; }
@@ -450,21 +457,50 @@ body.reading-replace #m-back { display: inline-flex; }
 .about-new { max-height: 14em; overflow: auto; }
 .about-new ul { margin: 4px 0; padding-left: 20px; }
 .about-new li { margin: 3px 0; }
-/* Settings: the pages down the left, one page at a time */
-#prefs[open] { width: min(960px, 94vw); height: min(720px, 88vh); max-height: none; padding: 0; overflow: hidden;
-  display: grid; grid-template-columns: 210px 1fr; grid-template-rows: auto 1fr auto; }
-#prefs > .dlg-x { position: absolute; top: 10px; right: 10px; margin: 0; }
-#prefs > h2 { grid-column: 1 / -1; margin: 0; padding: 14px 22px 12px; border-bottom: 1px solid var(--line); }
-#p-nav { grid-column: 1; overflow: auto; padding: 8px; border-right: 1px solid var(--line); display: flex; flex-direction: column; gap: 2px; }
-#p-nav button { text-align: left; padding: 8px 12px; border: 0; border-radius: 6px; background: transparent; color: var(--text); font: inherit; cursor: pointer; }
+/* Settings: a search across the top,
+   categories with their icons down the left (a category's pages open beneath it), each setting
+   a card on the right */
+#prefs[open] { width: calc(100vw - 24px); height: calc(100vh - 24px); max-width: none; max-height: none; padding: 0; overflow: hidden;
+  display: grid; grid-template-columns: 250px 1fr; grid-template-rows: auto 1fr auto; }
+#prefs > .dlg-x { position: absolute; top: 12px; right: 12px; margin: 0; z-index: 2; }
+#p-head { grid-column: 1 / -1; display: flex; align-items: center; gap: 16px; padding: 12px 56px 12px 22px; border-bottom: 1px solid var(--line); flex-wrap: wrap; }
+#p-head h2 { margin: 0; font-size: 1.3em; flex: none; }
+#p-head .p-search { flex: 1 1 280px; max-width: 460px; display: flex; align-items: center; gap: 8px; padding: 6px 12px; border: 1px solid var(--line-strong); border-radius: 999px; background: var(--field); }
+#p-head .p-search:focus-within { border-color: var(--accent); box-shadow: 0 0 0 2px var(--accent-soft, #1a5fd633); }
+#p-head .p-search input { flex: 1; min-width: 0; border: 0; outline: 0; background: transparent; color: inherit; font: inherit; padding: 0; }
+#p-head .p-search .icon, #p-head .p-search [data-icon] { opacity: 0.6; }
+#p-layout-row { display: flex; align-items: center; gap: 6px; margin: 0; font-size: 0.92em; color: var(--muted); }
+#p-nav { grid-column: 1; overflow: auto; padding: 10px 8px; border-right: 1px solid var(--line); display: flex; flex-direction: column; gap: 1px; background: var(--window, transparent); }
+#p-nav button { display: flex; align-items: center; gap: 10px; text-align: left; padding: 7px 10px; border: 0; border-radius: 8px; background: transparent; color: var(--text); font: inherit; cursor: pointer; }
+#p-nav button .icon { width: 1.05em; height: 1.05em; flex: none; opacity: 0.75; }
 #p-nav button:hover { background: var(--hover, #8881); }
+#p-nav .p-cat[aria-expanded="true"] { font-weight: 600; }
 #p-nav button.on { background: var(--selected); color: var(--selected-text); }
-#p-pages { grid-column: 2; overflow: auto; padding: 4px 22px 18px; }
-#p-pages > section[hidden] { display: none; }
+#p-nav .p-subs { display: flex; flex-direction: column; gap: 1px; margin: 1px 0 6px 18px; padding-left: 10px; border-left: 1px solid var(--line); }
+#p-nav .p-sub { padding: 5px 10px; font-size: 0.95em; }
+#p-pages { grid-column: 2; overflow: auto; padding: 6px 26px 22px; }
+#p-pool { display: none; }
+#p-pages .p-page-head { margin: 10px 0 14px; }
+#p-pages .p-crumb { font-size: 0.85em; color: var(--muted); text-transform: uppercase; letter-spacing: 0.04em; min-height: 1em; }
+#prefs #p-pages .p-page-title { margin: 2px 0 4px; font-size: 1.45em; font-weight: 600; }
+#p-pages .p-group { margin: 0 0 14px; padding: 12px 18px 14px; border: 1px solid var(--line); border-radius: 12px; background: var(--reader); box-shadow: 0 1px 2px #0000000d; }
+#prefs #p-pages .p-group > h3:first-child { margin-top: 2px; font-size: 1.05em; }
+#p-pages .p-group.p-solo > h3:first-child { display: none; }
+#p-pages .p-group .p-note { color: var(--muted); }
+#p-pages .p-sum { margin: 6px 0; font-weight: 600; }
+#p-pages .p-result-crumb { display: block; margin: 16px 0 6px; padding: 0; border: 0; background: none; color: var(--accent); font: inherit; font-size: 0.9em; font-weight: 600; cursor: pointer; text-align: left; }
+#p-pages .p-result-crumb:hover { text-decoration: underline; }
+#p-pages .p-hit { background: var(--hit, #ffe58a55); border-radius: 4px; box-shadow: 0 0 0 3px var(--hit, #ffe58a55); }
 #prefs > .p-buttons { grid-column: 1 / -1; margin: 0; padding: 10px 22px; background: var(--reader); border-top: 1px solid var(--line); }
-@media (max-width: 640px) {
+/* an editor shown in its Settings page instead of a window of its own */
+#p-pages dialog.p-embedded { position: static; display: block; inset: auto; width: auto; max-width: none; height: auto; max-height: none; margin: 8px 0 0; padding: 0; border: 0; border-radius: 0; box-shadow: none; background: transparent; color: inherit; overflow: visible; }
+#p-pages dialog.p-embedded > h2:first-child { display: none; }
+#p-pages .p-has-editor .p-sum, #p-pages .p-has-editor > .p-find:has(> [data-open]) { display: none; }
+@media (prefers-color-scheme: dark) { #p-pages .p-hit { --hit: #8a6d0055; } #p-pages .p-group { box-shadow: none; } }
+@media (max-width: 720px) {
   #prefs[open] { grid-template-columns: 1fr; grid-template-rows: auto auto 1fr auto; }
-  #p-nav { grid-column: 1; flex-direction: row; flex-wrap: wrap; border-right: 0; border-bottom: 1px solid var(--line); }
+  #p-nav { grid-column: 1; flex-direction: row; flex-wrap: wrap; border-right: 0; border-bottom: 1px solid var(--line); max-height: 30vh; }
+  #p-nav .p-subs { flex-direction: row; flex-wrap: wrap; margin: 0; border: 0; }
   #p-pages { grid-column: 1; }
 }
 /* the × in every dialog's top-right corner */
@@ -502,6 +538,7 @@ dialog[open] { overflow: auto; }
 .a-result.bad { color: #c62828; }
 .p-change { font-size: 0.9em; padding: 2px 10px; border-radius: 4px; border: 1px solid var(--line-strong); background: var(--button); cursor: pointer; }
 #prefs h2 { margin: 0 0 12px; font-size: 1.3em; }
+#prefs #p-head h2 { margin: 0; }
 #prefs h3 { margin: 14px 0 6px; font-size: 1em; }
 #prefs label { display: block; margin: 4px 0; }
 #prefs select, #prefs input[type=text] { padding: 4px 6px; border: 1px solid var(--line-strong); border-radius: 4px; background: var(--field); }
@@ -520,7 +557,7 @@ dialog[open] { overflow: auto; }
 #m-pictures[hidden] { display: none; }
 #m-pictures button { padding: 2px 10px; border-radius: 4px; border: 1px solid currentColor; background: transparent; color: inherit; cursor: pointer; }
 .p-find { display: flex; gap: 12px; align-items: center; margin-top: 10px; }
-/* Settings ▸ Library ▸ Mail kept on this computer */
+/* Settings ▸ Data Files ▸ Mail kept on this computer */
 .keep-now { margin: 6px 0; }
 .welcome-keep { margin: 12px 0 4px; padding: 8px 10px; border: 1px solid var(--line); border-radius: 6px; }
 .keep-slider { display: flex; align-items: center; gap: 12px; margin: 8px 0 4px; }
@@ -578,13 +615,16 @@ body.edit-subjects #m-subject:hover { text-decoration: underline dotted; }
 .copy-link:hover { text-decoration: underline; }
 #m-problems { display: flex; gap: 6px; align-items: center; margin: 6px 0 0; padding: 4px 8px; border-radius: 4px; background: var(--note); color: var(--note-text); font-size: 0.92em; }
 #m-problems[hidden] { display: none; }
-#m-attachments { display: flex; flex-wrap: wrap; gap: 6px; margin: 6px 0 0; }
+/* (no text selection in the attachments: a press and drag there drags the file) */
+#m-attachments { display: flex; flex-wrap: wrap; gap: 6px; margin: 6px 0 0; user-select: none; -webkit-user-select: none; }
 #m-attachments:empty { display: none; }
 .chip { display: inline-flex; gap: 5px; align-items: center; padding: 2px 8px; border: 1px solid var(--line-strong); border-radius: 12px; background: var(--button); font-size: 0.92em; }
 #m-views { display: flex; gap: 2px; margin-top: 8px; }
 #m-views button { border: 0; background: transparent; padding: 5px 10px; cursor: pointer; color: var(--muted); border-bottom: 2px solid transparent; }
 #m-views button.on { color: var(--text); border-bottom-color: var(--accent); }
 #m-body { flex: 1; min-height: 0; display: flex; }
+/* Gmail-style's own (gmail.css) */
+.side-compose, .m-quick { display: none; }
 #m-body iframe { flex: 1; border: 0; background: #fff; }
 @media (prefers-color-scheme: dark) { #m-body iframe { background: #1e1d1b; } }
 #m-body pre.text {
@@ -697,6 +737,15 @@ body.edit-subjects #m-subject:hover { text-decoration: underline dotted; }
 .p-label { display: flex; gap: 8px; align-items: center; margin: 4px 0; }
 .p-label input[type="color"] { width: 32px; height: 24px; padding: 0; border: none; background: none; }
 #trash-list { display: flex; flex-direction: column; gap: 8px; margin: 10px 0; }
+/* Troubleshoot Sending: each step, a check or a cross (also in words: "✓" / "✗") */
+#smtp-box { width: min(720px, 92vw); }
+#smtp-box > label { display: block; margin-top: 8px; font-weight: 600; }
+#smtp-to { width: 100%; box-sizing: border-box; }
+.smtp-steps { max-height: 40vh; overflow: auto; margin: 10px 0 0; padding-left: 1.6em; overflow-wrap: anywhere; }
+.smtp-steps li { margin: 3px 0; }
+.smtp-steps li.ok b { color: #1b7f3b; }
+.smtp-steps li.bad b { color: #c62828; }
+@media (prefers-color-scheme: dark) { .smtp-steps li.ok b { color: #6fd08c; } .smtp-steps li.bad b { color: #ff8a80; } }
 .trash-line { display: flex; gap: 8px; align-items: flex-start; }
 button.danger { color: #fff; background: #c0392b; border-color: #a93226; }
 
@@ -814,17 +863,22 @@ dialog.ask .ask-field input { padding: 5px 7px; border: 1px solid var(--line-str
 .vwhy-view .vwhy-name { color: var(--muted); }
 .vwhy-view.in .vwhy-name { color: inherit; font-weight: 600; }
 .vwhy-reasons { margin: 4px 0 0 18px; padding: 0; }
-#subs-box { width: min(1100px, 96vw); }
+#subs-box { width: calc(100vw - 48px); max-width: none; }
 .subs-bar { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; margin: 8px 0; }
 .subs-bar #subs-find { flex: 1 1 220px; }
-#subs-list { max-height: 60vh; overflow: auto; }
+#subs-list { max-height: calc(100vh - 420px); min-height: 160px; overflow-y: auto; overflow-x: hidden; }
+/* inside Settings, which fills the window: the list takes the height there is; never a sideways scroll: long names and
+   addresses wrap, the buttons go under each other when they must */
+#p-pages #subs-list { max-height: calc(100vh - 330px); }
+.subs-table td:first-child { overflow-wrap: anywhere; }
 .subs-table { width: 100%; border-collapse: collapse; }
 .subs-table th { text-align: left; position: sticky; top: 0; background: var(--bg, Canvas); border-bottom: 1px solid var(--line); padding: 4px 6px; }
 .subs-table td { border-bottom: 1px solid var(--line); padding: 4px 6px; vertical-align: top; }
 .subs-table td.num { text-align: right; font-variant-numeric: tabular-nums; }
 .subs-table .subs-name { font-weight: 600; }
 .subs-table tr.subs-left { opacity: 0.6; }
-.subs-table .subs-act { white-space: nowrap; text-align: right; }
+.subs-table .subs-act { text-align: right; }
+.subs-table .subs-act button { margin: 2px 0 2px 4px; white-space: nowrap; }
 .subs-table .subs-act button { margin-left: 4px; }
 
 /* the list / message splitter: an easy grab strip (the pane between keeps its 5px), and while
@@ -851,8 +905,13 @@ body.compact-headers #message-head .m-date-line { display: inline-flex; margin-r
 body.compact-headers #message-head .m-label { display: none; }
 body.compact-headers #m-views { margin-top: 2px; }
 
-/* a message in a window of its own: only the message */
-body.reader-window #toolbar, body.reader-window #folders-pane, body.reader-window .splitter,
+/* a message in a window of its own: the message, and the look's toolbar with only what acts on
+   one message */
+body.reader-window #toolbar :is(.brand, .search, .tools, .classic-gap) { display: none !important; }
+body.reader-window #toolbar .actions .tool:not(:is([data-act="reply"], [data-act="reply-all"], [data-act="forward"], [data-act="send-again"], [data-act="redirect"], [data-act="transfer"], [data-act="label-menu"], [data-act="flag-todo"], [data-act="mark-spam"], [data-act="delete"], [data-act="print"])) { display: none !important; }
+.actions .tool.reader-only { display: none; }
+body.reader-window .actions .tool.reader-only { display: inline-flex; }
+body.reader-window #folders-pane, body.reader-window .splitter,
 body.reader-window #list-pane, body.reader-window #m-back, body.reader-window #m-max, body.reader-window #m-pop { display: none !important; }
 /* (the download's buttons and Activity are the main window's: a message window's status bar only
    says what was done to its message) */
@@ -888,12 +947,16 @@ body.contacts-mode #right { display: none !important; }
 .ab-field a { cursor: pointer; }
 .ab-notes { white-space: pre-wrap; }
 .ab-where { margin-top: 14px; font-size: 0.85em; color: var(--muted); }
-/* (no toolbar there: the message takes the stretching row, the status bar stays one line) */
-body.reader-window { grid-template-rows: 1fr auto; }
+/* (the toolbar, the message in the stretching row, the status bar one line) */
+body.reader-window { grid-template-rows: auto 1fr auto; }
 
 /* attachments: a click opens, the arrow saves, Save All… for several */
-.chip.openable { cursor: pointer; }
+/* attachments: an arrow over them, never the text cursor or a selection; a drag
+   shows the system's own drag pointer */
+#m-attachments, #m-attachments * { cursor: default; user-select: none; -webkit-user-select: none; }
+#m-attachments :is(button, .chip-save, .chip-all) { cursor: pointer; }
 .chip.openable:hover { background: var(--hover); }
+.bk-progress .p-note { white-space: pre-line; }
 .chip-save { display: inline-flex; align-items: center; border: 0; background: transparent; color: inherit; padding: 0 0 0 4px; margin-left: 2px; border-left: 1px solid var(--line); cursor: pointer; opacity: 0.75; }
 .chip-save:hover { opacity: 1; }
 .chip-all { padding: 2px 10px; border: 1px solid var(--line-strong); border-radius: 12px; background: var(--button); cursor: pointer; font-size: 0.92em; }
@@ -1242,7 +1305,7 @@ dialog.appt { width: min(680px, 94vw); }
 #folders:focus .folder.kb { outline: 2px solid var(--focus-ring, #1a5fd0); outline-offset: -2px; }
 .popup-menu button:focus-visible { outline: 2px solid var(--focus-ring, #1a5fd0); outline-offset: -2px; background: var(--hover); }
 
-/* large toolbar buttons (Settings ▸ General; classic Eudora's "Show large buttons") */
+/* large toolbar buttons (Settings ▸ Accessibility and sound; classic Eudora's "Show large buttons") */
 .big-buttons #toolbar .tool { padding: 7px 12px; min-height: 40px; }
 .big-buttons #toolbar .tool .icon { width: 1.6em; height: 1.6em; }
 .big-buttons #toolbar .tool .label { display: inline !important; font-size: 1.05em; }
@@ -1254,7 +1317,7 @@ dialog.appt { width: min(680px, 94vw); }
 .folder .twist::after, .folder .f-search::after { content: ""; position: absolute; left: 50%; top: 50%; width: 24px; height: 24px; transform: translate(-50%, -50%); }
 .folder .twist { min-width: 18px; }
 .cw-btn { height: 24px; min-width: 26px; }
-/* Roomier rows (Settings ▸ General ▸ Text size and buttons): the Eleonora look's dense lists at
+/* Roomier rows (Settings ▸ Accessibility and sound ▸ Text size and buttons): the Eleonora look's dense lists at
    24 pixels a row */
 html.roomy body.skin-eudora { --row: 24px; --folder-row: 24px; }
 
@@ -1313,9 +1376,22 @@ dialog.adv-search h2 { margin: 0 0 6px; font-size: 1.25em; }
 .cs-account { margin: 4px 0; }
 #classic-settings-box .cs-sub { margin-left: 1.8em; }
 #classic-settings-box .cs-sub2 { margin-left: 3.6em; }
+/* the mailboxes as a tree (folders open and close; a branch's tick covers what's under it) */
+#cs-mailboxes { max-height: 320px; overflow: auto; border: 1px solid var(--line); border-radius: 4px; padding: 4px 6px; margin: 6px 0; }
+#cs-mailboxes .cs-row { display: flex; align-items: center; gap: 2px; padding: 1px 0; }
+#cs-mailboxes .cs-leaf { padding-left: 22px; }
+#cs-mailboxes .cs-kids { margin-left: 18px; }
+#cs-mailboxes .cs-twisty { width: 20px; padding: 0; border: none; background: none; cursor: pointer; color: inherit; }
+#cs-mailboxes .cs-label { cursor: pointer; }
+#classic-settings-box .cs-tools { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+#classic-settings-box .cs-tools button:disabled, #classic-settings-box .p-buttons button:disabled { opacity: 0.45; cursor: default; }
+#classic-settings-box .cs-done { margin: 10px 0; padding: 10px 14px; border: 1px solid var(--line); border-radius: 6px; }
+#classic-settings-box .cs-done h3 { margin: 0 0 6px; font-size: 2em; font-weight: 800; letter-spacing: 0.04em; color: #2e7d32; outline: none; }
+#classic-settings-box .cs-done ul { margin: 2px 0 8px 1.2em; padding: 0; }
+#classic-settings-box .cs-done .cs-look { margin: 8px 0 2px; color: #b45309; }
 .cs-account input[type=password] { margin-left: 1.8em; width: 16em; }
 
-/* Settings ▸ Mail ▸ Senders whose pictures always show */
+/* Settings ▸ Reading ▸ Pictures from the web ▸ Senders whose pictures always show */
 #pic-senders-box { width: min(560px, 92vw); }
 .ps-tools { display: flex; gap: 8px; align-items: center; margin: 6px 0; }
 .ps-tools input { flex: 1; }
@@ -1362,7 +1438,7 @@ body[data-search="contacts"] #search-all, body[data-search="contacts"] #adv-sear
 body.compact-headers #m-views:not(.away) { display: none; }
 .cs-left ul { margin: 4px 0 8px 1.2em; padding: 0; }
 
-/* Settings ▸ General ▸ Address completion ▸ Edit the List */
+/* Settings ▸ Writing ▸ Address completion ▸ Edit the List */
 #completion-box { width: min(760px, 94vw); }
 .cl-tools { display: flex; gap: 8px; align-items: center; margin: 8px 0; flex-wrap: wrap; }
 .cl-tools input[type=search] { flex: 1; min-width: 200px; }
@@ -1388,3 +1464,146 @@ textarea, [contenteditable="true"], [contenteditable=""] { cursor: var(--ibeam);
    element with a cursor of its own (buttons, links, rows) keeps it. */
 :where(#message-head, #m-body pre.text, dialog, .ph-mono) :where(p, span, div, td, th, li, dd, dt, pre, code, h1, h2, h3, h4, h5, h6, b, i, em, strong, small, label, blockquote):not(:where(button, a, [role=button], select, summary) *),
 :where(#m-body pre.text, .ph-mono) { cursor: var(--ibeam); }
+
+/* a row in its label's color (classic Eudora's WholeSummaryLabelColor): a tint, or for a
+   reversed label the color itself with text that reads on it */
+.row.labeled:not(.on) { background: color-mix(in srgb, var(--row-label) 24%, transparent); }
+.row.labeled.reverse:not(.on) { background: var(--row-label-bg, #fff); color: var(--row-label); }
+.row.labeled.reverse:not(.on) .cell, .row.labeled.reverse:not(.on) :is(.s-from, .s-subject, .s-preview, .s-date, .l-from, .l-subject, .l-preview, .l-date) { color: var(--row-label); }
+.row.labeled.on { box-shadow: inset 4px 0 0 var(--row-label); }
+#prefs .p-label-reverse { display: inline-flex; align-items: center; gap: 4px; margin: 0; font-size: 0.92em; white-space: nowrap; }
+.p-label-preview { padding: 2px 10px; border-radius: 6px; background: color-mix(in srgb, var(--row-label) 24%, transparent); font-size: 0.92em; min-width: 6em; }
+.p-label-preview.reverse { background: var(--row-label-bg, #fff); color: var(--row-label); font-weight: 600; outline: 1px solid var(--line); }
+
+/* the quick label menu */
+.label-menu { min-width: 220px; max-height: 70vh; overflow: auto; }
+.label-menu button { display: flex; align-items: center; gap: 8px; width: 100%; text-align: left; padding: 5px 10px; border: 0; border-radius: 4px; background: none; color: inherit; font: inherit; cursor: pointer; }
+.label-menu button:hover, .label-menu button:focus { background: var(--hover, #8881); outline: none; }
+.label-menu .label-menu-title { padding: 4px 10px 6px; font-size: 0.85em; color: var(--muted); text-transform: uppercase; letter-spacing: 0.04em; }
+.label-menu .label-menu-mark { width: 1em; text-align: center; font-weight: 700; }
+.label-menu .c-menu-key { margin-left: auto; color: var(--muted); font-size: 0.85em; }
+.label-dot.reverse { box-shadow: 0 0 0 2px var(--reader), 0 0 0 3px currentColor; }
+/* Settings ▸ Labels: each label's number (its key) and its place in the list */
+.p-label-number { display: inline-block; min-width: 1.6em; text-align: right; color: var(--muted); font-variant-numeric: tabular-nums; }
+.p-label-move { min-width: 2em; }
+.p-label-grip { display: inline-flex; align-items: center; justify-content: center; width: 1.6em; height: 1.6em; cursor: grab; color: var(--muted); border-radius: 4px; touch-action: none; user-select: none; }
+.p-label-grip:hover, .p-label-grip:focus-visible { color: inherit; background: var(--hover, #8881); }
+.dragging-labels, .dragging-labels * { cursor: grabbing !important; user-select: none; }
+.p-label.dragging { background: var(--hover, #8882); outline: 1px dashed var(--muted); border-radius: 4px; }
+/* Settings: a choice that can't be used right now looks it (its box, its field, and its words) */
+#prefs input:disabled, #prefs select:disabled, #prefs textarea:disabled { opacity: 0.5; cursor: default; }
+#prefs label:has(> input:disabled) { color: var(--muted); }
+
+/* the AI mark above a message an AI wrote (only the user sees it), and the connector's settings */
+.m-ai { background: color-mix(in srgb, #8e44ad 10%, transparent); border-color: color-mix(in srgb, #8e44ad 40%, transparent); }
+.p-code { font-family: ui-monospace, Consolas, Menlo, monospace; font-size: 0.85em; padding: 8px 10px; border: 1px solid var(--line); border-radius: 6px; background: var(--hover, #8881); white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; }
+.p-ai-add { display: grid; grid-template-columns: max-content 1fr; gap: 6px 10px; align-items: center; margin: 8px 0; }
+.p-ai-add label { display: contents; }
+.p-ai-add .p-buttons { grid-column: 1 / -1; }
+.p-ai-test:empty { display: none; }
+.p-bad { color: var(--danger, #c0392b); }
+
+/* Settings ▸ Views: each View picked, its criteria under it, and the gallery */
+.p-view { border: 1px solid var(--line); border-radius: 6px; padding: 6px 8px; margin: 6px 0; }
+.p-view-head { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.p-view-head input { flex: 0 1 14em; }
+.p-view-head .p-kind { flex: 1 1 12em; }
+.p-view-more { margin-top: 6px; display: grid; gap: 6px; }
+.p-view-field { display: grid; grid-template-columns: 14em 1fr; gap: 4px 8px; align-items: start; }
+.p-view-field textarea, .p-view-field input { width: 100%; box-sizing: border-box; }
+.p-gallery { display: grid; gap: 4px; margin: 8px 0; }
+.p-gallery h4 { margin: 8px 0 2px; }
+.p-gallery-item { display: flex; flex-direction: column; align-items: flex-start; text-align: left; padding: 6px 8px; border: 1px solid var(--line); border-radius: 6px; background: none; color: inherit; cursor: pointer; }
+.p-gallery-item:hover, .p-gallery-item:focus-visible { background: var(--hover, #8881); }
+
+/* the Out mailbox in the sidebar when a message couldn't be sent */
+#folders .folder.out-failed, #folders .folder.out-failed * { color: #c62828; font-weight: 600; }
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) #folders .folder.out-failed, :root:not([data-theme="light"]) #folders .folder.out-failed * { color: #ff8a80; } }
+:root[data-theme="dark"] #folders .folder.out-failed, :root[data-theme="dark"] #folders .folder.out-failed * { color: #ff8a80; }
+/* Mailboxes mode's Out: what waits to be sent, above the mail sent (classic Eudora's Q) */
+#out-waiting { flex: none; padding: 4px 10px 6px; border-bottom: 1px solid var(--line); max-height: 40%; overflow-y: auto; }
+#out-waiting[hidden] { display: none; }
+.out-waiting-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; font-weight: 600; font-size: 0.92em; padding: 2px 0 4px; }
+#out-waiting .out-row { padding: 4px 0; font-size: 0.92em; }
+.out-mark { flex: none; width: 1.4em; text-align: center; font-weight: 700; color: var(--muted); }
+.out-row-failed .out-mark, .out-row-failed .p-address { color: #c62828; }
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) .out-row-failed .out-mark, :root:not([data-theme="light"]) .out-row-failed .p-address { color: #ff8a80; } }
+:root[data-theme="dark"] .out-row-failed .out-mark, :root[data-theme="dark"] .out-row-failed .p-address { color: #ff8a80; }
+
+/* Settings ▸ Font for new messages */
+.p-font-row { display: flex; flex-wrap: wrap; gap: 8px 16px; align-items: center; margin: 4px 0; }
+.p-font-row label { display: inline-flex; align-items: center; gap: 6px; }
+.p-font-row input[type="color"] { width: 40px; height: 24px; padding: 0; border: 1px solid var(--line, #ccc); }
+
+/* Classic Eudora's window tabs (its MDI task bar, 7.1): the mailbox and each message open inside */
+/* under the windows, so the tabs hang down from them: joined at the top, rounded at the bottom */
+.win-tabs { display: flex; align-items: flex-start; gap: 2px; padding: 0 4px 3px; overflow-x: auto; background: var(--pane-title); border-top: 1px solid var(--line-strong); }
+.win-tabs[hidden] { display: none; }
+.wt-tab { display: inline-flex; align-items: center; gap: 4px; max-width: 220px; margin-top: -1px; padding: 3px 4px 3px 10px; border: 1px solid var(--line); border-top: 0; border-radius: 0 0 4px 4px; background: var(--window); color: var(--text); cursor: pointer; user-select: none; white-space: nowrap; }
+.wt-tab.active { background: var(--reader); font-weight: 600; box-shadow: inset 0 -2px 0 var(--accent, #1f5fae); }
+.wt-tab:focus-visible { outline: 2px solid var(--accent, #1f5fae); outline-offset: -2px; }
+.wt-label { overflow: hidden; text-overflow: ellipsis; }
+.wt-close { width: 18px; height: 18px; padding: 0; border: 0; border-radius: 3px; background: transparent; color: var(--muted, #666); cursor: pointer; line-height: 1; }
+.wt-close:hover { background: var(--hover); color: var(--text); }
+.wt-close-all { margin-left: auto; margin-top: 3px; padding: 2px 10px; border: 1px solid var(--line); border-radius: 4px; background: var(--window); color: var(--text); cursor: pointer; white-space: nowrap; }
+.wt-close-all:hover { background: var(--hover); }
+.cw-inner.wt-behind { display: none !important; }
+/* the list sort's note: the list folders it would make */
+.sort-lists-note { margin: 0 0 8px; max-height: 30vh; overflow: auto; }
+.sort-lists-note p { margin: 0 0 4px; }
+.sort-lists-note ul { margin: 0 0 6px 18px; padding: 0; }
+.sort-lists-note { max-height: 40vh; }
+.sort-group-table { width: 100%; border-collapse: collapse; font-size: 0.95em; }
+.sort-group-table th, .sort-group-table td { text-align: left; padding: 3px 8px 3px 0; border-bottom: 1px solid var(--line, rgba(128,128,128,.25)); white-space: nowrap; }
+.sort-group-table th { position: sticky; top: 0; background: var(--panel, Canvas); }
+.sort-group-table th.sortable { cursor: pointer; user-select: none; }
+.sort-group-table th.sortable:hover { text-decoration: underline; }
+.sort-group-table td.num { text-align: right; }
+.sort-group-table td.sort-senders { white-space: normal; opacity: .75; }
+.sort-group-table tr { cursor: pointer; }
+.sort-group-table tr.open td { background: var(--select, rgba(26,95,214,.12)); }
+/* Mailing Lists and Subscriptions: the kinds shown, and headings that sort */
+.subs-kinds { display: inline-flex; gap: 10px; flex-wrap: wrap; }
+.subs-table th.sortable { cursor: pointer; user-select: none; }
+.subs-table th.sortable:hover { text-decoration: underline; }
+/* Mailing Lists and Subscriptions: what it's for, then the list, then the folders apart */
+.subs-intro { margin: 4px 0 2px; }
+.subs-what { margin: 0 0 8px 1.2em; padding: 0; }
+.subs-what li { margin: 1px 0; }
+.subs-table th:last-child { text-align: right; }
+.subs-accounts { gap: 14px; }
+.subs-gear { margin-left: auto; white-space: nowrap; }
+.asf-own-row { display: grid; grid-template-columns: 9em 1fr auto; gap: 8px; align-items: center; margin: 6px 0; }
+#asf-box .f-row { display: grid; grid-template-columns: 9em 1fr; gap: 8px; align-items: center; margin: 6px 0; }
+/* while it reads or counts: a spinner, what it's doing with the seconds, and the hourglass */
+.subs-busy { display: flex; gap: 8px; align-items: center; font-weight: 600; margin: 4px 0 6px; color: var(--accent, #1a5fd6); }
+.subs-busy[hidden] { display: none; }
+#subs-box.busy, #subs-box.busy * { cursor: progress; }
+#subs-box.busy button, #subs-box.busy input, #subs-box.busy select { cursor: auto; }
+.subs-accounts .subs-label { font-weight: 600; }
+
+/* Arranging the toolbar: the buttons are things to move, not to press (app.js arrangeToolbar) */
+.toolbar-gap { display: inline-block; width: 10px; flex: none; }
+body.toolbar-arranging #toolbar .actions > .tool,
+body.toolbar-arranging #toolbar .actions > .classic-gap,
+body.toolbar-arranging #toolbar .actions > .toolbar-gap { cursor: grab; outline: 1px dashed var(--accent, #1a5fd6); outline-offset: -1px; touch-action: none; }
+body.toolbar-arranging #toolbar .actions > .classic-gap,
+body.toolbar-arranging #toolbar .actions > .toolbar-gap { min-width: 10px; min-height: 24px; align-self: stretch; }
+body.toolbar-arranging #toolbar .actions { background: color-mix(in srgb, var(--accent, #1a5fd6) 8%, transparent); border-radius: 6px; }
+#toolbar .actions > .toolbar-dragging { opacity: 0.55; cursor: grabbing; }
+#toolbar-arrange[aria-pressed="true"] { background: var(--accent, #1a5fd6); color: #fff; border-color: var(--accent, #1a5fd6); }
+body.reader-window #toolbar-arrange, body.reader-window #toolbar-reset { display: none !important; }
+
+/* inside Settings the signature editor has no buttons of its own: Settings' Save and Cancel cover it */
+#sig-box.p-embedded #sig-buttons { display: none; }
+
+/* Settings ▸ Spelling ▸ Your Dictionary: the two word lists
+   side by side, Always change under them across the width; each list's name above it, its note
+   below, every box the same width and font */
+.spell-words { display: grid; grid-template-columns: 1fr 1fr; gap: 14px 18px; width: min(640px, 80vw); }
+.spell-words .sw-part { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.spell-words .sw-changes { grid-column: 1 / -1; }
+.spell-words .sw-label { font-weight: 600; }
+.spell-words textarea { width: 100%; box-sizing: border-box; resize: vertical; min-height: 9em; font: inherit; font-family: ui-monospace, Consolas, "SF Mono", Menlo, monospace; font-size: 0.92em; line-height: 1.4; padding: 6px 8px; }
+.spell-words .p-note { margin: 0; }
+.spell-words .sw-classic { grid-column: 1 / -1; justify-self: start; }

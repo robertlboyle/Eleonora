@@ -3,11 +3,18 @@
 //! Status, Priority, Label, and Personality criteria; the Advanced Search window builds them):
 //!
 //! - `is:unread`, `is:read`, `is:replied` (`is:answered`), `is:forwarded`, `is:redirected`,
-//!   `is:flagged` (`is:starred`), `is:unflagged`; Outlook's `isread:yes|no`, `isflagged:yes|no`
-//! - `priority:highest|high|normal|low|lowest` (or 1 to 5) and `priority:none` (the priority set
-//!   by hand, as the Priority column shows it; a header such as `importance:high` is a header search)
-//! - `label:Name` (Outlook's `category:Name`), `label:any`, `label:none`
-//! - `account:` an account's address, its name, or the name the user gave it
+//! `is:flagged` (`is:starred`), `is:unflagged`; Outlook's `isread:yes|no`, `isflagged:yes|no` -
+//! `priority:highest|high|normal|low|lowest` (or 1 to 5) and `priority:none` (the priority set by
+//! hand, as the Priority column shows it; a header such as `importance:high` is a header search) -
+//! `label:Name` (Outlook's `category:Name`), `label:any`, `label:none` - `account:` an account's
+//! address, its name, or the name the user gave it - `in:` / `folder:` a mailbox by name or path,
+//! where each message is *now* (the index's own folder field isn't updated when mail moves); a kind
+//! of mailbox means every account's mailbox of that kind, whatever it's called there: `in:inbox` =
+//! Inbox and classic Eudora's In, `in:sent` = Sent, Sent Items, Sent Mail, Sent Messages, and
+//! classic's Out, and the same for drafts, trash, junk / spam, and archive (`folder_kind`) -
+//! `from:me` (sent from any of your own addresses), `to:me`, `cc:me`, `bcc:me` - `ai:yes` (written by
+//! an AI agent: the AI mark, `ai_marks`), `ai:no`, `ai:edited`, `ai:unedited`, or `ai:` a model,
+//! agent, app, or provider (part of its name)
 //!
 //! Each is worked out as a set of message ids. Used plainly (every term must match, the usual
 //! case) it narrows the search as a bitmap checked per match, costing nothing per message; inside
@@ -30,6 +37,30 @@ pub enum Mark {
     /// A header search (`list-id:announce`, `x-mailer:*`) inside parentheses or beside OR: the
     /// header index's matches (a plain one is searched there with the rest, as before).
     Header { name: String, words: Vec<String> },
+    /// The AI mark: "" any, "edited", "unedited", else part of a model / agent / provider name.
+    Ai(String),
+    /// A mailbox by name, path, or kind (lowercase): where messages are now.
+    Folder(String),
+    /// The user's own addresses in this role (0 from, 1 to, 2 cc, 3 bcc: `message_addresses`).
+    Me(i64),
+}
+
+/// The kind of mailbox a name means, so every account's is found whatever it calls it: "inbox",
+/// "sent", "drafts", "trash", "junk", "archive", or None. Classic Eudora's names (In, Out, and
+/// ".mbx" / ".fol" endings) count too.
+pub fn folder_kind(name: &str) -> Option<&'static str> {
+    let n = name.trim().trim_matches('"').to_lowercase();
+    let n = n.rsplit('/').next().unwrap_or("");
+    let n = n.strip_suffix(".mbx").or_else(|| n.strip_suffix(".fol")).unwrap_or(n).trim();
+    Some(match n {
+        "inbox" | "in" => "inbox",
+        "sent" | "sent items" | "sent mail" | "sent messages" | "sent-mail" | "out" => "sent",
+        "drafts" | "draft" => "drafts",
+        "trash" | "deleted items" | "deleted messages" | "deleted" | "bin" | "recycle bin" => "trash",
+        "junk" | "junk email" | "junk e-mail" | "junk mail" | "spam" => "junk",
+        "archive" | "archives" => "archive",
+        _ => return None,
+    })
 }
 
 /// A piece of a query: text passed on, or one of these words.
@@ -82,6 +113,17 @@ pub fn mark_of(key: &str, value: &str) -> Option<(Mark, bool)> {
             _ => (Mark::Label(v), false),
         },
         "account" | "personality" if !v.is_empty() => (Mark::Account(v), false),
+        // (a number is the index's own folder id, as the window's folder lists search)
+        "in" | "folder" if !v.is_empty() && !v.chars().all(|c| c.is_ascii_digit()) => (Mark::Folder(v), false),
+        "from" | "sender" | "author" if v == "me" => (Mark::Me(0), false),
+        "to" if v == "me" => (Mark::Me(1), false),
+        "cc" if v == "me" => (Mark::Me(2), false),
+        "bcc" if v == "me" => (Mark::Me(3), false),
+        "ai" if !v.is_empty() => match v.as_str() {
+            "yes" | "any" | "*" | "true" => (Mark::Ai(String::new()), false),
+            "no" | "none" | "false" => (Mark::Ai(String::new()), true),
+            _ => (Mark::Ai(v), false),
+        },
         _ => return None,
     })
 }
@@ -189,6 +231,38 @@ impl crate::library::Library {
                 out.sort_unstable();
                 out.dedup();
                 Ok(out)
+            }
+            Mark::Ai(which) => {
+                let mut out: Vec<u64> = self.ai_message_ids(which)?.into_iter().map(|i| i as u64).collect();
+                out.sort_unstable();
+                out.dedup();
+                Ok(out)
+            }
+            Mark::Folder(name) => {
+                let kind = folder_kind(name);
+                let mut stmt = self.conn.prepare_cached("SELECT id, name, path FROM folders")?;
+                let folders: Vec<i64> = stmt
+                    .query_map([], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?)))?
+                    .filter_map(|r| r.ok())
+                    .filter(|(_, n, p)| {
+                        let (n, p) = (n.to_lowercase(), p.to_lowercase());
+                        n == *name || p == *name || p.ends_with(&format!("/{name}")) || (kind.is_some() && folder_kind(&n) == kind)
+                    })
+                    .map(|(id, _, _)| id)
+                    .collect();
+                if folders.is_empty() {
+                    return Ok(Vec::new());
+                }
+                let list = folders.iter().map(|i| i.to_string()).collect::<Vec<_>>().join(",");
+                ids(&format!("SELECT DISTINCT message FROM locations WHERE folder IN ({list})"), None)
+            }
+            Mark::Me(role) => {
+                let mine = self.address_ids(&self.own_addresses()?)?;
+                if mine.is_empty() {
+                    return Ok(Vec::new());
+                }
+                let list = mine.iter().map(|i| i.to_string()).collect::<Vec<_>>().join(",");
+                ids(&format!("SELECT DISTINCT message FROM message_addresses WHERE role = {role} AND address IN ({list})"), None)
             }
             Mark::Account(who) => ids(
                 "SELECT DISTINCT l.message FROM locations l JOIN folders f ON f.id = l.folder JOIN accounts a ON a.id = f.account

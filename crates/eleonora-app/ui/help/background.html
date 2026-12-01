@@ -3,9 +3,9 @@
 <p>While Eleonora is open, it keeps your mail up to date by itself in the background: each account is checked every 5 minutes, then older mail is brought down behind it. Closing Eleonora stops it; it carries on where it was next time.</p>
 <p><span class="ui">File ▸ Check Mail</span> (<kbd>Ctrl</kbd>+<kbd>M</kbd>, or <b>Check Mail</b> on the toolbar) checks every account at once.</p>
 <p>Each account can be checked more or less often: <span class="ui">Settings ▸ Accounts ▸ Check every</span> 1, 5, 10, 15, 30, or 60 minutes. A longer interval helps with a provider that limits how often you may ask, as Gmail sometimes does; Eleonora also waits by itself when a provider says it's asking too often.</p>
-<p><b>Microsoft 365 and Outlook.com Inboxes are looked at every minute</b> between checks, with one small request each. When new mail is there, that account is checked at once. A check looks at the Inbox and Sent Items every time, and at a folder whose count hasn't changed every 2 hours, so a mailbox with hundreds of folders isn't asked about every one of them every few minutes. What changed on the server (read in Outlook, calendars, contacts, To Do) is read back on its own, so new mail never waits for it.</p>
+<p><b>Microsoft 365 and Outlook.com Inboxes are looked at every minute</b> between checks, with one small request each. When new mail is there, that account is checked at once. A check looks at the Inbox and Sent Items every time, and at a folder whose count hasn't changed every 2 hours, so a mailbox with hundreds of folders isn't asked about every one of them every few minutes. A folder whose count has changed is read from its newest end until the messages are ones already here, so a big, busy folder (a monitoring mailbox with hundreds of thousands of alerts) brings in its new mail in seconds instead of being listed again in full. What changed on the server (read in Outlook, calendars, contacts, To Do) is read back on its own, so new mail never waits for it.</p>
 <p class="note">Microsoft limits how many requests a program may make to one mailbox, and every computer running Eleonora with the same account counts toward that limit. When Microsoft asks Eleonora to wait, the download log says so ("Microsoft asked Eleonora to wait 37 times…"). If it often does, check other computers less often, or close Eleonora on the ones you aren't using.</p>
-<p><span class="ui">Settings ▸ Downloading and sync</span> turns the background download on or off, and chooses whether to include the Online Archive and to bring down all of the shared mailboxes' mail.</p>
+<p><span class="ui">Settings ▸ Accounts ▸ Checking for mail</span> turns the background download on or off, and chooses whether to include the Online Archive and to bring down all of the shared mailboxes' mail.</p>
 <p class="note">If the connection drops (a new Wi-Fi network, a sleeping laptop), the download waits and carries on by itself when the connection comes back. The status bar says how long it has been waiting.</p>
 <p>Changes made elsewhere (read on your phone, moved in Outlook, deleted on the web) come into Eleonora too, and Eleonora's own changes go to the server, except for an account whose mail, calendar, or contacts you keep on this computer only: then new mail, events, and contacts still come in, but nothing goes back and nothing the server changes touches Eleonora's copy (<a href="#local-only">more</a>).</p>
 </section>
@@ -16,14 +16,14 @@
 <p>Eleonora keeps its requests small:</p>
 <ul>
 <li><b>Checks ask only what's new.</b> Once a day, each computer lists every label's messages, to make sure nothing was missed. Between those, a check asks Gmail only what has arrived since the last one: a single request when nothing has.</li>
-<li><b>A computer nobody is using checks Gmail less often.</b> When Eleonora hasn't been used for 15 minutes, it checks Gmail every 2 hours. It also reads Gmail's calendars and the changes made elsewhere at the same pace. Use Eleonora again and it checks every account at once, so the computer in front of you is always up to date. Choose the interval in <span class="ui">Settings ▸ Downloading and sync</span> (30 minutes to 8 hours, or as usual).</li>
+<li><b>A computer nobody is using checks Gmail less often.</b> When Eleonora hasn't been used for 15 minutes, it checks Gmail every 2 hours. It also reads Gmail's calendars and the changes made elsewhere at the same pace. Use Eleonora again and it checks every account at once, so the computer in front of you is always up to date. Choose the interval in <span class="ui">Settings ▸ Accounts ▸ Checking for mail</span> (30 minutes to 8 hours, or as usual).</li>
 <li><b>When Gmail asks Eleonora to slow down, every Eleonora program on the computer waits</b> until the time Gmail names, even after Eleonora is closed and opened again. Asking during that time would only make Gmail's wait longer.</li>
 <li><b>Opening Eleonora doesn't start Gmail's work over.</b> Eleonora remembers when it last read each account's calendars, contacts, and changes, so a restart carries on from there instead of reading them all again.</li>
 </ul>
 <p>Microsoft 365, IMAP, and POP3 accounts keep their own intervals (<span class="ui">Settings ▸ Accounts ▸ Check every</span>) whether or not anyone is using Eleonora.</p>
 </section>
 
-<section id="pause" data-title="Pause, Stop, and Work Offline" data-index="pause; stop; resume; work offline; slow connection; hotel Wi-Fi; Pause Old Mail; Pause All Downloading">
+<section id="pause" data-title="Pause, Stop, and Work Offline" data-index="pause; stop; resume; work offline; disk full; out of disk space; low disk space; disk nearly full; downloading held; slow connection; hotel Wi-Fi; Pause Old Mail; Pause All Downloading">
 <h1>Pause, Stop, and Work Offline</h1>
 <p>The buttons on the status bar show only what can be done next:</p>
 <table>
@@ -32,6 +32,8 @@
 <tr><th>▶ Resume</th><td>Carries on.</td></tr>
 </table>
 <p>The same are in the Special menu: <span class="ui">Pause Old Mail</span>, <span class="ui">Pause All Downloading</span>, <span class="ui">Resume Downloading</span>. A pause lasts until you resume, even if Eleonora is closed and started again.</p>
+<h2 id="disk-full">When the disk is nearly full</h2>
+<p>Eleonora never downloads mail it couldn't write. When the disk holding your library has less than <b>2 GB</b> free, downloading is held by itself, as if you had paused everything, and the status bar says so in red: <i>Disk nearly full (1.4 GB free): downloading held until there's room</i>. Mail already on its way is still written. As soon as there are <b>3 GB</b> free again (you emptied the Recycle Bin, moved files, or ran Optimize Data Files), downloading carries on by itself where it stopped; nothing is missed, and nothing needs restarting. Both moments are written in the download's log and shown in Activity.</p>
 <p><span class="ui">File ▸ Work Offline</span> keeps Eleonora off the network altogether: nothing is downloaded, nothing sent (messages wait in Out), and changes wait for the servers. An <b>Offline</b> badge shows; click it, or choose Work Offline again, to go back online. Waiting messages then go and mail is checked.</p>
 </section>
 

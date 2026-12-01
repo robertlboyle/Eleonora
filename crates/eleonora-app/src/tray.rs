@@ -34,9 +34,18 @@ pub fn set_classic(app: &tauri::AppHandle, on: bool) {
     if let Some(tray) = app.tray_by_id("eleonora") {
         let _ = tray.set_icon(Some(tray_icon(NEW.load(Ordering::Relaxed))));
     }
-    for (_, window) in app.webview_windows() {
+    for (label, window) in app.webview_windows() {
+        // (Help is Eleonora's manual: it keeps Eleonora's falcon in every look)
+        if label == "help" {
+            continue;
+        }
         let _ = window.set_icon(if on { CLASSIC_WINDOW } else { WINDOW });
     }
+}
+
+/// Eleonora's own window icon (the falcon), whatever the look: Help's.
+pub fn eleonora_icon() -> tauri::image::Image<'static> {
+    WINDOW
 }
 
 /// Minimize to Tray (classic's option): a minimized window leaves the taskbar for the tray.
@@ -75,6 +84,7 @@ pub fn install(app: &tauri::AppHandle) -> tauri::Result<()> {
         .show_menu_on_left_click(false)
         .on_menu_event(move |app, event| {
             let id = event.id().as_ref().to_string();
+            let _doing = crate::main_watch::doing(format!("tray menu {id}"));
             match id.as_str() {
                 "tray-open" => show_window(app),
                 "tray-minimize" => {
@@ -82,7 +92,14 @@ pub fn install(app: &tauri::AppHandle) -> tauri::Result<()> {
                     MINIMIZE_TO_TRAY.store(on, Ordering::Relaxed);
                     let _ = app.emit_to("main", "tray-minimize", on);
                 }
-                "exit" => app.exit(0),
+                // (the main window asks about messages being written first, as File ▸ Exit)
+                "exit" => match app.get_webview_window("main") {
+                    Some(main) => {
+                        use tauri::Emitter;
+                        let _ = main.emit_to("main", "quit-asked", ());
+                    }
+                    None => app.exit(0),
+                },
                 other => {
                     // the same commands as the menu bar's: the window does them
                     if other == "new" {
@@ -93,6 +110,7 @@ pub fn install(app: &tauri::AppHandle) -> tauri::Result<()> {
             }
         })
         .on_tray_icon_event(|tray, event| {
+            let _doing = crate::main_watch::doing("tray icon");
             if let TrayIconEvent::Click { button: MouseButton::Left, button_state: MouseButtonState::Up, .. } = event {
                 show_window(tray.app_handle());
             }

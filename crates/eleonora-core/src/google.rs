@@ -26,8 +26,11 @@ const TOKEN: &str = "https://oauth2.googleapis.com/token";
 pub const GMAIL: &str = "https://gmail.googleapis.com/gmail/v1/users/me";
 const PEOPLE: &str = "https://people.googleapis.com/v1";
 const CALENDAR: &str = "https://www.googleapis.com/calendar/v3";
-/// Everything at once: mail (read, change, send, delete), contacts, calendars.
-pub const SCOPES: &str = "openid email https://mail.google.com/ https://www.googleapis.com/auth/contacts https://www.googleapis.com/auth/calendar";
+/// Everything at once: mail, contacts, calendars. Mail through gmail.modify
+/// (read, label, move, Trash, send, insert, drafts), never https://mail.google.com/ (that adds
+/// only deleting for good, which Eleonora doesn't do): Google asks apps for the narrowest scope
+/// Sign-ins made with the wider scope keep working.
+pub const SCOPES: &str = "openid email https://www.googleapis.com/auth/gmail.modify https://www.googleapis.com/auth/contacts https://www.googleapis.com/auth/calendar";
 const ACCOUNTS: &str = "google:accounts";
 
 /// One change made in Gmail (on its web site, a phone…): labels added or taken off a message,
@@ -286,7 +289,7 @@ impl GoogleClient {
                 return Err(Error::Other(format!(
                     "Gmail asked Eleonora to slow down for {}: Eleonora asks again after {}",
                     self.account,
-                    chrono::DateTime::<chrono::Local>::from(until).format("%-I:%M %p")
+                    crate::locale::time_of(&chrono::DateTime::<chrono::Local>::from(until))
                 )));
             }
             self.refresh_if_needed()?;
@@ -593,7 +596,9 @@ impl GoogleClient {
         v["id"].as_str().map(str::to_string).ok_or_else(|| Error::Other("Gmail stored the message but gave no id".into()))
     }
 
-    /// Deletes a message for good (sync's own items only: mail goes to the Trash).
+    /// Deletes a message for good. Needs https://mail.google.com/, which Eleonora no longer asks
+    /// for (sync's old items go to the Trash instead): kept for sign-ins made before.
+    #[allow(dead_code)]
     pub fn delete_message(&mut self, id: &str) -> Result<()> {
         self.call("DELETE", &format!("{GMAIL}/messages/{id}"), None).map(|_| ())
     }

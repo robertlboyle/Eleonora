@@ -2,7 +2,7 @@
 //! program.
 //!
 //! One engine does both jobs: **Export to Classic Eudora** writes a folder classic Eudora opens
-//! as its mail folder, and the optional **classic copy kept current** (Settings ▸ Library; off
+//! as its mail folder, and the optional **classic copy kept current** (Settings ▸ Data Files; off
 //! by default) runs the same update again from the download, adding new messages, reflecting
 //! moves and deletes, writing changed rules again, and compacting a mailbox when it gets too
 //! fragmented. It's one-way: what is changed in classic Eudora never comes back.

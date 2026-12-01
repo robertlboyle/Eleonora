@@ -1,7 +1,7 @@
 <section id="moving" data-title="Moving, copying, and deleting" data-index="transfer; move; copy; Copy To; Transfer To; delete; Ctrl+D; undo; Ctrl+Z; Trash; Deleted Items; drag to folder">
 <h1>Moving, copying, and deleting</h1>
 <ul>
-<li><b>Transfer To…</b> (<kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>T</kbd>, <span class="ui">Transfer</span> on the toolbar): type part of a folder's name to find it in any account, then <kbd>Enter</kbd>. The arrow keys open and close folders in the list.</li>
+<li><b>Transfer To…</b> (<kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>T</kbd>, <span class="ui">Transfer</span> on the toolbar): it opens on the mailbox the message is in, showing only that account's folders; <span class="ui">Other accounts</span> at the bottom shows the rest. Resting the pointer on a folder with folders inside opens it, as classic Eudora's Transfer menu did. In the right-click menu, resting the pointer on <span class="ui">Transfer To…</span> or <span class="ui">Copy To…</span> for a second opens the chooser too. Type part of a folder's name to find it in any account, then <kbd>Enter</kbd>. The arrow keys open and close folders in the list.</li>
 <li><b>Copy To…</b>: the same, keeping the message where it is too.</li>
 <li><b>Transfer ▸ To a New Mailbox…</b>: makes a folder and moves the messages into it.</li>
 <li><b>Delete</b> (<kbd>Ctrl</kbd>+<kbd>D</kbd> or the <kbd>Delete</kbd> key): moves the messages to the account's Trash (Deleted Items in Microsoft 365).</li>
@@ -37,33 +37,75 @@
 <p>Duplicates are skipped and counted: a message chosen twice, a second copy of the same message (the same Message-ID, kept in two mailboxes), and a message whose file is already in the folder exactly as it would be written (saved there before). So saving the same search into the same folder again writes only what's new. A message that can't be written is named in the summary with why.</p>
 </section>
 
-<section id="mailboxes" data-title="Making, renaming, and deleting mailboxes" data-index="new mailbox; new folder; rename folder; delete folder; mailbox; subfolder; Mailbox New; PersonMetadata; ExternalContacts; Yammer Root; system folders">
-<h1>Making, renaming, and deleting mailboxes</h1>
+<section id="mailboxes" data-title="Making, renaming, moving, and deleting mailboxes" data-index="new mailbox; new folder; rename folder; move folder; move mailbox; Move Mailbox To; move to top level; reorganize folders; drag folder; delete folder; type Yes; filters follow a renamed mailbox; rules after rename; mailbox; subfolder; Mailbox New; PersonMetadata; ExternalContacts; Yammer Root; system folders">
+<h1>Making, renaming, moving, and deleting mailboxes</h1>
 <ul>
 <li><b>Make one</b>: <span class="ui">Mailbox ▸ New Mailbox…</span>, or right-click an account (<span class="ui">New Mailbox…</span>) or a folder (<span class="ui">New Mailbox Inside…</span>). Type "/" in the name for levels, such as <code>Projects/2026</code>.</li>
-<li><b>Rename</b>: open the folder and choose <span class="ui">Mailbox ▸ Rename Mailbox…</span>, or right-click the folder, <span class="ui">Rename…</span>.</li>
-<li><b>Delete</b>: open the folder and choose <span class="ui">Mailbox ▸ Delete Mailbox…</span>, or right-click the folder, <span class="ui">Delete…</span>. The folder, its mail, and its folders go into Deleted Items (or Trash), as Outlook does. A folder already in the Trash is removed only when it's empty.</li>
+<li><b>Rename</b>: open the folder and choose <span class="ui">Mailbox ▸ Rename Mailbox…</span>, or right-click the folder, <span class="ui">Rename…</span>. Filters that file mail into it (or a folder inside it) are changed to its new name by themselves, and the status bar names them; a mailbox renamed in Outlook or another program does the same when Eleonora sees the new name. A filter for “each message’s own account” changes only once no account still has a mailbox by the old name.</li>
+<li><b>Move</b>: right-click the folder and choose <span class="ui">Move Mailbox To…</span>. The same list as Transfer opens, showing that folder's account: click a folder's arrow to open it (nothing opens by itself here), click the folder it should go inside (or type part of a name to find one anywhere in the account), or the account's own row, <b>(top level)</b>, to put it at the top. Click <span class="ui">Move Here</span>. The folder keeps its name and takes its mail and every folder inside it along, and filters that file into it follow it to its new place. A mailbox moves within its own account; to put mail in another account, transfer the messages instead.</li>
+<li><b>Delete</b>: open the folder and choose <span class="ui">Mailbox ▸ Delete Mailbox…</span>, or right-click the folder, <span class="ui">Delete…</span>. Eleonora says how much goes with it and asks you to <b>type Yes</b> before <span class="ui">Delete it</span> works, so a slip in the menu never deletes a mailbox. The folder, its mail, and its folders go into Deleted Items (or Trash), as Outlook does. A folder already in the Trash is removed only when it's empty.</li>
 </ul>
 <p>On a Mac, right-clicking is Control-click (or a two-finger click on a trackpad); the Mailbox menu does the same without it. In the Lookout looks these are in the Folder menu, in Thunderbird-style in the File menu. To take a whole account out of Eleonora, see <a href="#remove-account">Removing an account</a>.</p>
-<p>Each change is made on the server too (Microsoft 365, IMAP, Gmail labels). The server's own folders (Inbox, Sent, Drafts, Deleted Items, Junk, Archive) and the Online Archive's can't be renamed or deleted. A folder renamed in Outlook or on your phone takes its new name in Eleonora too.</p>
+<p>Each change is made on the server too (Microsoft 365, IMAP, Gmail labels). The server's own folders (Inbox, Sent, Drafts, Deleted Items, Junk, Archive) and the Online Archive's can't be renamed, moved, or deleted, and nothing is moved into the Online Archive. A folder renamed in Outlook or on your phone takes its new name in Eleonora too.</p>
 <p class="note">Some folders Microsoft 365 keeps for itself hold no mail: <b>PersonMetadata</b> (the People app's data about your contacts), <b>ExternalContacts</b>, and <b>Yammer Root</b> (Viva Engage). Eleonora neither downloads nor shows them. Outlook on the web may still list them.</p>
 </section>
 
-<section id="marks" data-title="Status, priority, and labels" data-index="status; read; unread; replied; forwarded; priority; labels; categories; colors; Change Label; Outlook categories; edit labels">
+<section id="mailboxes-mode" data-title="One set of mailboxes for every account" data-index="Mailboxes mode; one set of mailboxes; every account together; personalities; local mailboxes; this computer; classic Eudora mailboxes; In; Out; Junk; Trash; filters into one folder; same folder in several accounts; server copy kept; removed from the server">
+<h1>One set of mailboxes for every account</h1>
+<p>Eleonora usually shows each account with its own folders, as its server keeps them: that suits mail read on several computers and a phone. If you use one computer and want everything on it, as classic Eudora kept it, turn on <span class="ui">Settings ▸ Organizing ▸ Mailboxes ▸ Keep one set of mailboxes for every account</span>. The Classic Eudora look starts with it on; in a library that already has accounts on mail servers, it asks first.</p>
+<ul>
+<li><b>One tree, Mailboxes</b>, in place of Accounts: <b>In</b> (every account's Inbox together), <b>Out</b> (what you sent, from every account), <b>Junk</b>, <b>Trash</b>, <b>Drafts</b>, then your mailboxes and folders, A to Z. The row at the top of the sidebar is named <b>In</b> too.</li>
+<li><b>Out holds what waits to be sent as well</b>, as classic Eudora's did: messages queued with Send Later, or not sent yet, are listed above the mail you sent, each marked <b>Q</b> (queued), or a red <b>!</b> when the server or the network refused it, with <span class="ui">Send now</span> and <span class="ui">Change</span> beside it and <span class="ui">Send Queued Messages</span> above them. While one couldn't be sent, Out turns red in the tree. <span class="ui">Mailbox ▸ Out</span> (<kbd>Ctrl</kbd>+<kbd>0</kbd>) opens it.</li>
+<li><b>One of each name.</b> A Felines mailbox in three accounts is one Felines, with all their mail; classic Eudora's names (<i>Felines.fol</i>, <i>Cats.mbx</i>) are read without their endings.</li>
+<li><b>Your filters file every account's mail</b> into the one mailbox of that name, kept on this computer (made when a filter first needs it, if you let rules make mailboxes, or when an account already has one of that name). A «Personality» test still picks out one account's mail.</li>
+<li><b>Transfer and New Mailbox</b> use this computer's mailboxes: <span class="ui">Transfer To…</span> lists the one tree, and a new mailbox is made here, for every account.</li>
+<li><b>Sending</b> doesn't change: the From line chooses the account, as always.</li>
+</ul>
+<h2>The server's copy</h2>
+<p>A message filed into one of these mailboxes is kept on this computer. For each account on a mail server, choose in the same place what happens to the server's copy:</p>
+<ul>
+<li><b>Kept on the server</b> (at first): it stays where it arrived, so webmail and your phone still see it there; it isn't downloaded again.</li>
+<li><b>Removed from the server once it's here</b> (Microsoft 365, and IMAP accounts whose server Eleonora changes): as classic Eudora's POP did, the server's copy is deleted. The mail then exists only on this computer and in your backups, so <a href="#backup">back up</a>.</li>
+</ul>
+<p>Gmail keeps its own copy (delete it in Gmail if you like); POP3 accounts have their own choice, <span class="ui">Delete from the server</span>, in the account's settings.</p>
+<p>Turn it off to see each account's folders under it again: nothing is lost, and mail you filed into this computer's mailboxes stays in them (shown under <b>Mailboxes (this computer)</b> in Accounts).</p>
+</section>
+
+<section id="marks" data-title="Status, priority, and labels" data-index="status; read; unread; replied; forwarded; priority; labels; categories; colors; Change Label; Label column; sort by label; Categorize; Tag; Label as; label button; label keys; row color; reverse label; negative label; WholeSummaryLabelColor; Outlook categories; edit labels">
 <h1>Status, priority, and labels</h1>
 <h2>Status</h2>
 <p><span class="ui">Message ▸ Change Status</span>: Unread, Read, Replied, Forwarded, Redirected. Read and unread reach the server.</p>
 <h2>Priority</h2>
 <p><span class="ui">Message ▸ Change Priority</span>: Highest to Lowest, Raise, Lower, or As the Message Says. High priority shows as a flag on IMAP servers and as a star in Gmail.</p>
 <h2>Labels</h2>
-<p><span class="ui">Message ▸ Change Label…</span>: tick the labels the message should carry (press <kbd>1</kbd>–<kbd>9</kbd> to tick quickly), or None. A message can carry several. Labels show as colored chips in the list.</p>
+<p><span class="ui">Message ▸ Label ▸ Change Several…</span> (Classic Eudora: <span class="ui">Message ▸ Change ▸ Label ▸ Change Several…</span>): tick the labels the message should carry (the keys <kbd>1</kbd> to <kbd>0</kbd>, <kbd>-</kbd>, and <kbd>=</kbd> tick the first twelve), or None. A message can carry several. Labels show as colored chips in the list.</p>
+<p><b>A message with several labels</b> takes its row's color from the label with the lowest number, the one nearest the top of your label list (label 1 before label 2, and so on). Its other labels still show as chips and in the Label column. To change which color wins, move that label up the list in <span class="ui">Settings ▸ Organizing ▸ Labels</span>: drag it by its handle (<b>☰</b>, at the left of the row) to its place, press Up or Down on the handle, or use its <b>↑</b> / <b>↓</b> buttons. The numbers change as you drag, so you see each label's new number and key before you let go; Save keeps the new order.</p>
+<p><b>Label keys in the message list, in every look:</b> <kbd>1</kbd> to <kbd>9</kbd> and <kbd>0</kbd> give the selected messages the first ten labels in your list, <kbd>-</kbd> the eleventh, and <kbd>=</kbd> (the <kbd>+</kbd> key) the twelfth; pressed again, the label comes off. They're the keys across the top of the keyboard wherever they are on yours (a Mac's, or a keyboard where the digits need Shift), and the keypad's digits, <kbd>-</kbd>, and <kbd>+</kbd> work too. Labels past the twelfth are given from the label menu.</p>
+<p><b>In a message window</b> (popped out, or maximized inside Eleonora) the same keys, the Message menu's <span class="ui">Label ▸</span>, and Change Several… label the message it shows, and the main window's list follows.</p>
 <p>In Microsoft 365 mailboxes, labels are Outlook's <b>categories</b> with the same names, so Outlook and your phone show them too. On IMAP servers they're keywords.</p>
-<p>Edit the list in <span class="ui">Settings ▸ Mail ▸ Labels</span> (or <span class="ui">Edit Labels…</span> in the Change Label window). Renaming a label renames it on its messages. The list travels to your other computers.</p>
+<p>Edit the list in <span class="ui">Settings ▸ Organizing ▸ Labels</span> (or <span class="ui">Edit Labels…</span> in the Change Label window): add as many labels as you like, each with its name and color. Your changes (labels added, renamed, recolored, reversed, or removed) are kept when you click Settings' <b>Save</b>; <b>Cancel</b> puts the list back as it was. Renaming a label renames it on its messages. The list travels to your other computers.</p>
+<h2>Labeling in each look</h2>
+<p>Every look labels the same way underneath; each offers it the way its program does:</p>
+<table>
+<tr><th>Eleonora</th><td>The <b>Label</b> button on the toolbar, <b>Label ▸</b> in the right-click menu, or <span class="ui">Message ▸ Label ▸</span> (None, each label by name, Change Several…, Edit Labels…).</td></tr>
+<tr><th>Classic Eudora</th><td><span class="ui">Message ▸ Change ▸ Label ▸</span> as in classic Eudora: None, then each of your labels by name (with its key), Change Several…, and Edit Labels…; or <b>Label ▸</b> in the right-click menu. The Label column shows them.</td></tr>
+<tr><th>Lookout</th><td><b>Categorize</b> on the toolbar and in the right-click menu, as in Outlook, with Clear All Categories and All Categories…; <span class="ui">Home ▸ Categorize…</span> in the menus.</td></tr>
+<tr><th>Thunderbird-style</th><td><b>Tag</b> on the toolbar and in the right-click menu, with Remove All Tags and Manage Tags…; as in Thunderbird, <kbd>0</kbd> in the message list takes every tag off (the other label keys work as in every look).</td></tr>
+<tr><th>Gmail-style</th><td><b>Label as</b> on the toolbar and in the right-click menu, with Manage labels; as in Gmail, <kbd>L</kbd> in the message list opens it.</td></tr>
+<tr><th>Yahoo-style, Mac Mail-style</th><td><b>Label</b> on the toolbar and in the right-click menu; in Mac Mail-style also <span class="ui">Message ▸ Label…</span>.</td></tr>
+</table>
+<p>The quick menu ticks the labels the selected messages have (a dash when only some have it); click one to give it to all of them, or to take it off when all have it. Within the menu, the label keys pick the first twelve.</p>
+<h2>Labels in color</h2>
+<ul>
+<li><b>The Label column</b>, as in classic Eudora, shows each message's labels; click its heading to sort by label. The Classic Eudora look shows it at first; any look can add it from the column menu (right-click the headings).</li>
+<li><b>Rows in their label's color:</b> a labeled message's whole row is tinted with its label's color, as classic Eudora did. Choose where in <span class="ui">Settings ▸ Organizing ▸ Labels</span>: in the Classic Eudora look (at first), in every look, or never (then labels show as colored tags). A message with several labels takes the color of the first one in the list.</li>
+<li><b>Reverse</b> (a tick beside each label): the row's words are written in the label's color, on white in light mode and black in dark mode; when the color wouldn't stand out on that (a yellow on white, a navy on black), the other is used. With many labels, a reversed label looks different from a tinted one of the same color, so twice as many stand apart.</li>
+</ul>
 </section>
 
 <section id="edit-subject" data-title="Editing a message's subject" data-index="Edit Subject; change subject; rename message; retitle; subject line; original subject; Let me edit the subjects of messages">
 <h1>Editing a message's subject</h1>
-<p>A message whose subject says nothing ("Re: hi", "Question") is easier to find with a subject that says what it's about, as classic Eudora allowed. Turn on <span class="ui">Settings ▸ Mail ▸ Subjects ▸ Let me edit the subjects of messages</span> (off at first, this computer only). Then:</p>
+<p>A message whose subject says nothing ("Re: hi", "Question") is easier to find with a subject that says what it's about, as classic Eudora allowed. Turn on <span class="ui">Settings ▸ Writing ▸ Subjects ▸ Let me edit the subjects of messages</span> (off at first, this computer only). Then:</p>
 <ul>
 <li>Click the subject above a message (it underlines as you point at it), or choose <span class="ui">Message ▸ Edit Subject…</span> (<span class="ui">Message ▸ Change ▸ Subject…</span> in Classic Eudora; right-click a message for it too). If editing is off, Eleonora asks whether to turn it on.</li>
 <li>Type the new subject and click <span class="ui">Save</span>. Leave it empty to give the message back the subject it came with.</li>

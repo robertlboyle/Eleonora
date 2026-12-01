@@ -65,9 +65,36 @@ async function askYesNo(title, text, yes, no = "Cancel") {
   return (await ask({ title, text, buttons: [{ label: no, value: false }, { label: yes, value: true, primary: true }] })) === true;
 }
 
+/** A question for something that can't easily be undone: its button stays off until `word`
+ *  (any case) is typed in the box. True when confirmed. */
+async function askTyped(title, text, word, yes, no = "Cancel") {
+  const field = document.createElement("label");
+  field.className = "ask-field";
+  field.textContent = `Type ${word} to confirm:`;
+  const input = document.createElement("input");
+  input.type = "text";
+  input.spellcheck = false;
+  input.autocomplete = "off";
+  field.append(input);
+  const answer = ask({ title, text, content: field, buttons: [{ label: no, value: false }, { label: yes, value: true, primary: true }] });
+  const dialog = [...document.querySelectorAll("dialog.ask")].pop();
+  const button = dialog?.querySelector(".p-buttons .primary");
+  const ok = () => input.value.trim().toLowerCase() === word.toLowerCase();
+  if (button) button.disabled = true;
+  input.addEventListener("input", () => { if (button) button.disabled = !ok(); });
+  input.addEventListener("keydown", (e) => {
+    if (e.key === "Enter") {
+      e.preventDefault();
+      if (ok()) button?.click();
+    }
+  });
+  input.focus();
+  return (await answer) === true && ok();
+}
+
 /** A notice with one button (the same notice already showing isn't shown twice). */
 function tell(title, text, ok = "OK") {
-  const same = [...document.querySelectorAll("dialog.ask[open] h2")].some((h) => h.textContent === title);
+  const same = [...document.querySelectorAll("dialog.ask[open] h2")].some((h) => h.textContent === title || h.textContent === tx(title));
   if (same) return Promise.resolve(true);
   return ask({ title, text, buttons: [{ label: ok, value: true, primary: true }] });
 }

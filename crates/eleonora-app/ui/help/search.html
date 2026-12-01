@@ -52,7 +52,7 @@
 <p class="see">The words it uses are listed in <a href="#search-words">Search words and operators</a>. Mailboxes you <a href="#search-scope">left out of search</a> are left out here too.</p>
 </section>
 
-<section id="search-words" data-title="Search words and operators" data-index="from:; to:; cc:; subject:; is:; is:unread; isread:; isflagged:; label:; category:; priority:; account:; body:; attachment:; hasattachment; received:; sent:; date:; size:; folder:; in:; participants:; recipient:; sender:; AND; OR; NOT; quotes; phrase; wildcard; asterisk; exclude; minus; Outlook search keywords; Gmail search">
+<section id="search-words" data-title="Search words and operators" data-index="from:; to:; cc:; subject:; is:; is:unread; isread:; isflagged:; label:; category:; priority:; account:; body:; attachment:; hasattachment; received:; sent:; date:; size:; folder:; in:; in:sent; in:inbox; from:me; to:me; sent mail; my sent messages; Sent Items; In; Out; participants:; recipient:; sender:; AND; OR; NOT; quotes; phrase; wildcard; asterisk; exclude; minus; Outlook search keywords; Gmail search">
 <h1>Search words and operators</h1>
 <h2>Words and phrases</h2>
 <table>
@@ -86,8 +86,8 @@
 <h2>Fields</h2>
 <table>
 <tr><th>Word</th><th>Searches</th><th>Example</th></tr>
-<tr><td><code>from:</code>, <code>sender:</code></td><td>Who sent it</td><td><code>from:ann@example.com</code></td></tr>
-<tr><td><code>to:</code>, <code>cc:</code>, <code>bcc:</code></td><td>One recipient field</td><td><code>to:sales</code></td></tr>
+<tr><td><code>from:</code>, <code>sender:</code></td><td>Who sent it; <code>from:me</code> = any of your own addresses (what you sent, wherever it's filed)</td><td><code>from:ann@example.com</code>, <code>from:me roofing</code></td></tr>
+<tr><td><code>to:</code>, <code>cc:</code>, <code>bcc:</code></td><td>One recipient field; <code>to:me</code> = written to one of your own addresses (<code>recipient:me</code>: To, Cc, or Bcc)</td><td><code>to:sales</code>, <code>to:me</code></td></tr>
 <tr><td><code>recipient:</code></td><td>To, Cc, or Bcc</td><td><code>recipient:bob</code></td></tr>
 <tr><td><code>participants:</code></td><td>From, To, Cc, or Bcc</td><td><code>participants:ann</code></td></tr>
 <tr><td><code>subject:</code>, <code>title:</code></td><td>The subject</td><td><code>subject:"quarterly report"</code></td></tr>
@@ -95,7 +95,7 @@
 <tr><td><code>attachment:</code>, <code>filename:</code></td><td>Words in attachments' names</td><td><code>attachment:invoice</code></td></tr>
 <tr><td><code>filetype:</code>, <code>ext:</code></td><td>Attachments of a type: an extension or a kind (see <a href="#search-attachments">Finding attachments</a>)</td><td><code>filetype:pdf</code>, <code>filetype:spreadsheet</code></td></tr>
 <tr><td><code>hasattachment:</code></td><td>Has files attached (yes or no); <code>has:attachment</code> too</td><td><code>hasattachment:yes</code></td></tr>
-<tr><td><code>folder:</code>, <code>in:</code></td><td>Folders of that name in any account</td><td><code>in:Inbox</code></td></tr>
+<tr><td><code>folder:</code>, <code>in:</code></td><td>A mailbox by name or path, in any account, where messages are now (after being moved too). A kind of mailbox means every account's, whatever it's called there: <code>in:inbox</code> = Inbox and classic Eudora's In; <code>in:sent</code> = Sent, Sent Items, Sent Mail, Sent Messages, and classic's Out; likewise <code>in:drafts</code>, <code>in:trash</code> (Trash, Deleted Items), <code>in:junk</code> (Junk, Junk Email, Spam), and <code>in:archive</code>. <code>-in:junk</code> leaves one out.</td><td><code>in:inbox</code>, <code>in:sent roofing</code>, <code>in:"Clients/Acme"</code></td></tr>
 <tr><td><code>received:</code>, <code>sent:</code>, <code>date:</code></td><td>When</td><td><code>received:last week</code></td></tr>
 <tr><td><code>size:</code></td><td>How big</td><td><code>size:&gt;5MB</code></td></tr>
 <tr><td><code>is:</code></td><td>Status: <code>unread</code>, <code>read</code>, <code>replied</code>, <code>forwarded</code>, <code>redirected</code>, <code>flagged</code>, <code>unflagged</code>; Outlook's <code>isread:no</code> and <code>isflagged:yes</code> too</td><td><code>is:unread</code></td></tr>
@@ -211,6 +211,8 @@
 <tr><td>Messages labeled Personal or To Do!</td><td><code>label:personal OR label:"To Do!"</code></td></tr>
 <tr><td>High priority mail with no label yet</td><td><code>priority:high label:none</code></td></tr>
 <tr><td>Invoices in any account's Inbox</td><td><code>in:Inbox invoice</code></td></tr>
+<tr><td>A message you know you sent about the roof</td><td><code>from:me roof</code> or <code>in:sent roof</code></td></tr>
+<tr><td>The roofing mail, but not what's in Junk or Trash</td><td><code>roofing -in:junk -in:trash</code></td></tr>
 <tr><td>Invoices in one account</td><td><code>account:ann@example.com invoice</code></td></tr>
 <tr><td>Big messages</td><td><code>size:&gt;5MB</code> or <code>size:enormous</code></td></tr>
 </table>

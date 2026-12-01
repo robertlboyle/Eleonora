@@ -1,12 +1,18 @@
 ; Eleonora installer (Inno Setup 6, as PlanetPDF's). Built by scripts\build-installer.ps1,
 ; which passes /DAppVersion=… /DStage=… /DOutput=….
 ;
-; Installs for the user who runs it (no administrator; %LOCALAPPDATA%\Programs\Eleonora, where
-; scripts\install-dev.ps1 puts development builds too), or for everyone when chosen. The mail
-; library is never part of the install: it stays where it is (the one last opened is remembered,
-; else %LOCALAPPDATA%\Eleonora\Library), and uninstalling keeps it unless the user asks, typing
-; DELETE, at the end of uninstalling (see "Deleting the user's data" in [Code]).
-; Silent install for IT: /VERYSILENT /SUPPRESSMSGBOXES (/ALLUSERS for every user).
+; Installs for everyone (C:\Program Files\Eleonora) when the person running it is an administrator
+; (Windows asks for permission), else for that person only (%LOCALAPPDATA%\Programs\Eleonora, where
+; scripts\install-dev.ps1 puts development builds too), saying why. Inno's own question
+; (PrivilegesRequiredOverridesAllowed=dialog) asks, with "for everyone" first; 2.0.13 to 2.0.16
+; asked in [Code] and started Setup again for everyone, which Inno never allows before installing
+; ("Can't be used to execute Setup itself until the installation has started"), so every Yes came
+; back as no permission (a tester, 2.0.15). An upgrade keeps its copy's mode
+; (UsePreviousPrivileges). The mail library is never part of the install: it stays where it is (the
+; one last opened is remembered, else %LOCALAPPDATA%\Eleonora\Library), and uninstalling keeps it
+; unless the user asks, typing DELETE, at the end of uninstalling (see "Deleting the user's data"
+; in [Code]). Silent install for IT: /VERYSILENT /SUPPRESSMSGBOXES (for every user; /CURRENTUSER
+; for one).
 ;
 ; Eleonora was Eudora until 2.0.0 (docs/RENAME-ELEONORA.md). It keeps Eudora's AppId, so this
 ; Setup upgrades an installed Eudora 1.x: a copy in a folder named "Eudora" moves to "Eleonora"
@@ -22,6 +28,12 @@
 #define Publisher "Planet Networks"
 
 [Setup]
+#ifdef Sign
+; Setup and its uninstaller signed with Planet Networks' certificate (scripts\sign.ps1, passed
+; by build-installer.ps1 as the sign tool "planet")
+SignTool=planet
+SignedUninstaller=yes
+#endif
 ; (Eudora's, unchanged: Windows sees Eleonora as the same program, upgraded)
 AppId={{B4E5D2C1-7A3F-4E8B-9C61-2F0D8A5E7B34}
 AppName={#AppName}
@@ -38,8 +50,11 @@ DefaultDirName={code:DefaultDir}
 UsePreviousAppDir=no
 DefaultGroupName={#AppName}
 DisableProgramGroupPage=yes
-PrivilegesRequired=lowest
+; For everyone (Program Files) unless "for me only" is chosen; /ALLUSERS and /CURRENTUSER skip
+; the question, and an upgrade isn't asked (UsePreviousPrivileges: its copy's mode)
+PrivilegesRequired=admin
 PrivilegesRequiredOverridesAllowed=dialog
+UsePreviousPrivileges=yes
 ; x64 (Intel / AMD; also runs emulated on ARM64 Windows) or arm64 (Windows on ARM: Snapdragon
 ; and the like). Both share the AppId, so either replaces the other in place.
 #ifndef Arch
@@ -159,6 +174,16 @@ Filename: "{app}\eleonora.exe"; Description: "Start Eleonora"; Flags: nowait pos
 ; an update Eleonora (or Eudora 1.x) started (Restart Now: /SILENT … /relaunch=1;
 ; eleonora-core/src/update.rs) starts Eleonora again, as the user who ran it
 Filename: "{app}\eleonora.exe"; Flags: nowait runasoriginaluser; Check: Relaunch
+
+[Messages]
+PrivilegesRequiredOverrideTitle=For Everyone or Just You
+PrivilegesRequiredOverrideInstruction=Who uses Eleonora on this computer?
+PrivilegesRequiredOverrideText1=%1 can be installed for everyone on this computer, in Program Files (Windows asks for an administrator's permission next), or for you only, in your own folder (no permission needed; other people on this computer don't get it).%n%nIf your Windows account isn't an administrator and nobody is here to type an administrator's password, choose "For me only". Your mail stays where it is either way.
+PrivilegesRequiredOverrideText2=%1 can be installed for you only, in your own folder (no permission needed), or for everyone on this computer, in Program Files (Windows asks for an administrator's permission next).
+PrivilegesRequiredOverrideAllUsers=For &everyone on this computer
+PrivilegesRequiredOverrideAllUsersRecommended=For &everyone on this computer (recommended)
+PrivilegesRequiredOverrideCurrentUser=For &me only
+PrivilegesRequiredOverrideCurrentUserRecommended=For &me only (recommended)
 
 [Code]
 { Started by an update with Restart Now (Eleonora's own, or Eudora 1.x's). }
@@ -429,6 +454,184 @@ begin
   if Chosen >= 0 then UpgradePage.SelectedValueIndex := Chosen else UpgradePage.SelectedValueIndex := InUse;
 end;
 
+{ Where the mail library goes. A new install: the
+  usual place (%LOCALAPPDATA%\Eleonora\Library) or a folder chosen, written to
+  last-library.txt, where Eleonora looks first (library::remembered_library). An upgrade: the
+  library Eleonora uses now, kept unless changed; another folder on the same drive is noted in
+  move-library.txt and Eleonora renames it as it next starts (library_move::finish_move); another
+  drive is left to Settings > Data Files > Move the Library…, which copies it with progress and
+  checks the copy. Refused, as Eleonora refuses them: Dropbox, OneDrive, Google Drive, iCloud
+  Drive, and Box folders, the program's folder, folders with other files, a drive's top.
+  /LIBRARY="folder" chooses it on the command line (a silent install too). }
+var
+  LibraryPage: TInputDirWizardPage;
+  CurrentLib: String;
+
+function HasLibrary(Dir: String): Boolean;
+begin
+  Result := (Dir <> '') and (FileExists(AddBackslash(Dir) + 'eleonora.db') or FileExists(AddBackslash(Dir) + 'eudora.db'));
+end;
+
+function UsualLibrary: String;
+begin
+  Result := ExpandConstant('{localappdata}\Eleonora\Library');
+end;
+
+{ The library Eleonora opens now ('' when there's none yet). }
+function FindCurrentLibrary: String;
+var
+  Text: AnsiString;
+  Path: String;
+begin
+  Result := '';
+  if LoadStringFromFile(ExpandConstant('{localappdata}\Eleonora\last-library.txt'), Text) then
+  begin
+    { (the byte-order mark Setup writes) }
+    if Copy(Text, 1, 3) = #$EF#$BB#$BF then Delete(Text, 1, 3);
+    Path := RemoveBackslashUnlessRoot(Trim(String(Text)));
+    if HasLibrary(Path) then
+    begin
+      Result := Path;
+      exit;
+    end;
+  end;
+  if HasLibrary(UsualLibrary) then Result := UsualLibrary;
+end;
+
+{ The sync service whose folder holds Path ('' when none), as library::in_sync_folder. }
+function SyncServiceOf(Path: String): String;
+var
+  Rest, Part: String;
+  P: Integer;
+begin
+  Result := '';
+  Rest := Lowercase(AddBackslash(Path));
+  while (Rest <> '') and (Result = '') do
+  begin
+    P := Pos('\', Rest);
+    if P = 0 then break;
+    Part := Copy(Rest, 1, P - 1);
+    Rest := Copy(Rest, P + 1, Length(Rest));
+    if (Copy(Part, 1, 7) = 'dropbox') or ((Length(Part) > 8) and (Copy(Part, Length(Part) - 7, 8) = ' dropbox')) then Result := 'Dropbox'
+    else if Copy(Part, 1, 8) = 'onedrive' then Result := 'OneDrive'
+    else if (Part = 'google drive') or (Copy(Part, 1, 11) = 'googledrive') or (Part = 'my drive') then Result := 'Google Drive'
+    else if (Part = 'icloud drive') or (Part = 'iclouddrive') or (Part = 'mobile documents') then Result := 'iCloud Drive'
+    else if (Part = 'box') or (Part = 'box sync') then Result := 'Box';
+  end;
+end;
+
+function DirHasFiles(Dir: String): Boolean;
+var
+  F: TFindRec;
+begin
+  Result := False;
+  if FindFirst(AddBackslash(Dir) + '*', F) then
+  begin
+    try
+      repeat
+        if (F.Name <> '.') and (F.Name <> '..') then Result := True;
+      until Result or not FindNext(F);
+    finally
+      FindClose(F);
+    end;
+  end;
+end;
+
+{ Path is Folder or inside it. }
+function IsInside(Path, Folder: String): Boolean;
+begin
+  Result := Pos(Uppercase(AddBackslash(Folder)), Uppercase(AddBackslash(Path))) = 1;
+end;
+
+function ChosenLibrary: String;
+begin
+  if LibraryPage <> nil then
+    Result := RemoveBackslashUnlessRoot(Trim(LibraryPage.Values[0]))
+  else
+    Result := RemoveBackslashUnlessRoot(Trim(ExpandConstant('{param:LIBRARY|}')));
+end;
+
+{ Why Dir can't hold the library ('' when it can). }
+function LibraryRefused(Dir: String): String;
+var
+  Service: String;
+begin
+  Result := '';
+  if (CurrentLib <> '') and (Uppercase(Dir) = Uppercase(CurrentLib)) then exit;
+  Service := SyncServiceOf(Dir);
+  if (Length(Dir) < 4) or ((Pos(':', Dir) <> 2) and (Copy(Dir, 1, 2) <> '\\')) then
+    Result := 'Choose a folder of its own, by its full path (such as E:\Mail\Eleonora), not a drive''s top.'
+  else if Service <> '' then
+    Result := Dir + ' is inside a ' + Service + ' folder. A library there gets damaged while ' + Service + ' copies its files: choose a folder outside it.'
+  else if IsInside(Dir, WizardDirValue) then
+    Result := Dir + ' is inside Eleonora''s program folder, which updates replace. Choose a folder of its own.'
+  else if (CurrentLib <> '') and IsInside(Dir, CurrentLib) then
+    Result := Dir + ' is inside your library. Choose a folder elsewhere.'
+  else if FileExists(Dir) then
+    Result := Dir + ' is a file, not a folder.'
+  else if DirExists(Dir) and DirHasFiles(Dir) then
+    Result := Dir + ' has other files in it. Choose an empty folder, or a new one (Setup makes it).'
+  else if (CurrentLib <> '') and (Uppercase(ExtractFileDrive(Dir)) <> Uppercase(ExtractFileDrive(CurrentLib))) then
+    Result := 'Your library is on another drive (' + CurrentLib + '). Setup leaves it where it is: after installing, move it with Settings > Data Files > Move the Library… in Eleonora, which copies it with progress, checks the copy, and deletes the old one only then.';
+end;
+
+procedure MakeLibraryPage;
+var
+  Sub: String;
+begin
+  CurrentLib := FindCurrentLibrary;
+  { (an Eudora 1.x's library moves to Eleonora's name when Eleonora first starts: moved later) }
+  if (CurrentLib = '') and DirExists(ExpandConstant('{localappdata}\Eudora')) and not DirExists(ExpandConstant('{localappdata}\Eleonora')) then exit;
+  if CurrentLib <> '' then
+    Sub := 'Your mail, its search indexes, settings, and attachments are in this folder, and stay there.' + #13#10#13#10 +
+      'To move them to another folder on the same drive, choose a new or empty one: Eleonora moves the library there the next time it starts. To another drive, use Settings > Data Files > Move the Library… in Eleonora.'
+  else
+    Sub := 'Your mail, its search indexes, settings, and attachments are kept in one folder. The usual place is in your own AppData folder; you can choose another, on a drive with more room, say.' + #13#10#13#10 +
+      'Choose a new or empty folder outside Dropbox, OneDrive, Google Drive, iCloud Drive, and Box. You can move it later too: Settings > Data Files > Move the Library….';
+  LibraryPage := CreateInputDirPage(wpSelectTasks, 'Where to Keep Your Mail', 'Where should Eleonora keep your mail library?', Sub, False, 'Eleonora Library');
+  LibraryPage.Add('Mail library folder:');
+  if ExpandConstant('{param:LIBRARY|}') <> '' then
+    LibraryPage.Values[0] := ExpandConstant('{param:LIBRARY}')
+  else if CurrentLib <> '' then
+    LibraryPage.Values[0] := CurrentLib
+  else
+    LibraryPage.Values[0] := UsualLibrary;
+end;
+
+{ After installing: the folder chosen written where Eleonora reads it. }
+procedure WriteLibraryChoice;
+var
+  Dir, Why: String;
+  Lines: TArrayOfString;
+begin
+  if LibraryPage = nil then CurrentLib := FindCurrentLibrary;
+  Dir := ChosenLibrary;
+  if (Dir = '') or (Uppercase(Dir) = Uppercase(CurrentLib)) then exit;
+  if (CurrentLib = '') and (Uppercase(Dir) = Uppercase(UsualLibrary)) then exit;
+  Why := LibraryRefused(Dir);
+  if Why <> '' then
+  begin
+    Log('The library folder wasn''t changed: ' + Why);
+    exit;
+  end;
+  ForceDirectories(ExpandConstant('{localappdata}\Eleonora'));
+  if CurrentLib <> '' then
+  begin
+    SetArrayLength(Lines, 3);
+    Lines[0] := 'rename';
+    Lines[1] := CurrentLib;
+    Lines[2] := Dir;
+    SaveStringsToUTF8File(ExpandConstant('{localappdata}\Eleonora\move-library.txt'), Lines, False);
+  end
+  else
+  begin
+    ForceDirectories(Dir);
+    SetArrayLength(Lines, 1);
+    Lines[0] := Dir;
+    SaveStringsToUTF8File(ExpandConstant('{localappdata}\Eleonora\last-library.txt'), Lines, False);
+  end;
+end;
+
 function ShouldSkipPage(PageID: Integer): Boolean;
 begin
   Result := False;
@@ -442,9 +645,19 @@ end;
 function NextButtonClick(CurPageID: Integer): Boolean;
 var
   I, Code: Integer;
-  Params: String;
+  Params, Again: String;
 begin
   Result := True;
+  if (LibraryPage <> nil) and (CurPageID = LibraryPage.ID) then
+  begin
+    Params := LibraryRefused(ChosenLibrary);
+    if Params <> '' then
+    begin
+      MsgBox(Params, mbError, MB_OK);
+      Result := False;
+    end;
+    exit;
+  end;
   if (UpgradePage = nil) or (CurPageID <> UpgradePage.ID) then exit;
   I := UpgradePage.SelectedValueIndex;
   if I >= GetArrayLength(CopyDir) then
@@ -458,10 +671,18 @@ begin
     { that copy was installed in the other mode: Setup again, in that mode }
     Result := False;
     Params := '/UPGRADE="' + CopyDir[I] + '"';
+    // (Inno never starts Setup itself before installing: a copy of it outside Setup's own
+    // temporary folder, which goes when this Setup ends)
+    Again := ExpandConstant('{%TEMP}\Eleonora-Setup-again.exe');
+    if not FileCopy(ExpandConstant('{srcexe}'), Again, False) then
+    begin
+      MsgBox('Setup couldn''t start again to upgrade the copy in ' + CopyDir[I] + ': it couldn''t copy itself to ' + Again + '.', mbError, MB_OK);
+      exit;
+    end;
     if CopyAdmin[I] then
-      Relaunching := ShellExec('runas', ExpandConstant('{srcexe}'), '/ALLUSERS ' + Params, '', SW_SHOWNORMAL, ewNoWait, Code)
+      Relaunching := ShellExec('runas', Again, '/ALLUSERS ' + Params, '', SW_SHOWNORMAL, ewNoWait, Code)
     else
-      Relaunching := ExecAsOriginalUser(ExpandConstant('{srcexe}'), '/CURRENTUSER ' + Params, '', SW_SHOWNORMAL, ewNoWait, Code);
+      Relaunching := ExecAsOriginalUser(Again, '/CURRENTUSER ' + Params, '', SW_SHOWNORMAL, ewNoWait, Code);
     if Relaunching then
       WizardForm.Close
     else
@@ -510,11 +731,27 @@ begin
     '', SW_HIDE, ewWaitUntilTerminated, Code);
 end;
 
+{ Before Eleonora is closed to install over it: the messages being written are saved as drafts
+  and open again at the next start. The window takes keep-drafts-now in its folder
+  and answers with drafts-kept; 15 s at most (an older Eleonora doesn't answer). }
+procedure KeepDrafts;
+var
+  Code: Integer;
+begin
+  Exec('powershell.exe', '-NoProfile -NonInteractive -Command "if (Get-Process eleonora -ErrorAction SilentlyContinue) { ' +
+    '$d = Join-Path $env:LOCALAPPDATA ''Eleonora''; $k = Join-Path $d ''drafts-kept''; Remove-Item $k -ErrorAction SilentlyContinue; ' +
+    'New-Item -ItemType Directory -Force $d | Out-Null; Set-Content (Join-Path $d ''keep-drafts-now'') ''1''; ' +
+    'for ($i = 0; ($i -lt 150) -and -not (Test-Path $k); $i++) { Start-Sleep -Milliseconds 100 }; ' +
+    'Remove-Item $k, (Join-Path $d ''keep-drafts-now'') -ErrorAction SilentlyContinue }"',
+    '', SW_HIDE, ewWaitUntilTerminated, Code);
+end;
+
 function PrepareToInstall(var NeedsRestart: Boolean): String;
 var
   App, Candidate: String;
 begin
   Result := '';
+  KeepDrafts;
   CloseEudora27;
   App := RemoveBackslashUnlessRoot(WizardDirValue);
   Candidate := AddBackslash(ExtractFileDir(App)) + 'Eudora';
@@ -808,6 +1045,7 @@ begin
 
   ShowTip(0);
   MakeUpgradePage;
+  MakeLibraryPage;
   { Eudora 1.x's updater names its own folder (/DIR=…\Eudora): Eleonora goes beside it }
   WizardForm.DirEdit.Text := TargetDir(WizardForm.DirEdit.Text);
 end;
@@ -834,6 +1072,7 @@ begin
   if CurStep = ssPostInstall then
   begin
     FinishEudoraUpgrade;
+    WriteLibraryChoice;
     { (every install: an Eudora 1.x's file types point at Eleonora, its leftovers go) }
     RemoveEudoraRegistrations;
     RemoveLeftoverEudora;

@@ -1821,7 +1821,7 @@ checksum = "252afb9ae5eaa683babdc6a068b3f5726eb19e05070c731f9b2a23a7c3e8ed34"
 
 [[package]]
 name = "eleonora-app"
-version = "2.0.11"
+version = "2.0.18"
 dependencies = [
  "base64 0.23.1",
  "block2",
@@ -1842,11 +1842,13 @@ dependencies = [
  "tauri-build",
  "tauri-plugin-opener",
  "tempfile",
+ "webview2-com",
+ "windows-core 0.62.2",
 ]
 
 [[package]]
 name = "eleonora-cli"
-version = "2.0.11"
+version = "2.0.18"
 dependencies = [
  "anyhow",
  "chrono",
@@ -1858,7 +1860,7 @@ dependencies = [
 
 [[package]]
 name = "eleonora-core"
-version = "2.0.11"
+version = "2.0.18"
 dependencies = [
  "aho-corasick",
  "apple-native-keyring-store",
@@ -1918,7 +1920,7 @@ dependencies = [
 
 [[package]]
 name = "eleonora-release"
-version = "2.0.11"
+version = "2.0.18"
 dependencies = [
  "anyhow",
  "base64 0.23.1",
@@ -1930,7 +1932,7 @@ dependencies = [
 
 [[package]]
 name = "eleonora-testkit"
-version = "2.0.11"
+version = "2.0.18"
 dependencies = [
  "chrono",
  "rayon",
@@ -1940,7 +1942,7 @@ dependencies = [
 
 [[package]]
 name = "eleonora-voice"
-version = "2.0.11"
+version = "2.0.18"
 dependencies = [
  "base64 0.22.1",
  "misaki-rs",
@@ -1952,7 +1954,7 @@ dependencies = [
 
 [[package]]
 name = "eleonora-web"
-version = "2.0.11"
+version = "2.0.18"
 dependencies = [
  "argon2",
  "axum",
@@ -2072,6 +2074,13 @@ checksum = "39cab71617ae0d63f51a36d69f866391735b51691dbda63cf6f96d042b63efeb"
 dependencies = [
  "libc",
  "windows-sys 0.61.2",
+]
+
+[[package]]
+name = "eudora-spelling"
+version = "1.0.0"
+dependencies = [
+ "windows 0.62.2",
 ]
 
 [[package]]
