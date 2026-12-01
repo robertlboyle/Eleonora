@@ -100,7 +100,7 @@ pub enum Action {
     Reply { with: String },
     Notify,
     /// Says who it's from and / or its subject aloud (classic's "Speak", TextToSpeech.cpp: "From:
-    /// Ann Smith. Lunch Friday"), with the speech chosen in Settings ▸ General ▸ Speech.
+    /// Ann Smith. Lunch Friday"), with the speech chosen in Settings ▸ Accessibility and sound ▸ Read aloud and voices.
     Speak {
         #[serde(default = "yes")]
         who: bool,
@@ -450,6 +450,71 @@ pub fn plain_folder_path(path: &str) -> String {
     levels.join("/")
 }
 
+/// After a mailbox of `account` moved from path `from` to `to` (renamed here, or in Outlook /
+/// another program), points the rules' Transfer / Copy actions that named it (or a folder inside
+/// it) at its new path, so nothing has to be edited by hand. An action naming that account
+/// matches; one naming no account (each message's own) matches only when no account still has a
+/// mailbox at the old path. Classic paths match their plain names ("Clients.fol/Acme" =
+/// "Clients/Acme"). Returns the names of the rules changed.
+pub(crate) fn retarget_rules(conn: &rusqlite::Connection, account: i64, from: &str, to: &str) -> Result<Vec<String>> {
+    use rusqlite::OptionalExtension;
+    let Some(json) = conn.query_row("SELECT value FROM settings_items WHERE key = ?1", [RULES_KEY], |r| r.get::<_, String>(0)).optional()? else {
+        return Ok(Vec::new());
+    };
+    let mut rules: Vec<Rule> = serde_json::from_str(&json)?;
+    let address: Option<String> = conn.query_row("SELECT address FROM accounts WHERE id = ?1", [account], |r| r.get(0)).optional()?;
+    let old = plain_folder_path(from).to_lowercase();
+    if old.is_empty() {
+        return Ok(Vec::new());
+    }
+    // a rule for "each message's own account" moves only when the old mailbox is gone everywhere
+    let old_still_there = || -> Result<bool> {
+        let mut stmt = conn.prepare_cached("SELECT path FROM folders")?;
+        let paths = stmt.query_map([], |r| r.get::<_, String>(0))?.collect::<rusqlite::Result<Vec<_>>>()?;
+        Ok(paths.iter().any(|p| plain_folder_path(p).to_lowercase() == old))
+    };
+    let mut still: Option<bool> = None;
+    let mut changed = Vec::new();
+    for rule in rules.iter_mut() {
+        let mut touched = false;
+        for action in rule.actions.iter_mut() {
+            let (Action::Transfer { account: a, folder } | Action::Copy { account: a, folder }) = action else { continue };
+            let plain = plain_folder_path(folder);
+            let lower = plain.to_lowercase();
+            let rest = if lower == old {
+                ""
+            } else if lower.starts_with(&format!("{old}/")) {
+                &plain[old.len()..]
+            } else {
+                continue;
+            };
+            let ours = match a {
+                Some(a) => address.as_deref().is_some_and(|ad| ad.eq_ignore_ascii_case(a)),
+                None => {
+                    if still.is_none() {
+                        still = Some(old_still_there()?);
+                    }
+                    still == Some(false)
+                }
+            };
+            if ours {
+                *folder = format!("{to}{rest}");
+                touched = true;
+            }
+        }
+        if touched {
+            changed.push(rule.name.clone());
+        }
+    }
+    if !changed.is_empty() {
+        conn.execute(
+            "UPDATE settings_items SET version = version + 1, device = 'this', modified = ?2, value = ?3 WHERE key = ?1",
+            rusqlite::params![RULES_KEY, crate::library::now(), serde_json::to_string(&rules)?],
+        )?;
+    }
+    Ok(changed)
+}
+
 impl crate::Library {
     /// The rules, in order.
     pub fn rules(&self) -> Result<Vec<Rule>> {
@@ -470,6 +535,21 @@ impl crate::Library {
     /// mailboxes (setting `rules-make-mailboxes`), else None.
     fn rule_folder(&self, account: Option<&str>, path: &str, fallback_folder: i64) -> Result<Option<i64>> {
         use rusqlite::OptionalExtension;
+        // Mailboxes mode: a filter for every account files into this computer's own mailboxes,
+        // one set for all, as classic Eudora's did (`mailboxes`); made when the rules may make
+        // mailboxes, or when an account already has one of that name
+        if account.is_none() && self.mailboxes_mode()?.on {
+            let plain = plain_folder_path(path);
+            if plain.eq_ignore_ascii_case("inbox") {
+                return Ok(Some(fallback_folder)); // (In: the message stays in its account's Inbox)
+            }
+            let somewhere: bool = {
+                let mut stmt = self.conn.prepare_cached("SELECT path FROM folders")?;
+                let paths = stmt.query_map([], |r| r.get::<_, String>(0))?.collect::<rusqlite::Result<Vec<_>>>()?;
+                paths.iter().any(|p| plain_folder_path(p).eq_ignore_ascii_case(&plain))
+            };
+            return self.mailbox_folder(path, somewhere || self.rules_make_mailboxes()?);
+        }
         let account: Option<i64> = match account {
             Some(a) => self
                 .conn

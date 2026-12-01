@@ -11,7 +11,7 @@
 //! download carries it out (`server_changes`). What changed on the server (read in Outlook,
 //! a category given on the phone) comes back the other way (`server_changes::reconcile`).
 
-use rusqlite::params;
+use rusqlite::{OptionalExtension, params};
 use serde::{Deserialize, Serialize};
 
 use crate::error::{Error, Result};
@@ -84,11 +84,15 @@ impl Status {
     }
 }
 
-/// A label: its name (the Outlook category's) and color ("#rrggbb").
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+/// A label: its name (the Outlook category's) and color ("#rrggbb"). `reverse`: shown reversed,
+/// the label's color filling the row with light or dark text over it, so a long list of labels
+/// stays easy to tell apart; Eleonora's own (Outlook keeps only the name and color).
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct LabelDef {
     pub name: String,
     pub color: String,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub reverse: bool,
 }
 
 /// The setting holding the label list (synced between computers).
@@ -121,7 +125,7 @@ pub fn classic_labels(ini: &str) -> Vec<LabelDef> {
         let rgb: Vec<u8> = parts.by_ref().take(3).filter_map(|p| p.trim().parse().ok()).collect();
         let name = parts.next().map(str::trim).filter(|s| !s.is_empty()).map(str::to_string).unwrap_or_else(|| format!("Label {n}"));
         let color = if rgb.len() == 3 { format!("#{:02x}{:02x}{:02x}", rgb[0], rgb[1], rgb[2]) } else { CLASSIC_LABELS[n - 1].1.to_string() };
-        found.push((n, LabelDef { name, color }));
+        found.push((n, LabelDef { name, color, ..Default::default() }));
     }
     found.sort_by_key(|(n, _)| *n);
     found.into_iter().map(|(_, l)| l).collect()
@@ -150,6 +154,21 @@ impl Library {
             let next = (now + by).clamp(1, 5) as i64;
             (flags & !PRIORITY_MASK) | (next << PRIORITY_SHIFT)
         })
+    }
+
+    /// Each message's labels (messages with none left out), for the label menus wherever a message
+    /// is: a list, a message window, a whole selection not all loaded.
+    pub fn labels_of_many(&self, ids: &[i64]) -> Result<Vec<(i64, Vec<String>)>> {
+        let mut out: std::collections::BTreeMap<i64, Vec<String>> = Default::default();
+        for chunk in ids.chunks(500) {
+            let list = chunk.iter().map(i64::to_string).collect::<Vec<_>>().join(",");
+            let mut stmt = self.conn.prepare(&format!("SELECT message, label FROM categories WHERE message IN ({list}) ORDER BY rowid"))?;
+            for row in stmt.query_map([], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?)))? {
+                let (m, l) = row?;
+                out.entry(m).or_default().push(l);
+            }
+        }
+        Ok(out.into_iter().collect())
     }
 
     /// Gives the messages a label (`on`) or takes it off. Returns how many changed.
@@ -208,6 +227,18 @@ impl Library {
         Ok(stmt.query_map(params![id], |r| r.get(0))?.collect::<rusqlite::Result<_>>()?)
     }
 
+    /// Several messages' flags (the rows on screen; ids not found are left out).
+    pub fn flags_of_many(&self, ids: &[i64]) -> Result<Vec<(i64, i64)>> {
+        let mut stmt = self.conn.prepare_cached("SELECT flags FROM messages WHERE id = ?1")?;
+        let mut out = Vec::with_capacity(ids.len());
+        for &id in ids.iter().take(1000) {
+            if let Some(flags) = stmt.query_row(params![id], |r| r.get::<_, i64>(0)).optional()? {
+                out.push((id, flags));
+            }
+        }
+        Ok(out)
+    }
+
     /// A message's flags (status and priority).
     pub fn flags_of(&self, id: i64) -> Result<i64> {
         Ok(self.conn.query_row("SELECT flags FROM messages WHERE id = ?1", params![id], |r| r.get(0))?)
@@ -225,13 +256,13 @@ impl Library {
         for name in stmt.query_map([], |r| r.get::<_, String>(0))? {
             let name = name?;
             if !list.iter().any(|l| l.name.eq_ignore_ascii_case(&name)) {
-                list.push(LabelDef { name, color: "#808080".into() });
+                list.push(LabelDef { name, color: "#808080".into(), ..Default::default() });
             }
         }
         Ok(list)
     }
 
-    /// Keeps the label list (Settings ▸ Mail). A renamed label is renamed on every message
+    /// Keeps the label list (Settings ▸ Organizing ▸ Labels). A renamed label is renamed on every message
     /// that has it (`renamed`: old name → new name), and goes to the server with them.
     pub fn set_label_list(&self, list: &[LabelDef], renamed: &[(String, String)]) -> Result<()> {
         self.in_transaction(|| {
@@ -263,7 +294,7 @@ impl Library {
                 }
             }
         }
-        Ok(CLASSIC_LABELS.iter().map(|(n, c)| LabelDef { name: n.to_string(), color: c.to_string() }).collect())
+        Ok(CLASSIC_LABELS.iter().map(|(n, c)| LabelDef { name: n.to_string(), color: c.to_string(), ..Default::default() }).collect())
     }
 
     /// Changes the messages' flags with `f`; those whose read state or priority changed are
@@ -389,7 +420,7 @@ mod tests {
         let ini = "[Settings]\r\nLabel1=x\r\n[Labels]\r\nLabelCount=7\r\nLabel1=255,128,0,Prospects\r\nLabel2=255,0,0,Important!!!\r\nLabel7=128,64,64,\r\n[Persona-x]\r\n";
         let labels = classic_labels(ini);
         assert_eq!(labels.len(), 3);
-        assert_eq!(labels[0], LabelDef { name: "Prospects".into(), color: "#ff8000".into() });
-        assert_eq!(labels[2], LabelDef { name: "Label 7".into(), color: "#804040".into() });
+        assert_eq!(labels[0], LabelDef { name: "Prospects".into(), color: "#ff8000".into(), ..Default::default() });
+        assert_eq!(labels[2], LabelDef { name: "Label 7".into(), color: "#804040".into(), ..Default::default() });
     }
 }

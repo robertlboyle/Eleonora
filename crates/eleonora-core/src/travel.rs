@@ -453,7 +453,7 @@ fn flight_found(airline: &str, number: &str, origin: &str, dest: &str, date: Nai
         let a = airports().get(code).map(|a| a.offset).unwrap_or(0);
         // (shown in the airport's own time, as the airline does)
         let shift = airport_utc(code, chrono::DateTime::from_timestamp(t, 0).unwrap().naive_utc()).map(|u| t - u).unwrap_or(a as i64 * 60);
-        chrono::DateTime::from_timestamp(t + shift, 0).map(|d| d.format("%a %b %-d, %-I:%M %p").to_string()).unwrap_or_default()
+        chrono::DateTime::from_timestamp(t + shift, 0).map(|d| crate::locale::day_time_of(&d)).unwrap_or_default()
     };
     let mut details = vec![format!("{airline} {number}: {} → {}", city(origin), city(dest)), format!("Departs {}, {} (local time)", city(origin), local(start, origin))];
     details.push(if guessed { "Arrival time: not in the email".to_string() } else { format!("Arrives {}, {} (local time)", city(dest), local(end, dest)) });
@@ -602,7 +602,7 @@ pub fn stay_in(text: &str, html: &str, subject: &str, from: &str, sent: i64) -> 
         .unwrap_or_else(|| from.split('<').next().unwrap_or(from).trim().trim_matches('"').to_string());
     let local = |d: NaiveDate, h: u32| chrono::Local.from_local_datetime(&d.and_hms_opt(h, 0, 0).unwrap()).earliest().map(|t| t.timestamp());
     let (start, end) = (local(checkin, 19)?, local(checkout, 10)?);
-    let mut details = vec![format!("Check in {} · check out {}", checkin.format("%a %b %-d"), checkout.format("%a %b %-d, %Y"))];
+    let mut details = vec![format!("Check in {} · check out {}", crate::locale::day_of(&checkin), crate::locale::day_of(&checkout))];
     if let Some(a) = &address {
         details.push(a.clone());
     }
@@ -690,9 +690,9 @@ pub fn rental_in(text: &str, subject: &str, from: &str, sent: i64) -> Option<Fou
     let end = returns.iter().map(|x| x.1).chain(all.iter().copied()).filter(|t| *t > start).max();
     let place = line_after(text, &["pick up location", "pickup location", "pick-up location"]).or_else(|| subject.split(" at ").nth(1).map(|x| x.trim().to_string()));
     let (start_ts, end_ts) = (local_ts(start)?, end.and_then(local_ts));
-    let mut details = vec![format!("Pick up {}{}", start.format("%a %b %-d, %-I:%M %p"), place.as_ref().map(|p| format!(" at {p}")).unwrap_or_default())];
+    let mut details = vec![format!("Pick up {}{}", crate::locale::day_time_of(&start), place.as_ref().map(|p| format!(" at {p}")).unwrap_or_default())];
     details.push(match end {
-        Some(e) => format!("Return {}", e.format("%a %b %-d, %-I:%M %p")),
+        Some(e) => format!("Return {}", crate::locale::day_time_of(&e)),
         None => "Return: not in the email".into(),
     });
     if let Some(c) = subject.split('#').nth(1).map(|x| x.split_whitespace().next().unwrap_or("").to_string()).filter(|x| x.len() >= 5).or_else(|| confirmation(text, subject)) {
@@ -730,7 +730,7 @@ pub fn ride_in(text: &str, subject: &str, from: &str, sent: i64) -> Option<Found
         end: start + 1800,
         title: format!("🚕 {company} ride{}", place.as_ref().map(|p| format!(" from {p}")).unwrap_or_default()),
         location: place.unwrap_or_default(),
-        details: format!("Pickup {}", at.format("%a %b %-d, %-I:%M %p")),
+        details: format!("Pickup {}", crate::locale::day_time_of(&at)),
         end_guessed: true,
         all_day: false,
     })
@@ -852,7 +852,7 @@ pub fn event_in(text: &str, subject: &str, from: &str, sent: i64) -> Option<Foun
     let found = match timed {
         Some(at) => {
             let start = local_ts(at)?;
-            details.push(format!("{name}: {}", at.format("%a %b %-d, %Y, %-I:%M %p")));
+            details.push(format!("{name}: {}", crate::locale::day_time_of(&at)));
             Found {
                 kind: "event".into(),
                 key: format!("event:{key_name}:{}", at.format("%Y-%m-%dT%H%M")),
@@ -890,7 +890,7 @@ pub fn event_in(text: &str, subject: &str, from: &str, sent: i64) -> Option<Foun
                 .or_else(same_month)
                 .unwrap_or(first);
             let midnight = |d: NaiveDate| d.and_hms_opt(0, 0, 0).map(|t| t.and_utc().timestamp());
-            details.push(if last > first { format!("{name}: {} – {}", first.format("%a %b %-d"), last.format("%a %b %-d, %Y")) } else { format!("{name}: {}", first.format("%a %b %-d, %Y")) });
+            details.push(if last > first { format!("{name}: {} – {}", crate::locale::day_of(&first), crate::locale::day_of(&last)) } else { format!("{name}: {}", crate::locale::day_of(&first)) });
             Found {
                 kind: "event".into(),
                 key: format!("event:{key_name}:{}", first.format("%Y-%m-%d")),
@@ -964,8 +964,8 @@ pub fn transit_in(text: &str, subject: &str, from: &str, sent: i64) -> Vec<Found
             _ => "🚆",
         };
         let mut details = vec![format!("{carrier}{}: {origin} → {dest}", number.as_ref().map(|n| format!(" {kind} {n}")).unwrap_or_default())];
-        details.push(format!("Departs {origin}, {}", date.and_time(dep_t).format("%a %b %-d, %-I:%M %p")));
-        details.push(format!("Arrives {dest}, {}", arr_t.format("%-I:%M %p")));
+        details.push(format!("Departs {origin}, {}", crate::locale::day_time_of(&date.and_time(dep_t))));
+        details.push(format!("Arrives {dest}, {}", crate::locale::clock(&arr_t)));
         if let Some(c) = &code {
             details.push(format!("Confirmation: {c}"));
         }
@@ -1737,10 +1737,10 @@ mod tests {
         assert_eq!(found[0].title, "✈ MX 2411 TPA → RIC");
         assert_eq!(found[0].key, "flight:MX2411:2026-11-23");
         assert_eq!(found[0].end - found[0].start, 2 * 3600 + 8 * 60);
-        assert!(found[0].details.contains("Mon Nov 23, 6:05 AM"), "{}", found[0].details);
+        assert!(found[0].details.contains(&crate::locale::day_time_of(&NaiveDate::from_ymd_opt(2026, 11, 23).unwrap().and_hms_opt(6, 5, 0).unwrap())), "{}", found[0].details);
         assert_eq!(found[1].title, "✈ MX 2311 RIC → TPA", "a number written with its airline is read alone");
         assert_eq!(found[1].key, "flight:MX2311:2026-11-24");
-        assert!(found[1].details.contains("Tue Nov 24, 8:30 PM") && found[1].details.contains("Confirmation: ZZ9QXP"), "{}", found[1].details);
+        assert!(found[1].details.contains(&crate::locale::day_time_of(&NaiveDate::from_ymd_opt(2026, 11, 24).unwrap().and_hms_opt(20, 30, 0).unwrap())) && found[1].details.contains("Confirmation: ZZ9QXP"), "{}", found[1].details);
         // Tampa and Richmond both keep Eastern time: 6:05 AM there is 11:05 UTC in November
         assert_eq!(found[0].start, chrono::Utc.with_ymd_and_hms(2026, 11, 23, 11, 5, 0).unwrap().timestamp());
         // a time with its own offset is taken as it is
@@ -1853,7 +1853,8 @@ Location: Harborview Convention Center, Port Ellis";
         let ihg = "Holiday Inn Express & Suites Millbrook-Riverside\nCheck In:    Tue 10 Dec 2019 03:00 PM\nCheck Out:    Fri 13 Dec 2019 12:00 PM\n";
         let s = stay_in(ihg, "", "Your Reservation Confirmation # 73920418 at Holiday Inn Express & Suites.", "Holiday Inn Express Reservations <x@ihg.com>", at("2019-12-05T14:52:00Z")).unwrap();
         assert_eq!(s.title, "🛏 Holiday Inn Express & Suites");
-        assert!(s.details.starts_with("Check in Tue Dec 10 · check out Fri Dec 13, 2019"), "{}", s.details);
+        let day = |d: u32| crate::locale::day_of(&NaiveDate::from_ymd_opt(2019, 12, d).unwrap());
+        assert!(s.details.starts_with(&format!("Check in {} · check out {}", day(10), day(13))), "{}", s.details);
         assert!(s.details.contains("73920418"));
         assert_eq!(s.end - s.start, 3 * 86_400 - 9 * 3600, "7 PM to 10 AM three nights later");
         let airbnb = r#"<script type="application/ld+json">{"@context":"http://schema.org","@type":"LodgingReservation","reservationNumber":"HM1","checkinDate":"2026-11-12T16:00:00-05:00","checkoutDate":"2026-11-14T11:00:00-05:00","reservationFor":{"@type":"LodgingBusiness","name":"Palm Breeze Cottage 2BR","address":{"@type":"PostalAddress","streetAddress":"42 Gulfview Lane","addressLocality":"Sarasota","addressRegion":"FL"}}}</script>"#;
@@ -1868,7 +1869,7 @@ Location: Harborview Convention Center, Port Ellis";
         let t = transit_in(bl, "Your Trip Confirmation: QPW8RN | Sat, Oct 10", "Brightline <email@mail.gobrightline.com>", at("2026-10-09T15:20:00Z"));
         assert_eq!(t.iter().map(|x| x.title.as_str()).collect::<Vec<_>>(), vec!["🚆 Brightline 5217 West Palm Beach → Aventura", "🚆 Brightline 5244 Aventura → West Palm Beach"], "{t:?}");
         assert_eq!(t[0].end - t[0].start, 44 * 60);
-        assert!(t[1].details.contains("Wed Oct 14, 10:30 AM"), "{}", t[1].details);
+        assert!(t[1].details.contains(&crate::locale::day_time_of(&NaiveDate::from_ymd_opt(2026, 10, 14).unwrap().and_hms_opt(10, 30, 0).unwrap())), "{}", t[1].details);
         assert!(t[0].details.contains("QPW8RN"));
         let avis = "Automatic Transmission Itinerary\nPick Up Location\nCharlotte Douglas Intl Airport,CLT\nMon Sep 21, 2026 at 10:30 AM\n5501 Airport Access Rd ,\nReturn Location\nCharlotte Douglas Intl Airport,CLT\nThu Sep 24, 2026 at 9:00 AM\n";
         let r = rental_in(avis, "Reservation Confirmation: ALEX, your Avis reservation #58306127US2 at Charlotte Douglas Intl Airport, CLT is confirmed", "Avis <avis@e.avis.com>", at("2026-09-18T23:24:00Z")).unwrap();

@@ -228,7 +228,7 @@ impl LogLevel {
     }
 }
 
-/// A program or plugin as Settings ▸ Programs and plugins lists it.
+/// A program or plugin as Settings ▸ Privacy and security ▸ Programs and plugins lists it.
 #[derive(Clone, Debug, Serialize)]
 pub struct Client {
     pub id: i64,
@@ -342,6 +342,12 @@ pub trait Host: Sync {
     fn exclusive(&self, work: &mut dyn FnMut() -> Result<Value>) -> Result<Value> {
         work()
     }
+    /// Moves the library (`v1.library.move`): with nothing else holding it, at once
+    /// (`library_move::move_closed`); the window moves the one it has open and starts again.
+    fn move_library(&self, root: &std::path::Path, dest: &std::path::Path) -> Result<Value> {
+        let (check, report) = crate::library_move::move_closed(root, dest, &crate::Silent)?;
+        Ok(serde_json::json!({ "library": check.to, "report": report }))
+    }
     /// The window's own background download: its state, and new options (`set`).
     fn background(&self, _set: Option<&Value>) -> Result<Value> {
         Err(Error::Other("only Eleonora's window runs a background download".into()))
@@ -353,7 +359,7 @@ pub struct NoHost;
 impl Host for NoHost {}
 
 pub const METHODS: &[Method] = &[
-    Method { name: "v1.auth.request", permission: None, write: false, params: "{name, publisher, reason, permissions: [{permission, accounts?, folders?}], secret}", summary: "Asks the user for access; returns the request's id" },
+    Method { name: "v1.auth.request", permission: None, write: false, params: "{name, publisher, reason, permissions: [{permission, accounts?, folders?}], secret, agent?: true (an AI agent: what it writes carries the AI mark)}", summary: "Asks the user for access; returns the request's id" },
     Method { name: "v1.auth.collect", permission: None, write: false, params: "{request, secret}", summary: "Once the user answered: the token (handed over once), or refused / waiting" },
     Method { name: "v1.api.methods", permission: None, write: false, params: "{}", summary: "Every method, its permission and parameters" },
     Method { name: "v1.api.me", permission: None, write: false, params: "{}", summary: "What this client may do" },
@@ -367,7 +373,7 @@ pub const METHODS: &[Method] = &[
     Method { name: "v1.mail.move", permission: Some(Permission::Change), write: true, params: "{ids, from, to}", summary: "Files messages into another folder (the server too)" },
     Method { name: "v1.mail.mark", permission: Some(Permission::Change), write: true, params: "{ids, status?, priority?, label?, unlabel?}", summary: "Status, priority, labels" },
     Method { name: "v1.mail.delete", permission: Some(Permission::Delete), write: true, params: "{ids, from}", summary: "Moves messages to the account's Trash" },
-    Method { name: "v1.mail.send", permission: Some(Permission::Send), write: true, params: "{draft: {from, to, cc?, bcc?, subject, html?, text?}, send_at?: unix seconds (Send Later)}", summary: "Sends a message: the user confirms it first unless they allowed this client to send without asking" },
+    Method { name: "v1.mail.send", permission: Some(Permission::Send), write: true, params: "{draft: {from, to, cc?, bcc?, subject, html?, text?}, send_at?: unix seconds (Send Later), ai?: {model, provider, task, app} (an AI agent: what wrote it, kept in its AI mark)}", summary: "Sends a message: the user confirms it first unless they allowed this client to send without asking" },
     Method { name: "v1.mail.send_status", permission: Some(Permission::Send), write: false, params: "{send}", summary: "Whether a message waiting for the user was sent or refused" },
     Method { name: "v1.rules.list", permission: Some(Permission::RulesRead), write: false, params: "{}", summary: "The rules (filters)" },
     Method { name: "v1.rules.set", permission: Some(Permission::RulesWrite), write: true, params: "{rules}", summary: "Replaces the rules" },
@@ -435,7 +441,7 @@ fn hash(secret: &str) -> Vec<u8> {
 }
 
 impl Library {
-    // ── the user's side (the window, Settings ▸ Programs and plugins) ──
+    // ── the user's side (the window, Settings ▸ Privacy and security ▸ Programs and plugins) ──
 
     pub fn api_requests(&self) -> Result<Vec<Request>> {
         let mut stmt = self.conn.prepare(
@@ -545,7 +551,8 @@ impl Library {
             let stored: Value = serde_json::from_str(&draft)?;
             let send_at = stored["send_at"].as_i64().filter(|t| *t > now()).unwrap_or_else(now);
             let draft: crate::compose::Draft = serde_json::from_value(stored)?;
-            self.queue_message(&draft, send_at)?;
+            let op = self.queue_message(&draft, send_at)?;
+            self.ai_mark_send_queued(send, op)?;
             if trust {
                 self.conn.execute("UPDATE api_clients SET send_without_asking = 1 WHERE id = ?1", params![client])?;
                 self.api_log_line(Some(client), "trust", true, true, "sends allowed without asking")?;
@@ -569,10 +576,13 @@ impl Library {
 
     /// Log lines older than 90 days go.
     pub fn api_log_prune(&self) -> Result<u64> {
-        Ok(self.conn.execute("DELETE FROM api_log WHERE at < ?1", params![now() - 90 * 86_400])? as u64)
+        // (the lines AI marks point to are kept: docs/AI.md)
+        Ok(self
+            .conn
+            .execute("DELETE FROM api_log WHERE at < ?1 AND id NOT IN (SELECT log FROM ai_marks WHERE log IS NOT NULL)", params![now() - 90 * 86_400])? as u64)
     }
 
-    fn api_log_line(&self, client: Option<i64>, method: &str, write: bool, allowed: bool, detail: &str) -> Result<()> {
+    pub(crate) fn api_log_line(&self, client: Option<i64>, method: &str, write: bool, allowed: bool, detail: &str) -> Result<()> {
         self.conn.execute(
             "INSERT INTO api_log (at, client, method, write, allowed, detail) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
             params![now(), client, method, write, allowed, detail],
@@ -662,18 +672,26 @@ impl Library {
         }
         self.conn.execute("UPDATE api_clients SET last_used = ?2 WHERE id = ?1", params![client.id, now()])?;
         let scope = Scope::of(self, &client, permission)?;
+        let started = now();
         let result = self.run_method(host, &client, &scope, method, params);
         let (allowed, detail) = match &result {
             Ok((_, detail)) => (true, detail.clone()),
             Err(r) => (false, r.message.clone()),
         };
-        let wanted = match client.log_level {
-            LogLevel::Full => true,
-            LogLevel::Changes => m.write || !allowed,
-            LogLevel::Refusals => !allowed,
-        };
+        // an AI agent's writes are always logged, whatever its log level (the AI mark points to
+        // the line: docs/AI.md)
+        let agent_write = client.kind == "agent" && m.write;
+        let wanted = agent_write
+            || match client.log_level {
+                LogLevel::Full => true,
+                LogLevel::Changes => m.write || !allowed,
+                LogLevel::Refusals => !allowed,
+            };
         if wanted {
             self.api_log_line(Some(client.id), method, m.write, allowed, &detail)?;
+            if agent_write && allowed {
+                self.ai_mark_logged(client.id, started, self.conn.last_insert_rowid())?;
+            }
         }
         result.map(|(v, _)| v)
     }
@@ -718,7 +736,14 @@ impl Library {
                 if waiting >= 5 {
                     return Err(Refusal::new(-32002, "too many requests are waiting for the user"));
                 }
-                let kind = if params["plugin"].as_bool() == Some(true) { "plugin" } else { "program" };
+                // (an AI agent says so: whatever it writes carries the AI mark, docs/AI.md)
+                let kind = if params["plugin"].as_bool() == Some(true) {
+                    "plugin"
+                } else if params["agent"].as_bool() == Some(true) {
+                    "agent"
+                } else {
+                    "program"
+                };
                 self.conn
                     .execute(
                         "INSERT INTO api_clients (name, publisher, kind, grants, created) VALUES (?1, ?2, ?3, '[]', ?4)",
@@ -913,9 +938,13 @@ impl Library {
                 let to = format!("to {}: {}", draft.to, draft.subject.chars().take(80).collect::<String>());
                 // Send Later: when it goes (unix seconds); now when not given
                 let send_at = p["send_at"].as_i64().filter(|t| *t > now()).unwrap_or_else(now);
+                let agent = client.kind == "agent";
                 if client.send_without_asking {
-                    self.queue_message(&draft, send_at)?;
-                    Ok((json!({ "state": "sent", "note": "queued in Out", "send_at": send_at }), format!("sent {to}")))
+                    let op = self.queue_message(&draft, send_at)?;
+                    if agent {
+                        self.ai_mark_new(Some(op), None, Some(client.id), &client.name, &p["ai"])?;
+                    }
+                    Ok((json!({ "state": "sent", "note": "queued in Out", "send_at": send_at }), format!("sent {to}{}", if agent { " (AI mark)" } else { "" })))
                 } else {
                     let mut stored = serde_json::to_value(&draft).map_err(Error::from)?;
                     stored["send_at"] = send_at.into();
@@ -923,6 +952,9 @@ impl Library {
                         .execute("INSERT INTO api_sends (client, draft, created) VALUES (?1, ?2, ?3)", params![client.id, stored.to_string(), now()])
                         .map_err(Error::from)?;
                     let send = self.conn.last_insert_rowid();
+                    if agent {
+                        self.ai_mark_new(None, Some(send), Some(client.id), &client.name, &p["ai"])?;
+                    }
                     Ok((json!({ "state": "waiting for the user", "send": send }), format!("asked the user to send {to}")))
                 }
             }

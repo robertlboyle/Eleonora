@@ -506,7 +506,7 @@ pub fn default_home(chosen: Option<&str>, accounts: &[(String, String)], own: Op
 }
 
 impl Library {
-    /// For Settings ▸ Downloading and sync: the accounts that can carry sync's data here (address, kind:
+    /// For Settings ▸ Sync: the accounts that can carry sync's data here (address, kind:
     /// Microsoft 365 and its shared mailboxes, Gmail, IMAP with Eleonora's changes on), and the
     /// home account (the one chosen, else `default_home`).
     pub fn sync_carriers(&self) -> Result<(Option<String>, Vec<(String, String)>)> {

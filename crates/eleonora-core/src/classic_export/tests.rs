@@ -198,7 +198,7 @@ fn export_writes_a_classic_folder_and_reimports_the_same_mail_and_rules() {
     };
     assert_eq!(place(&again, "1@x"), vec!["In".to_string()]);
     assert_eq!(place(&again, "4@x"), vec!["Out".to_string()]);
-    assert_eq!(place(&again, "5@x"), vec!["Clients.fol/Acme".to_string()]);
+    assert_eq!(place(&again, "5@x"), vec!["Clients/Acme".to_string()]);
     let count: i64 = again.conn.query_row("SELECT COUNT(*) FROM messages", [], |r| r.get(0)).unwrap();
     assert_eq!(count, 5);
     for (id, subject) in [("1@x", "Hello"), ("2@x", "Greek"), ("3@x", "The budget")] {

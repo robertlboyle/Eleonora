@@ -50,7 +50,7 @@
 
 <section id="classic-export" data-title="Going back to classic Eudora" data-index="classic Eudora; go back to classic Eudora; switch back; legacy Eudora; Eudora 7; Export to Classic Eudora; export; mbx; toc; descmap; Filters.pce; NNdbase.txt; nicknames; eudora.ini; Attach folder; Attachment Converted; export-classic; v1.library.export_classic; 2 GB; big mailbox; In (2)">
 <h1>Going back to classic Eudora</h1>
-<p>If you'd rather use classic Eudora (version 7) again, or want your mail where it can open it, <span class="ui">File ▸ Export ▸ Classic Eudora…</span> writes a folder that classic Eudora opens as its mail folder. It's also under <span class="ui">Settings ▸ Library</span>, and in the Lookout, Thunderbird-style, Gmail-style, and Yahoo-style looks as <span class="ui">Export to Classic Eudora…</span> in their File, Tools, or Settings menu.</p>
+<p>If you'd rather use classic Eudora (version 7) again, or want your mail where it can open it, <span class="ui">File ▸ Export ▸ Classic Eudora…</span> writes a folder that classic Eudora opens as its mail folder. It's also under <span class="ui">Settings ▸ Data Files</span>, and in the Lookout, Thunderbird-style, Gmail-style, and Yahoo-style looks as <span class="ui">Export to Classic Eudora…</span> in their File, Tools, or Settings menu.</p>
 <h2>Exporting</h2>
 <ol>
 <li>Choose an <b>empty folder</b> (Eleonora suggests <code>Documents\Classic Eudora</code>). It can't be inside Dropbox, OneDrive, or another sync service's folder (their file locking damages mailboxes classic Eudora has open), or inside Eleonora's library.</li>
@@ -92,7 +92,7 @@
 <h1>Keeping a classic Eudora copy current</h1>
 <p>For going back to classic Eudora, or using it now and then, Eleonora can keep a classic Eudora folder up to date by itself. <b>It's off unless you turn it on.</b></p>
 <h2>Turning it on</h2>
-<p>In <span class="ui">Settings ▸ Library</span>, choose a folder (empty, or one you exported to before), then tick <b>Keep a classic Eudora copy current in this folder</b>. The same rules apply as for exporting: not inside Dropbox, OneDrive, or another sync folder, and not inside Eleonora's library. Untick it to stop; the folder stays as it is.</p>
+<p>In <span class="ui">Settings ▸ Data Files</span>, choose a folder (empty, or one you exported to before), then tick <b>Keep a classic Eudora copy current in this folder</b>. The same rules apply as for exporting: not inside Dropbox, OneDrive, or another sync folder, and not inside Eleonora's library. Untick it to stop; the folder stays as it is.</p>
 <h2>What it does</h2>
 <p>The background download (the part of Eleonora that checks mail) writes the copy, the way <a href="#classic-export">Export to Classic Eudora</a> writes it:</p>
 <ul>
@@ -118,10 +118,10 @@
 <h1>Sync between your computers</h1>
 <p>Your mail is already on your servers. Sync carries what the servers can't hold: your rules, spam filter rules, labels, signatures, Views choices, other settings, and how you filed mail that the server doesn't know about (such as Online Archive mail you sorted).</p>
 <ol>
-<li>On your first computer: <span class="ui">Settings ▸ Downloading and sync ▸ Set up sync on this computer…</span>. Eleonora makes a sync key and shows its <b>recovery phrase</b>. Write it down and keep it safe.</li>
+<li>On your first computer: <span class="ui">Settings ▸ Sync ▸ Set up sync on this computer…</span>. Eleonora makes a sync key and shows its <b>recovery phrase</b>. Write it down and keep it safe.</li>
 <li>On each other computer (and your phone): <b>Join</b>, and type the recovery phrase.</li>
 </ol>
-<p>Everything is encrypted with the sync key before it leaves your computer, and stored in your own mail account: a hidden folder in Microsoft 365, an "Eleonora Sync" folder on an IMAP server, or a hidden label in Gmail. Nobody else, Planet Networks included, can read it.</p>
+<p>Everything is encrypted with the sync key before it leaves your computer, and stored in your own mail account: a hidden folder in Microsoft 365, an "Eleonora Sync" folder on an IMAP server, or a hidden label in Gmail. Nobody else, Planet Networks included, can read it. In Gmail, the parts Eleonora replaces go to Gmail's Trash, which Gmail empties after 30 days (Eleonora never deletes anything from Gmail for good, so it doesn't ask Google for that permission).</p>
 <p><b>Computers still on Eudora (version 1.x):</b> its sync folder was called "Eudora Sync". The first Eleonora to sync renames it to "Eleonora Sync", keeping everything in it. A computer still on Eudora then makes a new "Eudora Sync" and stores its changes there; each time Eleonora syncs, it copies them into "Eleonora Sync" and deletes the old folder (only once every copy is stored), until no computer makes it again. Eleonora gets those computers' changes this way, but they don't get Eleonora's until they're updated: Eudora updates itself to Eleonora, or Help ▸ Check for Updates… does it at once.</p>
 <p>How mail is filed travels in each account's own mailbox, to the computers that have that account. <b>Settings travel in</b> chooses which account carries the rest; you can keep a copy in others too. <b>Sync now</b> syncs at once; <b>Repair…</b> asks your other computers for a full copy, if how mail is filed here looks wrong; <b>Show recovery phrase</b> shows it again on a computer that's already set up.</p>
 </section>
@@ -129,7 +129,7 @@
 <section id="maintenance" data-title="Maintenance and Optimize Library" data-index="maintenance; optimize; Optimize Library; Compact Mailboxes; disk space; vacuum; Run Maintenance Now; packs; space from deleted mail">
 <h1>Maintenance and Optimize Library</h1>
 <p>Maintenance keeps Eleonora quick. It checks every folder's counts, repairs any damaged text, gives back the space of deleted mail, merges the search index, and refreshes the database's statistics. It runs in the background and shows each step on the status bar.</p>
-<p>By default it runs every day at 3 AM, and only when Eleonora hasn't been used for 15 minutes. Change this in <span class="ui">Settings ▸ Speed and maintenance ▸ Maintenance</span>: every day, every week (on a day you choose), or only when you ask; the hour; and whether to wait until you aren't using Eleonora. <b>Run Maintenance Now</b> runs it at once (also in Activity).</p>
+<p>By default it runs every day at 3 AM, and only when Eleonora hasn't been used for 15 minutes. Change this in <span class="ui">Settings ▸ Advanced ▸ Speed and maintenance ▸ Maintenance</span>: every day, every week (on a day you choose), or only when you ask; the hour; and whether to wait until you aren't using Eleonora. <b>Run Maintenance Now</b> runs it at once (also in Activity).</p>
 <p><span class="ui">Special ▸ Optimize Library…</span> (<span class="ui">Compact Mailboxes…</span> in Classic mode) does the clean-up part by hand, with the option to also compact the database itself (slower; useful after deleting a great deal).</p>
 <p>With <a href="#keep-originals">Keep original messages exactly</a> off, maintenance also removes Microsoft's copies of Online Archive items.</p>
 <p class="note">Deleted mail's space comes back when at least a quarter of a storage file is unused; until then the file is left as it is, as rewriting it would cost more than it saves.</p>
@@ -137,7 +137,7 @@
 
 <section id="keep-originals" data-title="Keeping original messages exactly" data-index="Keep original messages exactly; original copies; Exchange export; archive purposes; legal purposes; legal hold; eDiscovery; evidence; disk space; Online Archive copies; save space">
 <h1>Keeping original messages exactly</h1>
-<p><span class="ui">Settings ▸ Library ▸ Keep original messages exactly, for archive and legal purposes</span> is on unless you turn it off.</p>
+<p><span class="ui">Settings ▸ Data Files ▸ Keep original messages exactly, for archive and legal purposes</span> is on unless you turn it off.</p>
 <h2>What it keeps</h2>
 <p>Microsoft doesn't give out Online Archive mail as ordinary email. It hands each archive item over in its own format, a package of Exchange's internal fields (sender, recipients, text, attachments, flags). Eleonora turns that into an ordinary message, which is what you see, search, reply to, and back up.</p>
 <p>With the setting on, Eleonora also keeps <b>Microsoft's own copy of each item, exactly as Microsoft sent it</b>, beside the message made from it. You never see these copies. They're for:</p>
@@ -166,9 +166,49 @@
 <p>From the command line: <code>eleonora-cli drop-exports</code> says how many copies there are and how much room they take; <code>eleonora-cli drop-exports --yes</code> turns the setting off and removes them (the download must not be running), then <code>eleonora-cli optimize</code> gives the space back.</p>
 </section>
 
+<section id="mail-storage" data-title="How your mail is stored" data-index="how mail is stored; storage; message files; packs; pack files; pack-000001.epk; .epk; dicts; .zdict; compression dictionary; zstd; checksum; BLAKE3; byte for byte; original message; rebuild the database; where is my mail; file format; archive">
+<h1>How your mail is stored</h1>
+<p>Eleonora keeps every message exactly as it arrived, byte for byte, in its <b>message files</b>: <code>pack-000001.epk</code>, <code>pack-000002.epk</code>, and so on, in the <code>packs</code> folder of your library. Each holds up to 256 MB, and Eleonora only ever adds to the end of the newest one, so a crash can at worst leave a half-written last message, which Eleonora cuts off the next time it starts.</p>
+<p>Each message is a record of its own: a short header (its length, how it's compressed, its original length, and a BLAKE3 checksum of the original bytes), a little note of its Message-ID, date, and where it came from, and then the message itself. Because each record stands alone, any message is read straight from its place without touching its neighbors. And because each carries its checksum and its own details, Eleonora's database and both search indexes can be rebuilt from the message files alone: they are the real archive, and everything else is a way of finding things in them.</p>
+<h2>Compression</h2>
+<p>Each message is compressed on its own (zstd). Once your library has enough mail, Eleonora trains a <b>compression dictionary</b> on it, kept beside the message files in the <code>dicts</code> folder (<code>1.zdict</code>, <code>2.zdict</code>…). Mail repeats the same headers and phrasing over and over, so a dictionary lets even a short message compress well: 181 GB of mail takes about 102 GB. Compression can be turned off, so new mail is stored as it arrived and readable with any tool: see <a href="#compression">Compressing messages</a>. With <a href="#attachment-files">attachments as files</a>, a record holds its message with the attachments cut out, and reading it puts them back exactly, checked against the original checksum.</p>
+<h2>Deleted mail</h2>
+<p>Deleting a message never rewrites a message file: its space is simply no longer used. <a href="#maintenance">Optimize Library</a> later rewrites any file that's at least a quarter deleted mail, copying each message still in use (checking its checksum as it goes) and switching over only once the copy is safely on disk.</p>
+<p class="note">Never put your library in Dropbox, OneDrive, iCloud Drive, or another syncing folder, and never edit the message files: to keep a copy, use <a href="#backup">Back Up Eleonora</a>.</p>
+</section>
+
+<section id="compression" data-title="Compressing messages" data-index="Compress messages; compression; uncompressed; Rewrite Stored Messages; uncompress stored mail; decompress packs; recompress; compress old mail; zstd; packs; message files; disk space; recovery; drive error; damaged disk; data recovery; SQLite; database">
+<h1>Compressing messages</h1>
+<p>Eleonora keeps your mail in two parts inside your library:</p>
+<ul>
+<li><b>The messages themselves</b>, byte for byte as they arrived, in Eleonora's message files (the <b>packs</b> folder: files that are only ever added to, never rewritten in place).</li>
+<li><b>Everything about them</b> (folders, senders, dates, read and unread, labels, counts) in a SQLite database, <span class="ui">eleonora.db</span>. The database is never compressed: any SQLite program can open a copy of it.</li>
+</ul>
+<p><span class="ui">Settings ▸ Data Files ▸ Compress messages to save space</span> is on at first. Each message is then compressed (zstd) before it's written, so mail takes a little over half the room: 181 GB of mail fits in about 102 GB. Reading a compressed message back takes a tiny fraction of a millisecond, so it doesn't slow anything you see.</p>
+<h2>Turning it off</h2>
+<p>Untick it, and every message stored from then on is written as it arrived, uncompressed. Its text can then be read in the message files with any text editor or recovery tool, which can help if a disk is ever damaged. It takes nearly twice the room.</p>
+<ul>
+<li><b>Mail already stored stays as it is</b> (compressed), and can still be read as always, until you rewrite it (below).</li>
+<li><b>Nothing is lost either way</b>: every message is kept byte for byte, with a checksum Eleonora checks each time it reads it, so a damaged message is found rather than shown wrong.</li>
+<li>This setting belongs to this computer: other computers keep their own choice.</li>
+<li>Turning it on again compresses new mail again.</li>
+</ul>
+<h2 id="recompress">Rewriting the mail already stored</h2>
+<p>Changing the setting only changes how new mail is written. To bring the mail already stored to the same choice, click <span class="ui">Rewrite Stored Messages…</span> under the setting (Eleonora also offers it right after you change the setting). It first measures and says how many messages aren't in the chosen form yet, how much room their message files take now, about how much they'll take afterwards, and how much the disk has free. Then <span class="ui">Rewrite Them</span> starts it:</p>
+<ul>
+<li>One message file at a time, every message still used in it is checked against its checksum and written again in the chosen form (uncompressed, or compressed again) into a new file; only then does the library point at the new copies, and the old file is deleted. Deleted mail left in those files is left behind, so its space comes back too.</li>
+<li><b>Every message reads exactly the same afterwards</b>, and stopping it (<span class="ui">Stop</span>), closing Eleonora, or a crash never loses anything: the old file stays in use until its new copy is complete. Run it again to carry on where it stopped.</li>
+<li><b>Uncompressing needs room:</b> about as much again as the compressed mail takes (181 GB of mail that takes 102 GB compressed needs about 80 GB more). Before each message file Eleonora checks there's room for it with 2 GB to spare, and stops before one that wouldn't fit, saying so; the rest stay compressed.</li>
+<li>Downloading pauses while it runs; the status bar and <span class="ui">Activity</span> show message N of M. On a big library it takes an hour or more.</li>
+</ul>
+<p>From the command line: <code>eleonora-cli recompress --plan</code> says what it would do, <code>eleonora-cli recompress</code> does it (with Eleonora closed, or its download paused); the API has <code>v1.library.recompress_plan</code> and <code>v1.library.recompress</code>.</p>
+<p class="note">For the best protection against a failing disk, keep a backup: <a href="#backup">Back Up Eleonora</a>. A copy on another disk is worth far more than uncompressed files on the same one.</p>
+<p>From the command line: <code>eleonora-cli call v1.settings.set "{\"key\": \"compress-messages\", \"value\": \"off\"}"</code> (or <code>"on"</code>).</p>
+</section>
+
 <section id="attachment-files" data-title="Attachments as files" data-index="Attachments as files; Embedded folder; embedded pictures folder; Keep attachments as files; Delete attachments when emptying Trash; TidyAttach; Recycle Bin; duplicate attachments; same file twice; Attachments folder; attachment files; detach attachments; separate attachments; Attach folder; classic Eudora attachments; pack files; Move Attachments Out of Older Mail; Put Attachments Back; inline pictures; embedded pictures; attachment size; antivirus; read-only attachments">
 <h1>Attachments as files</h1>
-<p>At first Eleonora keeps every attachment inside its message, in Eleonora's own compressed message files (the <b>packs</b> in your library). If you'd rather have each attachment as an ordinary file you can see in Explorer or the Finder, as classic Eudora kept them in its Attach folder, turn on <span class="ui">Settings ▸ Library ▸ Keep attachments as files in the Attachments folder</span>.</p>
+<p>At first Eleonora keeps every attachment inside its message, in Eleonora's own compressed message files (the <b>packs</b> in your library). If you'd rather have each attachment as an ordinary file you can see in Explorer or the Finder, as classic Eudora kept them in its Attach folder, turn on <span class="ui">Settings ▸ Data Files ▸ Attachments as files in the Attachments folder</span>.</p>
 <h2>What happens</h2>
 <ul>
 <li>Each attachment is written as a file into a folder inside your library: at first <span class="ui">Attachments\%year%\%month%</span>, a folder for the year and month of its message (<span class="ui">Attachments ▸ 2024 ▸ 03 ▸ Invoice.pdf</span>). A name already taken by a different file gets a number: <span class="ui">Invoice (2).pdf</span>.</li>
@@ -209,7 +249,7 @@
 
 <section id="keep-period" data-title="Keeping only recent mail on this computer" data-index="keep recent mail; small drive; tablet; laptop; disk space; purge; remove old mail; trim; mail kept on this computer; download period; POP3; Keep Only This Period; Keep Everything">
 <h1>Keeping only recent mail on this computer</h1>
-<p>On a tablet or a laptop with a small drive, you may want only recent mail here. On a new computer, the Welcome window asks first, before anything downloads. Later, <span class="ui">Settings ▸ Library ▸ Mail kept on this computer</span> chooses how much: move the slider (1 month to 20 years, or Everything), or type any number of days, weeks, months, or years.</p>
+<p>On a tablet or a laptop with a small drive, you may want only recent mail here. On a new computer, the Welcome window asks first, before anything downloads. Later, <span class="ui">Settings ▸ Data Files ▸ Mail kept on this computer</span> chooses how much: move the slider (1 month to 20 years, or Everything), or type any number of days, weeks, months, or years.</p>
 <p class="warn"><b>This removes mail from this computer only. It never deletes anything from your mail servers.</b> Microsoft 365, Gmail, and IMAP servers keep all your mail, and a longer period brings it back here.</p>
 <h2>Before you choose</h2>
 <p>As you move the slider, Eleonora says what that period would mean: how many messages are older, how many of them would leave this computer, and how many would stay because they exist only here. Nothing changes until you choose <b>Keep Only This Period…</b> and confirm. Removing more than 10,000 messages also asks you to type REMOVE.</p>
@@ -233,7 +273,14 @@
 
 <section id="speed" data-title="Speed settings" data-index="speed; memory; RAM; faster; performance; Memory for speed">
 <h1>Speed settings</h1>
-<p><span class="ui">Settings ▸ Speed and maintenance ▸ Memory for speed</span>: <b>Normal</b>, <b>More</b>, or <b>Most</b>. More memory lets counts, sorting, and folders come back faster on a big library. Eleonora uses it only while it's open. A choice more than half your computer's memory is marked.</p>
+<p><span class="ui">Settings ▸ Advanced ▸ Speed and maintenance ▸ Memory for speed</span>: <b>Normal</b>, <b>More</b>, or <b>Most</b>. Eleonora keeps everything it knows about your mail (folders, who sent what, dates, labels, counts) in one database file. Reading from memory is many times faster than reading from the disk, so the more of that file Eleonora may keep in memory, the faster counts, sorting, and opening folders come back on a big library.</p>
+<p>Each choice sets two things:</p>
+<ul>
+<li><b>A cache for each connection.</b> Eleonora reads the database through several connections at once, so a click never waits behind background work: the window has several (for lists, the message being read, searches, and background counts) and the background download has its own. Each keeps the parts of the database it read lately in a cache of its own: <b>256 MB each with Normal, 1 GB with More, 2 GB with Most</b>. A cache never holds more than the database itself.</li>
+<li><b>The mapped part.</b> Up to <b>1 GB of the database with Normal, 2 GB with More or Most</b> is read straight through your computer's own file cache, which every connection shares.</li>
+</ul>
+<p>So the most a choice can use is six caches plus the mapped part: about <b>2.5 GB with Normal, 8 GB with More, and 14 GB with Most</b> (less when your database is smaller than a cache). Each choice in the list says that ceiling for your own database and computer, and one that would take more than a quarter of the computer's memory is marked "a lot for this computer"; the note under it says which choice fits easily.</p>
+<p>That's a ceiling, not what Eleonora holds all the time: a cache fills only as mail is read, and all of it is given back when Eleonora closes. A change takes effect at once (the background download restarts with it). Your mail, the search index, and the messages themselves are stored apart from the database and aren't affected.</p>
 <p><span class="ui">Help ▸ About Eleonora</span> shows how long searches, lists, opening messages, and sending usually take on your computer, and the slowest times.</p>
 </section>
 
@@ -245,7 +292,7 @@
 <section id="updates" data-title="Updates" data-index="update; updates; upgrade; upgrading; new version; Check for Updates; automatic update; signature; Linux updates; AppImage; apt repository; dnf repository">
 <h1>Updates</h1>
 <p>Eleonora looks for a newer version on software.planet.net when it starts and then every 14 days, downloads it in the background, and checks its signature. Then it asks: <b>Restart Now</b>, <b>When I Close Eleonora</b>, or <b>Skip This Version</b>. <span class="ui">Help ▸ Check for Updates…</span> looks at any time.</p>
-<p>Looking sends nothing about you: only Eleonora's name and version. <span class="ui">Settings ▸ Updates</span> sets how often to look, or never.</p>
+<p>Looking sends nothing about you: only Eleonora's name and version. <span class="ui">Settings ▸ Advanced ▸ Updates</span> sets how often to look, or never.</p>
 <p>On Windows, Eleonora installed by its Setup program updates itself. Running a newer Setup by hand over an installed Eleonora upgrades it where it is: Setup lists each copy installed on the computer (for you only, or for everyone), marks the one you use, and offers to upgrade it there, keeping your mail, accounts, and settings. Choose another folder only to install somewhere new. On the Mac, Eleonora updates itself when it's in a folder you can write to (such as Applications); the new version must carry Planet Networks' signature and Apple's approval, or the old one is kept. On Linux, Eleonora updates itself the way you installed it: an AppImage replaces its own file as Eleonora closes; a .deb or .rpm asks for an administrator's password, then checks the update's signature again before installing it. Installing the .deb or .rpm also adds Eleonora's package repository, so the system's own updates (Software Updater, <code>apt</code>, <code>dnf</code>) offer new versions too; delete <code>/etc/apt/sources.list.d/eudora.sources</code> or <code>/etc/yum.repos.d/eudora.repo</code> to stop that.</p>
 </section>
 

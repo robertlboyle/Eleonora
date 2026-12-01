@@ -29,7 +29,7 @@ const store = {
 };
 
 function syncedChoice(key) {
-  return ["skin", "organize", "hideSent"].includes(key) || key.startsWith("columns:");
+  return ["skin", "organize", "hideSent"].includes(key) || key.startsWith("columns:") || key.startsWith("toolbar:");
 }
 
 /**
@@ -119,12 +119,12 @@ function el(tag, className, text) {
   return e;
 }
 
-const number = new Intl.NumberFormat("en-US");
-const dayFormat = new Intl.DateTimeFormat("en-US", { month: "numeric", day: "numeric", year: "numeric" });
-const monthDayFormat = new Intl.DateTimeFormat("en-US", { month: "short", day: "numeric" });
-const timeFormat = new Intl.DateTimeFormat("en-US", { hour: "numeric", minute: "2-digit" });
-const weekdayFormat = new Intl.DateTimeFormat("en-US", { weekday: "short" });
-const fullFormat = new Intl.DateTimeFormat("en-US", { weekday: "short", month: "short", day: "numeric", year: "numeric", hour: "numeric", minute: "2-digit", timeZoneName: "short" });
+const number = numberFormat();
+const dayFormat = dateFormat({ month: "numeric", day: "numeric", year: "numeric" });
+const monthDayFormat = dateFormat({ month: "short", day: "numeric" });
+const timeFormat = dateFormat({ hour: "numeric", minute: "2-digit" });
+const weekdayFormat = dateFormat({ weekday: "short" });
+const fullFormat = dateFormat({ weekday: "short", month: "short", day: "numeric", year: "numeric", hour: "numeric", minute: "2-digit", timeZoneName: "short" });
 
 function shortDate(seconds) {
   if (!seconds) return "";
@@ -150,7 +150,7 @@ function kilobytes(bytes) {
   return number.format(Math.max(1, Math.round(bytes / 1024)));
 }
 
-// The periods the slider for "Mail kept on this computer" stops at (Settings ▸ Library and the
+// The periods the slider for "Mail kept on this computer" stops at (Settings ▸ Data Files and the
 // Welcome window): days, and how they're said; null = everything
 const KEEP_STEPS = [
   [30, "1 month"], [61, "2 months"], [91, "3 months"], [183, "6 months"], [365, "1 year"], [730, "2 years"],
@@ -161,6 +161,14 @@ function sizeText(bytes) {
   if (bytes < 1024) return `${bytes} bytes`;
   if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(0)} KB`;
   return `${(bytes / 1024 / 1024).toFixed(1)} MB`;
+}
+
+/** One person for an address field: "Name <address>", the name in quotes when it has a comma or
+ *  another character that would split it (Outlook's "Whitford, Dana"). */
+function addressEntry(name, address) {
+  const n = String(name || "").trim();
+  if (!n || !address || n.toLowerCase() === String(address).toLowerCase()) return address || n;
+  return /[,;<>"@()[\]:]/.test(n) ? `"${n.replace(/"/g, "'")}" <${address}>` : `${n} <${address}>`;
 }
 
 function personText(p) {
@@ -217,6 +225,8 @@ window.announce = announce;
 const READER = Number(new URLSearchParams(location.search).get("message")) || null;
 const READER_FRAME = new URLSearchParams(location.search).get("frame");
 
+/** The Mailboxes tree's Out: the mail sent, with what waits to be sent above it. */
+const OUT_KEY = "#mbx/Out";
 const state = {
   skin: store.get("skin", "eudora"),
   /** "folders": All Mail, then Accounts and their folder trees; "labels": All Mail and one
@@ -272,6 +282,9 @@ const SKINS = {
   "lookout-new": { sidebar: "Folders", reading: "right", stacked: 3 },
   gmail: { sidebar: "Mail", reading: "replace", line: true },
   yahoo: { sidebar: "Folders", reading: "replace", line: true },
+  // the Mac's Mail: mailboxes, the message list with two
+  // lines of each message, the message beside it
+  "mac-mail": { sidebar: "Mailboxes", reading: "right", stacked: 3 },
 };
 
 // Classic Eudora: the
@@ -286,12 +299,23 @@ SKINS["eudora-classic"] = {
     ["status", "•", "22px"],
     ["priority", "!", "28px"],
     ["attach", "", "22px"],
+    ["label", "Label", "minmax(80px, 12%)"],
     ["who", "Who", "minmax(120px, 22%)"],
     ["date", "Date", "150px"],
     ["size", "K", "52px"],
     ["subject", "Subject", "1fr"],
   ],
 };
+// Classic Eudora's columns kept before the Label column came: it goes in once, after the paperclip
+(() => {
+  const own = store.get("columns:eudora-classic", null);
+  if (Array.isArray(own) && own.length && !own.some(([k]) => k === "label") && !store.get("classicLabelColumn", false)) {
+    const at = own.findIndex(([k]) => k === "attach");
+    own.splice(at >= 0 ? at + 1 : Math.max(0, own.findIndex(([k]) => k === "subject")), 0, ["label", "minmax(80px, 12%)"]);
+    store.set("columns:eudora-classic", own);
+  }
+  store.set("classicLabelColumn", true);
+})();
 
 function skin() {
   return SKINS[state.skin] || SKINS.eudora;
@@ -316,6 +340,8 @@ const COLUMN_CATALOG = {
   added: { title: "Added to Eleonora", width: "150px", text: (r) => shortDate(r.added) },
   size: { title: "Size (K)", head: "K", width: "52px", text: (r) => kilobytes(r.size) },
   attachments: { title: "Number of attachments", head: "Att.", width: "44px", text: (r) => (r.attachments ? String(r.attachments) : "") },
+  // classic Eudora's Label column: the message's labels in their colors
+  label: { title: "Label", width: "minmax(80px, 12%)", text: (r) => (r.categories || []).join(", ") },
   subject: { title: "Subject", width: "1fr" },
   preview: { title: "Preview (first words)", width: "minmax(120px, 30%)", text: (r) => r.snippet },
   folders: { title: "Folders", width: "minmax(100px, 16%)", text: (r) => [...new Set((r.labels || []).map((l) => l[1]))].join(", ") },
@@ -601,6 +627,10 @@ function setupHeadingDrag(head) {
 }
 setupHeadingDrag($("list-head"));
 
+$("p-label-rows").addEventListener("change", () => {
+  store.set("labelRows", $("p-label-rows").value);
+  renderList(true);
+});
 function applySkin() {
   if (!SKINS[state.skin]) state.skin = "eudora";
   const s = skin();
@@ -661,9 +691,11 @@ function setSkin(key) {
   store.set("skin", key);
   applySkin();
   applyMode();
+  offerMailboxesForClassic();
   // every message window takes the new look at once (inside this window and on their own)
   window.__TAURI__.event.emit("skin", key).catch(() => {});
   for (const c of composers.values()) c.frame.contentWindow?.applySkin?.(key);
+  for (const f of document.querySelectorAll("#panes .cw-reader iframe")) { try { f.contentWindow?.readerFollowLook?.(key); } catch { /* (still loading: it reads the look itself) */ } }
   redrawOpenPage();
 }
 
@@ -707,20 +739,53 @@ function layoutSvg(panes, beside) {
   const third = panes === 3 ? (beside ? `<path d="M11.5 3v10"/>` : `<path d="M6.5 8.2h7"/>`) : "";
   return `<svg viewBox="0 0 16 16" width="1.15em" height="1.15em" fill="none" stroke="currentColor" stroke-width="1.4" aria-hidden="true"><rect x="1.7" y="2.7" width="12.6" height="10.6" rx="1.4"/><path d="M5.8 3v10"/>${third}</svg>`;
 }
+/** The menus' check marks follow what's shown. */
+let menuChecksSaid = "";
+function syncMenuChecks() {
+  if (READER) return;
+  // (only when one changed: this runs whenever the panes change, and each call walked the whole
+  // menu bar on the window's main thread)
+  const checks = { mailboxes: !document.body.classList.contains("no-mailboxes"), preview: !previewOff() };
+  const said = JSON.stringify(checks);
+  if (said === menuChecksSaid) return;
+  menuChecksSaid = said;
+  invoke("menu_checks", { checks }).catch(() => { menuChecksSaid = ""; });
+}
+/** Window ▸ Reading Pane (Preview Pane in Classic Eudora): the same as the layout button. */
+function togglePreview() {
+  if (skin().reading === "replace") { status("This look opens messages in place of the list, so it has no reading pane to hide."); syncMenuChecks(); return; }
+  $("preview-toggle").click();
+}
 function applyPreview() {
   const off = previewOff();
   document.body.classList.toggle("no-preview", off);
+  syncMenuChecks();
   const b = $("preview-toggle");
   if (!b) return;
-  b.innerHTML = layoutSvg(off ? 2 : 3, skin().reading === "right");
+  // A message open inside in front: the button shows that view, and its first click brings back
+  // the mailbox as Ctrl+1 does.
+  const front = !READER && frontWindow();
+  // (the picture is the mailbox's layout that Ctrl+1 brings back, never the message's view)
+  const key = `${front}:${off}:${skin().reading}`;
+  if (b.dataset.shows === key) return;
+  b.dataset.shows = key;
+  if (front) {
+    b.innerHTML = layoutSvg(off ? 2 : 3, skin().reading === "right");
+    b.setAttribute("aria-pressed", "false");
+    b.title = "Back to the mailbox (Ctrl+1); click again to show or hide the reading pane";
+    return;
+  }
+  // (otherwise the picture is the view a click switches to)
+  b.innerHTML = layoutSvg(off ? 3 : 2, skin().reading === "right");
   b.setAttribute("aria-pressed", off ? "false" : "true");
-  b.title = off ? "Show the reading pane (double-click a message to open it)" : "Hide the reading pane";
+  b.title = off ? "Show the reading pane (double-click a message to read it over the whole window)" : "Hide the reading pane: a double-click or Enter then shows a message over the whole window, and Ctrl+1 or Ctrl+Tab brings back the list";
 }
 $("preview-toggle").addEventListener("click", () => {
+  if (!READER && frontWindow()) { showMailbox(); applyPreview(); return; }
   const off = !previewOff();
   store.set("previewOff", off);
   applyPreview();
-  status(off ? "Reading pane hidden: double-click a message, or press Enter, to open it in a window of its own." : "Reading pane shown.");
+  status(off ? "Reading pane hidden: double-click a message, or press Enter, to read it over the whole window (Ctrl+1 or Ctrl+Tab brings back the list)." : "Reading pane shown.");
 });
 
 function setTheme(choice) {
@@ -734,7 +799,7 @@ $("theme-toggle").addEventListener("contextmenu", (e) => {
   status("Light or dark: following Windows again.");
 });
 // (a message shown is drawn again in the new colors)
-darkNow.addEventListener("change", () => { showThemeButton(); if (current) renderBody(); });
+darkNow.addEventListener("change", () => { showThemeButton(); if (current) renderBody(); renderList(true); });
 showThemeButton();
 if (!READER && store.get("theme", null)) invoke("theme_set", { theme: store.get("theme", null) }).catch(() => {});
 
@@ -818,6 +883,264 @@ function folderTree(account) {
   return root;
 }
 
+// ---- Settings ▸ Organizing ▸ Views: picked from a gallery, renamed, their criteria edited, and
+// Views of the user's own from any search, with an AI sentence (core/views_config.rs)
+
+let viewsEdit = null; // { config, gallery }: what's being changed, kept with Save
+async function renderPrefViews() {
+  try { viewsEdit = await invoke("views_config"); } catch (err) { $("p-views").textContent = `Couldn't read them: ${err}`; return; }
+  drawPrefViews();
+}
+function drawPrefViews() {
+  const { config, gallery } = viewsEdit;
+  const lines = (list) => (list || []).join("\n");
+  const unlines = (text) => text.split(/[\n,;]+/).map((w) => w.trim()).filter(Boolean);
+  const rows = [];
+  // the built-in Views picked, then the user's own
+  for (const g of gallery.builtin) {
+    const e = config.builtin[g.key];
+    if (!e?.shown) continue;
+    const row = el("div", "p-view");
+    const name = el("input");
+    name.type = "text";
+    name.value = e.name || g.name;
+    name.setAttribute("aria-label", `Name of ${g.name}`);
+    name.addEventListener("input", () => { e.name = name.value.trim() === g.name ? "" : name.value; });
+    const edit = el("button", "f-small", "Criteria…");
+    const remove = el("button", "f-small", "Remove");
+    remove.title = "Take it out of the sidebar (it can be picked again from the gallery)";
+    remove.addEventListener("click", () => { e.shown = false; drawPrefViews(); });
+    const head = el("div", "p-view-head");
+    head.append(name, el("span", "p-kind", g.about), edit, remove);
+    const more = el("div", "p-view-more");
+    more.hidden = !(e.words?.length || e.senders?.length || e.not_words?.length);
+    edit.addEventListener("click", () => { more.hidden = !more.hidden; });
+    const area = (label, list, set, hint) => {
+      const t = el("textarea");
+      t.rows = 2;
+      t.placeholder = hint;
+      t.value = lines(list);
+      t.addEventListener("input", () => set(unlines(t.value)));
+      const l = el("label", "p-view-field");
+      l.append(el("span", "", label), t);
+      return l;
+    };
+    more.append(
+      el("p", "p-note", `${g.name} works as it came, plus what you add here.`),
+      area("Also when the subject or text says", e.words, (v) => { e.words = v; }, "one word or phrase a line"),
+      area("Also from", e.senders, (v) => { e.senders = v; }, "an address, or a domain (@example.com) a line"),
+      area("Never when the subject or text says", e.not_words, (v) => { e.not_words = v; }, "one word or phrase a line"),
+    );
+    const reset = el("button", "f-small", "Reset");
+    reset.title = "As it came: your name and words taken off";
+    reset.addEventListener("click", () => { config.builtin[g.key] = { shown: true, name: "", words: [], senders: [], not_words: [] }; drawPrefViews(); });
+    more.append(reset);
+    row.append(head, more);
+    rows.push(row);
+  }
+  config.own.forEach((o, i) => {
+    const row = el("div", "p-view");
+    const name = el("input");
+    name.type = "text";
+    name.value = o.name;
+    name.setAttribute("aria-label", "The View's name");
+    name.addEventListener("input", () => { o.name = name.value; });
+    const remove = el("button", "f-small", "Remove");
+    remove.addEventListener("click", () => { config.own.splice(i, 1); drawPrefViews(); });
+    const head = el("div", "p-view-head");
+    head.append(name, el("span", "p-kind", o.ai ? "your search, judged by AI" : "your search"), remove);
+    const more = el("div", "p-view-more");
+    const search = el("input");
+    search.type = "text";
+    search.spellcheck = false;
+    search.value = o.search;
+    search.placeholder = "any search: from:, subject words, \"phrases\", filetype:image, label:, OR, NOT…";
+    search.addEventListener("input", () => { o.search = search.value; });
+    const tried = el("span", "p-kind");
+    const tryIt = el("button", "f-small", "Try");
+    tryIt.addEventListener("click", async () => {
+      if (!o.search.trim()) { tried.textContent = "Type a search first."; return; }
+      tried.textContent = "Searching…";
+      try { tried.textContent = `${number.format(await invoke("views_try", { search: o.search }))} messages match.`; }
+      catch (err) { tried.textContent = `That search doesn't work: ${err}`; }
+    });
+    const ai = el("input");
+    ai.type = "text";
+    ai.value = o.ai;
+    ai.placeholder = "optional: what an AI model should look for (\"photos of our grandkids\")";
+    ai.addEventListener("input", () => { o.ai = ai.value; });
+    const field = (label, ...kids) => {
+      const l = el("label", "p-view-field");
+      l.append(el("span", "", label), ...kids);
+      return l;
+    };
+    more.append(
+      field("Search", search, tryIt, tried),
+      field("AI judges", ai),
+      el("p", "p-note", "With an AI sentence, the search only narrows what the model is shown: the model you set up in AI models and agents decides for new mail (a week back the first time), leaving out spam and mass mail. Without one, every message the search finds is in the View."),
+    );
+    row.append(head, more);
+    rows.push(row);
+  });
+  $("p-views").replaceChildren(...(rows.length ? rows : [el("p", "p-note", "No Views yet: Add a View picks one from the gallery.")]));
+}
+$("p-views-add").addEventListener("click", () => {
+  const { config, gallery } = viewsEdit || {};
+  if (!gallery) return;
+  const box = $("p-views-gallery");
+  box.hidden = !box.hidden;
+  if (box.hidden) return;
+  const pick = (label, about, add) => {
+    const b = el("button", "p-gallery-item");
+    b.append(el("b", "", label), el("span", "p-kind", about));
+    b.addEventListener("click", () => { add(); box.hidden = true; drawPrefViews(); });
+    return b;
+  };
+  const builtins = gallery.builtin.filter((g) => !config.builtin[g.key]?.shown).map((g) => pick(g.name, g.about, () => {
+    config.builtin[g.key] = { ...(config.builtin[g.key] || { name: "", words: [], senders: [], not_words: [] }), shown: true };
+  }));
+  const searches = gallery.searches.map((s) => pick(s.name, s.about, () => {
+    config.own.push({ id: "", name: s.search || s.ai ? s.name : "", search: s.search || "", ai: s.ai || "", shown: true, version: 0 });
+  }));
+  box.replaceChildren(
+    el("h4", "", "Ready-made"), ...(builtins.length ? builtins : [el("p", "p-note", "Every ready-made View is picked.")]),
+    el("h4", "", "From a search (yours to change)"), ...searches,
+  );
+});
+$("p-views-save").addEventListener("click", async () => {
+  try {
+    viewsEdit.config = await invoke("views_config_set", { config: viewsEdit.config });
+    drawPrefViews();
+    state.viewCounts = new Map();
+    state.viewGroups = new Map();
+    renderSidebar();
+    $("p-views-said").textContent = "Saved: the sidebar's Views changed; changed words and searches are applied in the background.";
+  } catch (err) { $("p-views-said").textContent = `Not saved: ${err}`; }
+});
+
+// AI Views: a round every few minutes while Eleonora is open (the model decides for new mail;
+// nothing happens without an AI View and a model the user allowed)
+if (!READER) {
+  setInterval(() => { invoke("ai_views_round").then((n) => { if (n) { state.viewCounts = new Map(); renderSidebar(); } }).catch(() => {}); }, 180_000);
+}
+
+// ---- Mailboxes mode: one set of mailboxes for every account (core/mailboxes.rs)
+
+state.mailboxes = null;
+async function loadMailboxesMode() {
+  try { state.mailboxes = await invoke("mailboxes_mode"); } catch { state.mailboxes = null; }
+}
+function mailboxesOn() {
+  return !!state.mailboxes?.mode?.on && state.organize !== "labels";
+}
+/** A folder's path as the joined tree names it: classic's ".fol" / ".mbx" off each level, and
+ *  each server's own names for In, Out, Junk, Trash, and Drafts as classic Eudora's. */
+function joinedPath(path) {
+  const parts = shownPath(path).split("/").map((p) => p.trim().replace(/\.(fol|mbx)$/i, "")).filter(Boolean);
+  if (!parts.length) return "";
+  const first = parts[0].toLowerCase();
+  const special = { inbox: "In", in: "In", sent: "Out", "sent items": "Out", "sent mail": "Out", "sent messages": "Out", out: "Out", junk: "Junk", "junk email": "Junk", "junk e-mail": "Junk", spam: "Junk", trash: "Trash", "deleted items": "Trash", "deleted messages": "Trash", bin: "Trash", drafts: "Drafts" };
+  if (parts.length === 1 && special[first]) return special[first];
+  return parts.join("/");
+}
+/** Every account's folders (not shared mailboxes'), joined by name, with this computer's own. */
+function mailboxesTree() {
+  const root = { children: new Map() };
+  const shared = new Set(state.accounts.accounts.filter((a) => a.kind === "graph-shared" || a.kind === "dav").map((a) => a.id));
+  for (const f of state.folders.filter((f) => !shared.has(f.account_id))) {
+    const parts = joinedPath(f.path).split("/").filter(Boolean);
+    if (!parts.length) continue;
+    let node = root;
+    parts.forEach((part, i) => {
+      const path = parts.slice(0, i + 1).join("/");
+      if (!node.children.has(part.toLowerCase())) {
+        node.children.set(part.toLowerCase(), { name: part, path, key: `#mbx/${path}`, children: new Map(), folders: [], accounts: new Set(), messages: 0, total: 0, unread: 0, unreadTotal: 0 });
+      }
+      node = node.children.get(part.toLowerCase());
+    });
+    node.folders.push(f.id);
+    node.accounts.add(f.account_id);
+    node.messages += f.messages;
+    node.unread += state.unread.get(f.id) || 0;
+  }
+  // (Out is there while anything waits to be sent, even before anything was sent)
+  if ((state.outbox || []).length && !root.children.has("out")) {
+    root.children.set("out", { name: "Out", path: "Out", key: OUT_KEY, children: new Map(), folders: [], accounts: new Set(), messages: 0, total: 0, unread: 0, unreadTotal: 0 });
+  }
+  (function sum(node) {
+    node.total = node.messages || 0;
+    node.unreadTotal = node.unread || 0;
+    for (const child of node.children.values()) {
+      node.total += sum(child);
+      node.unreadTotal += child.unreadTotal;
+    }
+    return node.total;
+  })(root);
+  return root;
+}
+/** In, Out, Junk, Trash, Drafts first (as classic Eudora listed them), then A to Z. */
+function mailboxOrder(node) {
+  const first = ["In", "Out", "Junk", "Trash", "Drafts"];
+  return [...node.children.values()].sort((x, y) => {
+    const a = first.indexOf(x.name), b = first.indexOf(y.name);
+    if (a !== -1 || b !== -1) return (a === -1 ? 99 : a) - (b === -1 ? 99 : b);
+    return x.name.localeCompare(y.name, undefined, { numeric: true, sensitivity: "base" });
+  });
+}
+
+/** Mailboxes mode in Settings ▸ Organizing ▸ Mailboxes: on or off, and each account's choice for
+ *  its server's copy of mail filed here. */
+function renderPrefMailboxes() {
+  const m = state.mailboxes;
+  if (!m) return;
+  $("p-mbx-on").checked = !!m.mode.on;
+  $("p-mbx-accounts").replaceChildren(...(m.accounts.length ? m.accounts.map((a) => {
+    const row = el("label", "p-row");
+    const s = el("select");
+    options(s, a.can_remove ? [["keep", "kept on the server"], ["remove", "removed from the server once it's here"]] : [["keep", "kept on the server"]], a.remove ? "remove" : "keep");
+    s.disabled = !a.can_remove;
+    s.title = a.can_remove ? "" : a.kind === "gmail" ? "Gmail keeps its own copy (delete it in Gmail)" : a.kind === "pop3" ? "POP3 accounts have their own choice: Settings ▸ Accounts ▸ Change… ▸ Delete from the server" : "Eleonora doesn't change this account's server";
+    s.addEventListener("change", async () => {
+      try { await invoke("mailboxes_server_copy_set", { address: a.address, remove: s.value === "remove" }); await loadMailboxesMode(); }
+      catch (err) { showError("Changing it", err); }
+    });
+    row.append(document.createTextNode(`${a.address}: mail filed into Mailboxes is `), s);
+    return row;
+  }) : [el("p", "p-note", "No accounts on servers: everything is on this computer already.")]));
+}
+async function setMailboxesMode(on) {
+  try {
+    await invoke("mailboxes_mode_set", { on });
+    await loadMailboxesMode();
+    await refresh(true);
+    renderSidebar();
+    renderPrefMailboxes();
+    status(on ? "Mailboxes: every account's mailboxes are shown together, one of each name." : "Each account's mailboxes are shown under it again.");
+  } catch (err) { showError("Changing Mailboxes mode", err); }
+}
+$("p-mbx-on").addEventListener("change", async (e) => {
+  if (e.target.checked && !(await askMailboxesFirst())) { e.target.checked = false; return; }
+  setMailboxesMode(e.target.checked);
+});
+/** Before Mailboxes mode is turned on in a library with accounts on servers: what it means. */
+async function askMailboxesFirst() {
+  const servers = (state.mailboxes?.accounts || []).length;
+  if (!servers) return true;
+  return askYesNo(
+    "One set of mailboxes for every account?",
+    `Eleonora can keep one set of mailboxes on this computer for all your accounts, as classic Eudora did: every account's In together, one Felines however many accounts have one, and your filters filing into them. Mail you file into a mailbox stays on this computer; whether its account's server keeps its copy is each account's choice (Settings ▸ Organizing ▸ Mailboxes; at first, kept). Turning it off shows each account's mailboxes under it again.\n\nYou have ${servers === 1 ? "an account" : `${servers} accounts`} on mail servers: if you use them on other computers or a phone too, mail filed here won't move there.`,
+    "Use One Set of Mailboxes",
+    "Keep Them by Account",
+  );
+}
+/** The Classic Eudora look starts in Mailboxes mode: by itself when nothing is on a server, else
+ *  after asking, once. */
+async function offerMailboxesForClassic() {
+  if (state.skin !== "eudora-classic" || !state.mailboxes || state.mailboxes.mode.asked) return;
+  if (!(state.mailboxes.accounts || []).length) { setMailboxesMode(true); return; }
+  setMailboxesMode(await askMailboxesFirst());
+}
+
 /** What a list query needs: its folders, or its Synthetic View and mailboxes. */
 function listArgs(list) {
   return {
@@ -879,6 +1202,8 @@ function addViews(scope, depth, titlePrefix) {
     if (groups.length > 60) sideItem({ key: `${key}:more`, depth: depth + 1, name: `${groups.length - 60} more senders (search to find them)`, iconName: "folder" });
   }
   if (scope === "combined") {
+    // (Views are picked from a gallery)
+    sideItem({ key: "views:edit", depth, name: list.length ? "Choose Views…" : "Choose Views… (none yet)", iconName: "gear", cls: "f-action", tip: "Pick Views from the gallery, make your own, rename them, and change what puts mail in them" });
     const key = "views:choose";
     sideItem({ key, depth, name: "Choose mailboxes…", iconName: "gear", cls: "f-action", tip: "Which mailboxes the combined Views show (shared mailboxes are off at first)" });
   }
@@ -945,7 +1270,7 @@ function sideItem({ key, depth, name, iconName, count, unread, tip, children, vi
 
 /** The sidebar's counts give way to the names: each row whose name doesn't fit shows its
  *  count short, then none. Done after every redraw and whenever the pane's width changes. */
-const compactNumber = new Intl.NumberFormat("en-US", { notation: "compact", maximumFractionDigits: 1 });
+const compactNumber = numberFormat({ notation: "compact", maximumFractionDigits: 1 });
 function fitCounts() {
   const rows = [...$("folders").querySelectorAll(".folder")]
     .map((f) => [f.querySelector(".f-name"), f.querySelector(".f-total"), f.querySelector(".f-unread")])
@@ -1155,16 +1480,29 @@ function renderSidebar() {
   const ownIds = new Set((state.accounts?.accounts || []).filter((a) => a.kind !== "graph-shared").map((a) => a.id));
   const inboxes = state.folders.filter((f) => f.path.toLowerCase() === "inbox" && ownIds.has(f.account_id));
   if (inboxes.length) {
+    // (classic Eudora's name in Mailboxes mode)
+    const inName = mailboxesOn() ? "In" : "Inbox";
     sideItem({
-      key: "inbox", depth: 0, name: "Inbox", iconName: "inbox", count: inboxes.reduce((n, f) => n + f.messages, 0), cls: "all",
+      key: "inbox", depth: 0, name: inName, iconName: "inbox", count: inboxes.reduce((n, f) => n + f.messages, 0), cls: "all",
       tip: `Everything in the Inbox of ${inboxes.length === 1 ? "your account" : `your ${inboxes.length} accounts, together`}`,
-      view: { kind: "label", folders: inboxes.map((f) => f.id), title: "Inbox" },
+      view: { kind: "label", folders: inboxes.map((f) => f.id), title: inName },
+    });
+  }
+  // the Out mailbox, whenever something waits in it: its count; red when one couldn't be sent. A
+  // click opens it. (in Mailboxes mode they're in the Mailboxes tree's Out, with the mail sent,
+  // as classic Eudora kept both in one mailbox)
+  const waiting = state.outbox || [];
+  if (waiting.length && !mailboxesOn()) {
+    const failed = waiting.filter((q) => q.state === "failed").length;
+    sideItem({
+      key: "out:open", depth: 0, name: failed ? `Out: ${failed} not sent` : "Out", iconName: "paper-plane", count: waiting.length, cls: failed ? "all out-failed" : "all",
+      tip: failed ? `${failed} of ${waiting.length} waiting messages couldn't be sent (click to see why and change them)` : `${waiting.length} messages waiting to be sent (click: the Out mailbox, Ctrl+0)`,
     });
   }
   // what was sorted away lately: above the filtered Inbox
   sideItem({
     key: "recent", depth: 0, name: "Other Recent Mail", iconName: "clock", count: state.recentTotal ?? 0, cls: "all",
-    tip: `What the spam filter and your rules sorted out of the Inbox in the last ${recentHours()} hours (marketing, notifications, mailing lists), without spam. Settings ▸ General sets the hours.`,
+    tip: `What the spam filter and your rules sorted out of the Inbox in the last ${recentHours()} hours (marketing, notifications, mailing lists), without spam. Settings ▸ Appearance ▸ Message list sets the hours.`,
     view: { kind: "recent", folders: [], title: "Other Recent Mail" },
   });
   // the default view: what the filter leaves for the Inbox, in every account
@@ -1192,6 +1530,45 @@ function renderSidebar() {
   // Synthetic Views across the mailboxes chosen for them
   if (sideItem({ key: "#views", depth: 0, name: "Views", iconName: "rectangle-list", children: true, tip: "Receipts, Invoices, Renewals, Bank Transactions, New Accounts, 2FA codes: messages wherever they're filed" })) {
     addViews("combined", 1);
+  }
+
+  // Mailboxes mode (core/mailboxes.rs): one tree for every account, as classic Eudora's
+  // Mailboxes window, in place of Accounts
+  if (mailboxesOn()) {
+    const tree = mailboxesTree();
+    const open = sideItem({
+      key: "#mbx", depth: 0, name: "Mailboxes", iconName: "inbox", count: tree.total, children: tree.children.size > 0, cls: "accounts",
+      tip: "Every account's mailboxes together, one of each name, as classic Eudora kept them (Settings ▸ Organizing ▸ Mailboxes)",
+    });
+    if (open) {
+      const add = (node, depth) => {
+        for (const child of mailboxOrder(node)) {
+          const childOpen = state.open.has(child.key);
+          // Out holds the mail sent and, above it, what waits to be sent (classic Eudora's Q)
+          const out = child.key === OUT_KEY;
+          const waiting = out ? state.outbox || [] : [];
+          const failed = waiting.filter((q) => q.state === "failed").length;
+          sideItem({
+            key: child.key, depth, name: failed ? `Out: ${failed} not sent` : child.name, iconName: out ? "paper-plane" : folderIcon(child.name, childOpen && child.children.size),
+            count: (childOpen || !child.children.size ? child.messages : child.total) + waiting.length, unread: childOpen || !child.children.size ? child.unread : child.unreadTotal,
+            children: child.children.size > 0,
+            cls: failed ? "out-failed" : undefined,
+            tip: out
+              ? `Out: ${number.format(child.messages)} messages sent${waiting.length ? `; ${waiting.length} waiting to be sent${failed ? `, ${failed} of them not sent (open it to see why)` : ""}` : ""}`
+              : `${child.path}: ${number.format(child.messages)} messages, from ${child.accounts.size === 1 ? "one account" : `${child.accounts.size} accounts`}`,
+            // (an Out with nothing sent yet lists no messages: folder -1 is no folder)
+            view: child.folders.length ? { kind: "folder", folders: child.folders, title: child.path } : out ? { kind: "label", folders: [-1], title: "Out" } : null,
+          });
+          if (childOpen) add(child, depth + 1);
+        }
+      };
+      add(tree, 1);
+    }
+    const sharedOnes = state.accounts.accounts.filter((a) => a.kind === "graph-shared");
+    if (sharedOnes.length && sideItem({ key: "#shared", depth: 0, name: "Shared Mailboxes", iconName: "users", count: sharedOnes.reduce((n, a) => n + a.messages, 0), children: true, cls: "accounts", scope: { keys: ["shared"], searched: sectionSearched("shared") } })) {
+      for (const a of sharedOnes) renderAccount(a, 1, false);
+    }
+    return;
   }
 
   const accountsOpen = sideItem({
@@ -1245,11 +1622,13 @@ function renderAccount(a, depth, withViews) {
     const tree = folderTree(a);
     const inactive = sharedInactive(a.id);
     const noAccess = sharedNoAccess(a.id);
+    // (an account whose last check failed: red, with why, while it fails; offline excepted)
+    const failing = accountFailing(a.address);
     const open = sideItem({
       key: `#${a.id}`, depth, name: noAccess ? `${a.shown} (no access)` : inactive ? `${a.shown} (inactive)` : a.shown, iconName: "envelope", count: a.messages, children: tree.children.size > 0,
-      cls: inactive || noAccess ? "account inactive" : "account",
+      cls: `${inactive || noAccess ? "account inactive" : "account"}${failing ? " out-failed" : ""}`,
       scope: { keys: [`account:${a.id}`], searched: accountSearched(a) },
-      tip: accountTip(a) + (noAccess ? "\nNo access: you can no longer open this mailbox. Its mail already here stays; Eleonora doesn't check it any more. Right-click to remove it." : a.kind === "graph-shared" ? (inactive ? "\nInactive: not downloaded; open a folder and click Check Mail to bring it up to date. Right-click to make it active." : "\nActive: downloaded in the background. Right-click to make it inactive.") : ""),
+      tip: accountTip(a) + (failing ? `\nCan't be checked since ${whenText(failing.since * 1000)}: ${failing.error}` : "") + (noAccess ? "\nNo access: you can no longer open this mailbox. Its mail already here stays; Eleonora doesn't check it any more. Right-click to remove it." : a.kind === "graph-shared" ? (inactive ? "\nInactive: not downloaded; open a folder and click Check Mail to bring it up to date. Right-click to make it active." : "\nActive: downloaded in the background. Right-click to make it inactive.") : ""),
     });
     if (!open) return;
     const add = (node, depth) => {
@@ -1346,6 +1725,7 @@ $("folders").addEventListener("contextmenu", async (e) => {
     const own = path && state.folders.find((f) => f.account_id === account && f.path === path);
     if (own && !specialFolder(path)) {
       items.push(["Rename…", () => renameMailbox(own, key)]);
+      items.push(["Move Mailbox To…", () => moveMailbox(own, key)]);
       items.push(["Delete…", () => deleteMailbox(own, key)]);
     }
   }
@@ -1392,13 +1772,35 @@ async function renameMailbox(f, key) {
   const name = (await askText(`Rename ${old}`, "New name", old, "Rename"))?.trim();
   if (!name || name === old) return;
   try {
-    const to = await invoke("folder_rename", { folder: f.id, name });
+    const { path: to, rules } = await invoke("folder_rename", { folder: f.id, name });
     const newKey = `#${f.account_id}/${to}`;
     if (state.open.has(key)) state.open.add(newKey);
     await refresh(true);
     if (state.list?.key === key) openView(newKey);
-    status(`Renamed ${f.path} to ${to}${serverNote(f.account_id)}.`);
+    const filters = rules.length ? ` The filter${rules.length === 1 ? "" : "s"} ${listFormat().format(rules.map((r) => `“${r}”`))} now file${rules.length === 1 ? "s" : ""} into ${to}.` : "";
+    status(`Renamed ${f.path} to ${to}${serverNote(f.account_id)}.${filters}`);
   } catch (err) { showError("Renaming the mailbox", err); }
+}
+
+/** Moves a mailbox, with the folders inside, into another folder of its account or to the
+ *  account's top level, here and on the server. */
+async function moveMailbox(f, key) {
+  const name = f.path.split("/").pop();
+  const target = await pickFolder(`Move ${name} To`, "Move Here", { account: f.account_id, skip: f.path, top: true, manual: true });
+  if (!target) return;
+  const parent = target.top ? null : target.id;
+  try {
+    const { path: to, rules } = await invoke("folder_move", { folder: f.id, parent });
+    if (to === f.path) { status(`${name} is already there.`); return; }
+    const newKey = `#${f.account_id}/${to}`;
+    state.open.add(`#${f.account_id}`);
+    if (target.path && !target.top) state.open.add(`#${f.account_id}/${target.path}`);
+    if (state.open.has(key)) state.open.add(newKey);
+    await refresh(true);
+    if (state.list?.key === key) openView(newKey);
+    const filters = rules.length ? ` The filter${rules.length === 1 ? "" : "s"} ${listFormat().format(rules.map((r) => `“${r}”`))} now file${rules.length === 1 ? "s" : ""} into ${to}.` : "";
+    status(`Moved ${f.path} to ${to}${serverNote(f.account_id)}.${filters}`);
+  } catch (err) { showError("Moving the mailbox", err); }
 }
 
 /** Deletes a mailbox as Outlook does: into Deleted Items with its mail and folders. */
@@ -1406,7 +1808,8 @@ async function deleteMailbox(f, key) {
   const inside = foldersUnder(key);
   const count = inside.reduce((n, id) => n + (state.folders.find((x) => x.id === id)?.messages || 0), 0);
   const text = `${f.path}${inside.length > 1 ? ` and the ${inside.length - 1} mailbox${inside.length > 2 ? "es" : ""} inside it` : ""} (${number.format(count)} message${count === 1 ? "" : "s"}) go${inside.length > 1 ? "" : "es"} into Deleted Items, here${serverNote(f.account_id) ? " and on the server" : ""}. Empty Trash removes ${count === 1 ? "it" : "them"} for good.`;
-  if (!(await askYesNo(`Delete ${f.path.split("/").pop()}?`, text, "Delete it"))) return;
+  // (typed, so a slip of the mouse in the menu never deletes a mailbox)
+  if (!(await askTyped(`Delete ${f.path.split("/").pop()}?`, text, "Yes", "Delete it"))) return;
   try {
     const to = await invoke("folder_delete", { folder: f.id });
     await refresh(true);
@@ -1435,6 +1838,8 @@ async function removeAccount(a) {
   if (state.list?.key?.startsWith(`#${a.id}`)) openView("filtered");
   await loadAccounts();
   renderSidebar();
+  // (its copies go within seconds: the numbers follow)
+  setTimeout(recountAfterChange, 5000);
   if ($("prefs").open) openPrefs();
 }
 
@@ -1479,9 +1884,14 @@ $("folders").addEventListener("click", (e) => {
   if (!item) return;
   const key = item.dataset.key;
   if (key === "views:choose") { chooseViewMailboxes(); return; }
+  if (key === "views:edit") { openPrefs("views"); return; }
   if (window.calendarClick?.(key, e)) return;
   if (window.todoClick?.(key, e)) return;
   // Contacts: the twist opens the list of address books, a click opens the Address Book
+  if (key === "out:open") {
+    openOutbox();
+    return;
+  }
   if (key.startsWith("contacts:") && !e.target.closest(".twist")) {
     const account = key === "contacts:all" ? null : Number(key.split(":")[1]);
     openAddressBook(account);
@@ -1510,6 +1920,10 @@ $("folders").addEventListener("dblclick", (e) => {
   const item = e.target.closest(".folder");
   if (item && !e.target.closest(".twist") && item.dataset.view) toggle(item.dataset.key);
 });
+// A click on a mailbox brings the mailbox forward: the messages open inside step aside.
+$("folders").addEventListener("click", (e) => {
+  if (e.target.closest(".folder") && !e.target.closest(".twist")) showMailbox(false);
+});
 
 // ------------------------------------------------------------------ message list (virtual)
 
@@ -1529,6 +1943,7 @@ function setList(list) {
   $("list").setAttribute("aria-label", `Messages${list?.title ? `: ${list.title}` : ""}`);
   const hadChecks = Boolean($("list-head").querySelector('[data-key="check"]'));
   state.list = list;
+  window.updateWinTabs?.();
   // (search results bring the check-box column with them, other lists take it away)
   if (skin().columns && hadChecks !== listColumns().some(([k]) => k === "check")) applySkin();
   if (list.kind !== "search") $("search-help").hidden = true;
@@ -1539,6 +1954,7 @@ function setList(list) {
   $("list").scrollTop = 0;
   $("list-name").textContent = list.title;
   $("list-subs").hidden = !/(^|[/›] ?)(Notifications|Bulk|Marketing|Lists)\b/.test(list.title ?? "");
+  renderOutWaiting();
   showListCount();
   renderList();
   renderSidebar();
@@ -1683,6 +2099,23 @@ function filteredTotal() {
       .finally(() => { filteredCounting = false; });
   }
   return state.filteredTotal ?? 1000;
+}
+
+/** Mail deleted, moved, or purged here (Empty Trash, an account removed): All Mail, All Mail -
+ *  Filtered, Other Recent Mail, the accounts', and the Views' numbers counted again now, not at the
+ *  next lazy recount. Counted in the background: each number changes when its count is in. */
+let recountSoon = 0;
+function recountAfterChange() {
+  clearTimeout(recountSoon);
+  // (several deletes in a row: counted once, a moment after the last)
+  recountSoon = setTimeout(async () => {
+    filteredTotal();
+    recentTotal();
+    try { await loadAccounts(); } catch { /* the old totals stay */ }
+    lastRecount = 0;
+    await recountLazily(false);
+    renderSidebar();
+  }, 400);
 }
 
 /** Recent Mail's hours: setting `recent-mail` = {hours, monday}; Saturday and Sunday take the usual hours. */
@@ -1929,7 +2362,7 @@ function reselect(list) {
 // ------------------------------------------------------------------ sorting by a column
 
 /** What each column sorts by (none: it can't be sorted). */
-const SORT_KEYS = { attach: "attachments", status: "status", priority: "priority", from: "from", to: "to", cc: "cc", date: "date", added: "added", size: "size", attachments: "attachments", subject: "subject", preview: "preview", list: "list", msgid: "msgid" };
+const SORT_KEYS = { label: "label", attach: "attachments", status: "status", priority: "priority", from: "from", to: "to", cc: "cc", date: "date", added: "added", size: "size", attachments: "attachments", subject: "subject", preview: "preview", list: "list", msgid: "msgid" };
 /** Sorted first the natural way: numbers and dates biggest / newest first, words A to Z. */
 const SORT_DOWN_FIRST = new Set(["date", "added", "size", "attachments", "status", "priority"]);
 state.sort = store.get("listSort", null) || { column: "date", key: "date", asc: false };
@@ -1977,6 +2410,7 @@ function showSortMark() {
 function resort() {
   const list = state.list;
   if (!list) return;
+  list.gather = null;
   if (list.kind === "search") {
     // the results are all here: sorted in place
     const rows = [...list.rows.values()].sort(compareRows);
@@ -2003,6 +2437,14 @@ function resort() {
 
 /** A page of the open list, in its order (newest first, or the column chosen). */
 function readPage(list, page) {
+  // gathered by an Alt-click: its own order, until the list's mail changes (as classic's)
+  if (list.gather && list.gather.total !== list.total) list.gather = null;
+  if (list.gather) {
+    return invoke("gathered_page", { key: list.gather.key, page, size: PAGE }).catch(() => {
+      list.gather = null;
+      return readPage(list, page);
+    });
+  }
   const sort = listSort();
   // a big list sorted for the first time takes a while (All Mail by Who: every message read):
   // said, so the empty rows don't look broken (an order kept from before comes back at once)
@@ -2067,7 +2509,7 @@ function labelChips(row) {
   for (const [id, name] of row.labels || []) {
     if (!own.has(id) && !names.includes(name)) names.push(name);
   }
-  const cats = row.categories || [];
+  const cats = state.labelColumn ? [] : row.categories || [];
   if (!names.length && !cats.length) return null;
   const box = el("span", "labels");
   // its labels (Change Label / Outlook categories) first, in their colors
@@ -2199,6 +2641,13 @@ function makeRow(index, row, stale = false) {
           ? (row.flags & UNREAD ? "status-unread" : row.flags & REDIRECTED ? "status-redirected" : row.flags & FORWARDED ? "status-forwarded" : row.flags & REPLIED ? "status-replied" : "")
           : ({ 1: "priority-1", 2: "priority-2", 4: "priority-4", 5: "priority-5" }[priorityOf(row.flags)] || "");
         if (mark) { const img = document.createElement("img"); img.src = `classic/${mark}.svg`; img.className = "classic-mark"; img.alt = cellText(key, row); cell.append(img); }
+      } else if (key === "label") {
+        for (const name of row.categories || []) {
+          const chip = el("span", "label cat", name);
+          chip.style.setProperty("--cat", labelColor(name));
+          cell.append(chip);
+        }
+        if (cell.textContent) cell.title = cell.textContent;
       } else if (key === "subject") {
         const chips = labelChips(row);
         if (chips) cell.append(chips);
@@ -2216,6 +2665,7 @@ function makeRow(index, row, stale = false) {
     e.dataset.id = row.id;
     e.classList.toggle("unread", (row.flags & UNREAD) !== 0);
     e.classList.toggle("flagged", (row.flags & FLAGGED) !== 0);
+    paintLabelRow(e, row);
   } else e.classList.add("loading");
   if (isSelected(index)) e.classList.add("on");
   if (index === state.selected && selectionCount() > 1) e.classList.add("focus");
@@ -2226,6 +2676,8 @@ function renderList(force = false) {
   const list = state.list;
   const box = $("list");
   if (!list) return;
+  // (labels in a Label column of their own aren't repeated before the subject)
+  state.labelColumn = !skin().stacked && !skin().line && listColumns().some(([k]) => k === "label");
   // (a refreshed list waits for its first page: how far the rows moved; what's shown stays)
   if (list.reselect && list.reselect.shift == null) return;
   const count = listCount(list);
@@ -2276,6 +2728,19 @@ $("list").addEventListener("scroll", () => {
   renderList();
 });
 window.addEventListener("resize", () => renderList());
+// the list's own size changing (the reading pane hidden or shown, a splitter dragged, the
+// Mailboxes pane closed): the rows now in view drawn, where it was scrolled to (
+// "the messages don't refresh to fill in … don't change the position")
+{
+  let size = "";
+  new ResizeObserver(() => {
+    const box = $("list");
+    const now = `${box.clientWidth}x${box.clientHeight}`;
+    if (now === size) return;
+    size = now;
+    requestAnimationFrame(() => renderList());
+  }).observe($("list"));
+}
 
 // ------------------------------------------------------------------ selection
 // One message (a click), several (Ctrl+click adds or removes one, Shift+click or Shift+arrows
@@ -2430,6 +2895,12 @@ $("list").addEventListener("mousedown", (e) => {
   if (!row) return;
   const index = Number(row.dataset.index);
   const ctrl = e.ctrlKey || e.metaKey;
+  // classic's Alt-click: the messages like it, in the column clicked, gathered (gatherAt)
+  if (e.altKey && e.button === 0 && !ctrl && !READER) {
+    e.preventDefault();
+    gatherAt(index, columnAt(e), e.shiftKey);
+    return;
+  }
   // a right-click on a selected message keeps the selection (its menu acts on all of them)
   if (e.button === 2 && isSelected(index)) return;
   const how = e.shiftKey ? (ctrl ? "range-add" : "range") : (ctrl ? "toggle" : "only");
@@ -2446,7 +2917,13 @@ $("list").addEventListener("dblclick", (e) => {
   const row = e.target.closest(".row");
   if (!row || READER || e.ctrlKey || e.metaKey || e.shiftKey) return;
   const item = state.list?.rows.get(Number(row.dataset.index));
-  if (item) popOutReader(item.id, item.subject);
+  if (!item) return;
+  if (selectionCount() > 1) { openSelectedInside(); return; }
+  // (Classic Eudora: opened maximized inside the main window, with a tab of its own, as 7.1's
+  // "Zoom windows when opening" and its window tabs;. With the reading pane
+  // hidden: over the whole window, Ctrl+1 or Ctrl+Tab back to the list)
+  if (windowTabs() || previewOff()) openInnerReader(item.id, item.subject);
+  else popOutReader(item.id, item.subject);
 });
 
 /** Dragging messages out of the list into a folder (Explorer, the Finder, the desktop) writes them
@@ -2612,7 +3089,59 @@ async function selectedItems() {
   return indexes.map((i) => list.rows.get(i)).filter(Boolean).map((row) => ({ id: row.id, from: own ?? row.labels?.[0]?.[0] ?? null, row }));
 }
 
+/** The keys across the top of the keyboard, by where they are (not what they type, so the same
+ *  keys work on a Mac, a PC, and keyboards of other languages where the digits need Shift), and
+ *  the keypad's: 1 to 9 and 0 are the first ten labels, - the eleventh, = (+) the twelfth. */
+const LABEL_KEY_CODES = ["Digit1", "Digit2", "Digit3", "Digit4", "Digit5", "Digit6", "Digit7", "Digit8", "Digit9", "Digit0", "Minus", "Equal"];
+const LABEL_PAD_CODES = ["Numpad1", "Numpad2", "Numpad3", "Numpad4", "Numpad5", "Numpad6", "Numpad7", "Numpad8", "Numpad9", "Numpad0", "NumpadSubtract", "NumpadAdd"];
+/** Which label (0-based) a key gives, or -1. */
+function labelKeyIndex(e) {
+  const i = LABEL_KEY_CODES.indexOf(e.code);
+  return i >= 0 ? i : LABEL_PAD_CODES.indexOf(e.code);
+}
+/** The key shown beside the n-th label (0-based). */
+const LABEL_KEY_NAMES = ["1", "2", "3", "4", "5", "6", "7", "8", "9", "0", "-", "="];
+
+/** Label keys in the message list (before type-to-select), in every look: 1 to 0, -, and = give
+ *  the selected messages the first twelve labels (pressed again: taken off); in Thunderbird-style
+ *  0 takes every tag off, as there; Gmail-style's L opens Label as. */
+/** Message ▸ Label ▸ None / a label by its place in the list (the menu's commands, in the main
+ *  window and in a message window alike). True when it was one. */
+function labelCommand(act) {
+  if (act === "label-none") { clearLabels(); return true; }
+  const label = /^label-(\d+)$/.exec(act || "");
+  if (!label) return false;
+  loadLabels().then(() => {
+    const l = state.labelDefs?.[Number(label[1]) - 1];
+    if (l) toggleLabelOn(l.name);
+  });
+  return true;
+}
+function lookLabelKey(e) {
+  if (e.ctrlKey || e.altKey || e.metaKey) return false;
+  if (state.skin === "thunderbird" && e.code === "Digit0") { clearLabels(); return true; }
+  const i = labelKeyIndex(e);
+  if (i >= 0) {
+    const l = state.labelDefs?.[i];
+    if (l) toggleLabelOn(l.name);
+    else status(`No label ${LABEL_KEY_NAMES[i]} yet: Settings ▸ Organizing ▸ Labels adds one.`);
+    return true;
+  }
+  if (state.skin === "gmail" && e.key.toLowerCase() === "l") { labelMenuFrom(null); return true; }
+  return false;
+}
+// a message window (popped out or inside Eleonora): the label keys work on its message too,
+// whenever the keyboard isn't in a field
+if (READER) {
+  document.addEventListener("keydown", (e) => {
+    if (e.target.closest?.("input, textarea, select, [contenteditable], dialog")) return;
+    if (lookLabelKey(e)) e.preventDefault();
+  });
+}
 $("list").addEventListener("keydown", (e) => {
+  if (lookLabelKey(e)) { e.preventDefault(); return; }
+  // (Alt+arrows: the previous / next message, done once by the window's own key handler)
+  if (e.altKey && e.key.startsWith("Arrow")) return;
   const page = Math.max(1, Math.floor($("list").clientHeight / rowHeight) - 1);
   const count = state.list ? listCount(state.list) : 0;
   const moves = { ArrowDown: 1, ArrowUp: -1, PageDown: page, PageUp: -page };
@@ -2633,9 +3162,12 @@ $("list").addEventListener("keydown", (e) => {
     const row = state.list?.rows.get(state.selected);
     if (row) changeStatus(row.flags & UNREAD ? "read" : "unread");
   } else if (e.key === "Backspace" && !e.ctrlKey && !e.altKey) deleteSelected();
-  else if (e.key === "Enter" && !e.ctrlKey && !e.altKey && document.body.classList.contains("no-preview")) {
+  else if (e.key === "Enter" && !e.ctrlKey && !e.altKey && (document.body.classList.contains("no-preview") || windowTabs())) {
+    // (Classic Eudora: Enter opens the message, maximized inside with a tab of its own, as 7.1)
     const row = state.list?.rows.get(state.selected);
-    if (row) popOutReader(row.id, row.subject);
+    if (selectionCount() > 1) openSelectedInside();
+    else if (row && (windowTabs() || previewOff())) openInnerReader(row.id, row.subject);
+    else if (row) popOutReader(row.id, row.subject);
   } else if (e.key === "Enter" && !e.ctrlKey && !e.altKey) focusMessage();
   // type to select (classic's, tocview.cpp FindTTS): letters typed within a second make a phrase,
   // matched anywhere in the sender (the subject when sorted by subject), from the message after
@@ -2794,7 +3326,7 @@ $("query").addEventListener("input", () => {
   searchTimer = setTimeout(runSearch, 250);
 });
 $("query").addEventListener("keydown", (e) => {
-  if (e.key === "Enter") { clearTimeout(searchTimer); runSearch(); }
+  if (e.key === "Enter") { clearTimeout(searchTimer); searchToFront(); }
   if (e.key === "Escape") { $("query").value = ""; runSearch(); }
   if (e.key === "ArrowDown") {
     if (searchTarget === "contacts") $("ab-list").focus();
@@ -2804,7 +3336,25 @@ $("query").addEventListener("keydown", (e) => {
     e.preventDefault();
   }
 });
-$("order").addEventListener("change", runSearch);
+/** Enter in the search box or a click on its magnifying glass: the search runs and its results
+ *  come to the front, over a message opened in front of the list. */
+function searchToFront() {
+  clearTimeout(searchTimer);
+  if (!READER && searchTarget !== "contacts" && searchTarget !== "calendar" && searchTarget !== "todo") showMailbox(false);
+  runSearch();
+}
+$("search-go").addEventListener("click", () => { searchToFront(); $("query").focus(); });
+// the order beside the search box: a search's results in that order; with nothing searched, the open
+// list put in date order
+$("order").addEventListener("change", () => {
+  if ($("query").value.trim() || state.list?.kind === "search") { runSearch(); return; }
+  const oldest = $("order").value === "oldest";
+  state.sort = { column: "date", key: "date", asc: oldest };
+  store.set("listSort", state.sort);
+  showSortMark();
+  resort();
+  status($("order").value === "relevance" ? "Best match orders search results; the list stays newest first." : oldest ? "Oldest first." : "Newest first.");
+});
 
 document.addEventListener("keydown", (e) => {
   // (Ctrl+F searches the mail, except where the look's program uses it otherwise: Outlook
@@ -2813,6 +3363,8 @@ document.addEventListener("keydown", (e) => {
     // (Classic: Find Messages, the advanced search window, as classic Eudora's Ctrl+F)
     if (document.body.classList.contains("classic")) window.openAdvancedSearch?.();
     else { $("query").focus(); $("query").select(); }
+    e.preventDefault();
+  } else if (e.key === "Escape" && !e.defaultPrevented && !document.querySelector("dialog[open]") && closeTopReader()) {
     e.preventDefault();
   } else if (e.key === "Escape" && document.body.classList.contains("showing-message") && !$("prefs").open) {
     closeMessage();
@@ -2929,7 +3481,7 @@ function renderFromTools(m) {
   if (!person?.address) return;
   tools.append(miniButton("copy", `Copy ${person.address}`, () => copyText(person.address, "the email address")));
   // a new message to them, not a reply
-  const to = person.name ? `${person.name} <${person.address}>` : person.address;
+  const to = addressEntry(person.name, person.address);
   tools.append(miniButton("envelope", `Write a new message to ${person.address}`, () => invoke("open_compose", { mode: "new", to }).catch((err) => showError("Opening a message window", err))));
   // (a message in a window of its own: Contacts are in the main window)
   if (READER) return;
@@ -2953,7 +3505,12 @@ function renderMessage() {
   $("message").hidden = false;
   $("m-subject").textContent = m.subject || "(no subject)";
   $("m-subject").title = m.original_subject != null ? `Originally: ${m.original_subject || "(no subject)"}` : "";
-  $("m-from").textContent = people(m.from) || "(no sender)";
+  // the name and its address apart, so a look can set them differently (Gmail-style: the name
+  // bold, the address small and gray); the text reads the same
+  $("m-from").replaceChildren(...(m.from?.length ? m.from.flatMap((p, i) => [
+    ...(i ? [", "] : []),
+    ...(p.name && p.address ? [el("span", "m-who", p.name), " ", el("span", "m-addr", `<${p.address}>`)] : [el("span", "m-who", p.name || p.address)]),
+  ]) : ["(no sender)"]));
   renderFromTools(m);
   $("m-to").textContent = people(m.to);
   $("m-to-line").hidden = !m.to.length;
@@ -2981,7 +3538,7 @@ function renderMessage() {
   // a payment's receipt / a receipt's payment: a click opens it
   $("m-linked-line").hidden = !m.linked?.length;
   $("m-linked").replaceChildren(...(m.linked || []).map((l) => {
-    const link = el("a", "m-copy", `${l.kind === "receipt" ? "Receipt" : "Payment"}: ${l.from.replace(/\s*<[^>]*>/, "")}, ${l.subject} ($${(l.cents / 100).toFixed(2)}, ${new Date(l.date * 1000).toLocaleString([], { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" })})`);
+    const link = el("a", "m-copy", `${l.kind === "receipt" ? "Receipt" : "Payment"}: ${l.from.replace(/\s*<[^>]*>/, "")}, ${l.subject} ($${(l.cents / 100).toFixed(2)}, ${whenText(l.date * 1000, { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" })})`);
     link.href = "#";
     link.title = "Open it";
     link.addEventListener("click", (e) => { e.preventDefault(); showMessage(l.id); });
@@ -2993,6 +3550,7 @@ function renderMessage() {
   renderAttachments(m);
   // an invitation: its meeting and the answers (calendar.js)
   window.showInviteBar?.(m);
+  showAiMark(m.id);
   const shownPictures = m.html ? m.attachments.filter((a) => a.inline).length : 0;
   const real = m.attachments.length - shownPictures;
   showPictureBar(m);
@@ -3050,6 +3608,7 @@ function renderAttachments(m) {
       chip.draggable = false;
       chip.addEventListener("mousedown", (e) => {
         if (e.button !== 0 || e.target.closest(".chip-save")) return;
+        e.preventDefault(); // (never a text selection: a press and drag here drags the file)
         const x0 = e.clientX;
         const y0 = e.clientY;
         const move = (ev) => {
@@ -3066,6 +3625,27 @@ function renderAttachments(m) {
         window.addEventListener("mouseup", stop);
       });
     }
+    // right-click: open, save, copy the file, copy its name
+    chip.addEventListener("contextmenu", (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      const items = [];
+      if (!a.missing) {
+        items.push(["Open", () => openAttachment(m, a)]);
+        items.push(["Save As…", () => saveAttachments(m, a)]);
+        items.push(["Copy", () => copyAttachment(m, a)]);
+      }
+      items.push(["Copy Name", () => copyText(a.name, "the file name")]);
+      folderMenu.replaceChildren(...items.map(([text, act]) => {
+        const b = el("button", "", text);
+        b.addEventListener("click", () => { folderMenu.hidden = true; act(); });
+        return b;
+      }));
+      folderMenu.hidden = false;
+      folderMenu.style.left = `${Math.min(e.clientX, innerWidth - folderMenu.offsetWidth - 8)}px`;
+      folderMenu.style.top = `${Math.min(e.clientY, innerHeight - folderMenu.offsetHeight - 8)}px`;
+      folderMenu.querySelector("button")?.focus();
+    });
     return chip;
   }));
   if (list.filter((a) => !a.missing).length > 1) {
@@ -3073,6 +3653,19 @@ function renderAttachments(m) {
     all.title = "Save every attachment into a folder";
     all.addEventListener("click", () => saveAttachments(m, null));
     $("m-attachments").append(all);
+  }
+}
+
+/** An attachment on the clipboard as a file: Paste in a folder, a message, Slack, or Teams pastes
+ *  the file itself. */
+async function copyAttachment(m, a) {
+  status(`Copying ${a.name}…`);
+  try {
+    await invoke("attachment_copy", { id: m.id, part: a.part });
+    status(`Copied ${a.name}: paste it in a folder or another program.`);
+  } catch (err) {
+    await tell("Not copied", String(err));
+    status("");
   }
 }
 
@@ -3185,6 +3778,23 @@ async function renderBody() {
       });
       darkenMessage(doc);
       scrollByWheel(doc);
+      // the message's own frame runs no scripts, so a key pressed after a click in the text
+      // never reached Eleonora: Esc is passed on
+      doc.addEventListener("keydown", (e) => {
+        if (e.key === "Escape") document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+        // (text size: Ctrl+plus / minus / 0 did nothing after a click in the message)
+        // (classic's Alt+arrows: the previous / next message)
+        else if (e.altKey && !e.ctrlKey && !e.metaKey && !e.shiftKey && ["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown"].includes(e.key)) {
+          e.preventDefault();
+          document.dispatchEvent(new KeyboardEvent("keydown", { key: e.key, altKey: true, bubbles: true }));
+        } else if ((e.ctrlKey || e.metaKey) && !e.altKey && ["=", "+", "-", "_", "0"].includes(e.key)) {
+          e.preventDefault();
+          document.dispatchEvent(new KeyboardEvent("keydown", { key: e.key, ctrlKey: e.ctrlKey, metaKey: e.metaKey, bubbles: true }));
+        } else if ((e.key === "F6" || e.key === "F4" || e.key === "Tab" || e.code === "Digit1" || e.code === "Numpad1") && e.ctrlKey && !e.altKey) {
+          e.preventDefault();
+          document.dispatchEvent(new KeyboardEvent("keydown", { key: e.key, code: e.code, ctrlKey: true, shiftKey: e.shiftKey, bubbles: true }));
+        }
+      });
       if (keep) doc.scrollingElement?.scrollTo(keep[0], keep[1]);
     });
     body.append(frame);
@@ -3240,7 +3850,7 @@ $("m-views").addEventListener("click", (e) => {
  * list (`senders`: addresses, lowercase); `keep` = fetch every time or keep on this computer.
  * Kept in the library. Settings from before (per account, "show for every account") are
  * dropped: everything asks again. */
-const pictures = { keep: "fetch", senders: [], addressBook: false };
+const pictures = { keep: "fetch", senders: [], addressBook: false, everyMessage: false };
 
 async function loadPictureSettings() {
   try {
@@ -3249,6 +3859,7 @@ async function loadPictureSettings() {
       pictures.senders = saved.senders;
       pictures.keep = saved.keep || "fetch";
       pictures.addressBook = !!saved.addressBook;
+      pictures.everyMessage = !!saved.everyMessage;
     } else if (saved?.global) {
       // the old per-account settings: keep only how pictures are kept; ask again for all
       pictures.keep = saved.global.keep || "fetch";
@@ -3271,6 +3882,8 @@ function senderOf(m) {
  *  `pictures_auto`; never for a fraud). */
 function safeSender(m) {
   if (m.warning) return false;
+  // every message's, as classic Eudora showed them
+  if (pictures.everyMessage) return true;
   const who = senderOf(m);
   if (!who) return false;
   return !!m.pictures_auto || pictures.senders.includes(who) || pictures.senders.includes(`@${who.split("@")[1]}`);
@@ -3319,13 +3932,13 @@ $("m-pic-always").addEventListener("click", async () => {
   if (!who) return;
   if (!pictures.senders.includes(who)) pictures.senders.push(who);
   await savePictureSettings();
-  status(`Pictures from ${who} will show by themselves (Settings ▸ Mail ▸ Senders whose pictures always show to undo).`);
+  status(`Pictures from ${who} will show by themselves (Settings ▸ Reading ▸ Pictures from the web ▸ Senders whose pictures always show to undo).`);
   loadPictures(current);
 });
 
 // ------------------------------------------------------------------ preferences
 
-// Settings ▸ Downloading and sync: the download Eleonora runs while it's open (background.rs)
+// Settings ▸ Accounts ▸ Checking for mail: the download Eleonora runs while it's open (background.rs)
 const BG_STATES = {
   running: "Downloading in the background now.",
   elsewhere: "Another copy of the download (download.cmd) is keeping your mail up to date; Eleonora takes over when it ends.",
@@ -3417,6 +4030,7 @@ async function offerUpdate(found) {
   });
   if (!when) return;
   try {
+    if (when === "now") { status("Saving the messages you're writing before the update…"); await window.keepDraftsForRestart?.(); }
     await invoke("update_install", { when });
     if (when === "close") status(`Eleonora ${found.version} goes in when you close Eleonora.`);
     if (when === "skip") status(`Eleonora ${found.version} won't be offered again (Help ▸ Check for Updates still finds it).`);
@@ -3425,14 +4039,14 @@ async function offerUpdate(found) {
   }
 }
 
-// Settings ▸ Updates
+// Settings ▸ Advanced ▸ Updates
 async function showUpdates() {
   try {
     const s = await invoke("update_get");
     $("p-upd-start").checked = s.choices.on_start;
     $("p-upd-days").value = String(s.choices.every_days);
     if (![...$("p-upd-days").options].some((o) => o.value === String(s.choices.every_days))) $("p-upd-days").value = "14";
-    const last = s.choices.last_check ? new Date(s.choices.last_check * 1000).toLocaleString() : "never";
+    const last = s.choices.last_check ? whenText(s.choices.last_check * 1000) : "never";
     const found = s.waiting ? ` Eleonora ${s.waiting.version} is downloaded and waiting.` : s.choices.last_found ? ` It found ${s.choices.last_found}.` : "";
     const how = s.installed.kind === "manual" ? ` ${s.installed.why}` : "";
     $("p-upd-state").textContent = `This is Eleonora ${s.current}. Last looked: ${last}.${found}${how}`;
@@ -3479,42 +4093,11 @@ if (!READER) {
 /** Settings: one window for every setting, a page at a time, the pages listed down the left as
  *  Outlook's Options are. `page`: the page to show (else the one
  *  shown last). The old separate commands (Personalities, Signatures, Plugins…) open its pages. */
-const SETTINGS_PAGES = [
-  ["accounts", "Accounts", "Your mail accounts, shared mailboxes, and signing in"],
-  ["general", "General", "Look, folders or labels, Other Recent Mail, address completion"],
-  ["mail", "Mail", "Labels, pictures, signatures, rules, and the spam filter"],
-  ["calendar", "Calendar", "Week, business hours, places, Zoom"],
-  ["todo", "To Do", "Microsoft To Do and Twos"],
-  ["sync", "Downloading and sync", "What downloads, and sync between your computers"],
-  ["library", "Library", "Back up, restore, import, optimize"],
-  ["speed", "Speed and maintenance", "Memory, and the nightly upkeep"],
-  ["programs", "Programs and plugins", "What other programs may do"],
-  ["updates", "Updates", "Checking for new versions"],
-  ["web", "Web access", "Phones on this network"],
-];
-function showSettingsPage(page) {
-  if (!SETTINGS_PAGES.some(([k]) => k === page)) page = "accounts";
-  store.set("settingsPage", page);
-  for (const s of document.querySelectorAll("#p-pages > section")) s.hidden = s.dataset.page !== page;
-  for (const b of $("p-nav").children) {
-    b.classList.toggle("on", b.dataset.page === page);
-    if (b.dataset.page === page) b.setAttribute("aria-current", "page"); else b.removeAttribute("aria-current");
-  }
-  $("p-pages").setAttribute("aria-label", SETTINGS_PAGES.find(([k]) => k === page)?.[1] || "Settings");
-  $("p-pages").scrollTop = 0;
-}
-$("p-nav").replaceChildren(...SETTINGS_PAGES.map(([key, name, about]) => {
-  const b = el("button", "", name);
-  b.type = "button";
-  b.dataset.page = key;
-  b.title = about;
-  b.addEventListener("click", () => showSettingsPage(key));
-  return b;
-}));
+// (the categories, pages, each look's arrangement, and the search: settings.js)
 // (an editor opened from inside Settings goes straight over it: Settings isn't opened again,
 // which would put back what's typed there)
 const SETTINGS_EDITORS = { signatures: () => openSignatures(), plugins: () => openPlugins(), filters: () => openFilters(), "spam-rules": () => openSpamRules() };
-for (const b of document.querySelectorAll("#p-pages [data-open]")) b.addEventListener("click", () => (SETTINGS_EDITORS[b.dataset.open] ?? ACTIONS[b.dataset.open])?.());
+for (const b of document.querySelectorAll("#prefs [data-open]")) b.addEventListener("click", () => (SETTINGS_EDITORS[b.dataset.open] ?? ACTIONS[b.dataset.open])?.());
 /** The manual (Help ▸ Eleonora Help, F1), at the topic for what's in front: a Settings page, the
  *  calendar, contacts, To Do, else the start. */
 function openManual() {
@@ -3532,7 +4115,7 @@ function settingsAt(page, then) {
 }
 
 function openPrefs(page) {
-  showSettingsPage(typeof page === "string" ? page : store.get("settingsPage", "accounts"));
+  prepareSettings(page);
   showUpdates();
   showBackground();
   showSync();
@@ -3541,9 +4124,14 @@ function openPrefs(page) {
   showShared();
   renderPrefLabels();
   renderPrefApi();
+  renderPrefAi();
+  loadMailboxesMode().then(renderPrefMailboxes);
+  renderPrefViews();
   $("p-skin").value = state.skin;
+  showWindowTabsChoice();
   $("p-recent-hours").value = String(state.recentPrefs.hours);
   invoke("setting", { key: "keep-exchange-exports" }).then((v) => { $("p-keep-originals").checked = v !== "off"; }).catch(() => {});
+  invoke("setting", { key: "compress-messages" }).then((v) => { $("p-compress").checked = v !== "off"; }).catch(() => {});
   showKeep();
   showClassicMirror();
   loadAttachmentFiles();
@@ -3552,6 +4140,15 @@ function openPrefs(page) {
     document.body.classList.toggle("edit-subjects", $("p-edit-subjects").checked);
   }).catch(() => {});
   fillSpellLanguages($("p-spell-language"));
+  invoke("setting", { key: "spell-underline" }).then((v) => { $("p-spell-underline").checked = String(v || "").replace(/"/g, "") !== "off"; }).catch(() => {});
+  invoke("setting", { key: "repair-classic-utf8" }).then((v) => { $("p-repair-utf8").checked = String(v || "").replace(/"/g, "") !== "off"; }).catch(() => {});
+  // fix spelling as you type: unset = on, except in the Classic Eudora look
+  invoke("setting", { key: "autocorrect" }).then((v) => {
+    const set = String(v || "").replace(/"/g, "");
+    $("p-autocorrect").checked = set ? set === "on" : !document.body.classList.contains("classic");
+    invoke("setting", { key: "edge-keys" }).then((v) => { $("p-edge-keys").checked = v === "on"; }).catch(() => {});
+  }).catch(() => {});
+  loadComposeFont();
   invoke("setting", { key: "reply-quoting" }).then((v) => {
     const classic = String(v || "").replace(/"/g, "") === "classic";
     for (const r of document.querySelectorAll('input[name="p-quoting"]')) r.checked = (r.value === "classic") === classic;
@@ -3560,6 +4157,7 @@ function openPrefs(page) {
   $("p-recent-monday").value = String(state.recentPrefs.monday);
   $("p-ctrl-r-all").checked = !!state.uiMode.ctrl_r_all;
   $("p-ctrl-j-junk").checked = !!state.uiMode.ctrl_j_junk;
+  $("p-ctrl1-always").checked = !!state.uiMode.ctrl1_opens_always;
   for (const r of document.querySelectorAll('input[name="p-organize"]')) r.checked = r.value === state.organize;
   const rows = state.accounts.accounts.map((a) => {
     const row = el("div", "p-account");
@@ -3656,11 +4254,12 @@ function openPrefs(page) {
   if (!$("prefs").open) $("prefs").showModal();
 }
 
-/** Settings ▸ Mail: how many senders are on the list, and the Address Book choice. */
+/** Settings ▸ Reading ▸ Pictures from the web: how many senders are on the list, and the Address Book choice. */
 function renderSafeSenders() {
   const n = pictures.senders.length;
   $("p-pic-count").textContent = n ? `${number.format(n)} on the list` : "None yet: every message asks.";
   $("p-pic-book").checked = !!pictures.addressBook;
+  $("p-pic-all").checked = !!pictures.everyMessage;
   if ($("pic-senders-box").open) renderPicSendersList();
 }
 
@@ -3735,6 +4334,12 @@ $("ps-export").addEventListener("click", async () => {
     if (open) invoke("open_folder", { path: chosen[0] }).catch((err) => showError("Opening the folder", err));
   } catch (err) { showError("Exporting the senders", err); }
 });
+$("p-pic-all").addEventListener("change", async () => {
+  pictures.everyMessage = $("p-pic-all").checked;
+  try { await savePictureSettings(); } catch (err) { showError("Saving the pictures setting", err); }
+  status(pictures.everyMessage ? "Pictures from the web now show in every message (never in one that looks like fraud)." : "Pictures from the web ask first again (unless the sender is on the list).");
+  if (current && pictures.everyMessage && !current.picturesShown) showMessage(current.id);
+});
 $("p-pic-book").addEventListener("change", async () => {
   pictures.addressBook = $("p-pic-book").checked;
   try { await savePictureSettings(); } catch (err) { showError("Saving the picture settings", err); return; }
@@ -3768,7 +4373,7 @@ async function savePrefs() {
   if (state.list && state.list.kind !== "search" && !state.views.has(state.list.key)) openView("filtered");
 }
 
-/** Settings ▸ Downloading and sync. */
+/** Settings ▸ Sync. */
 async function showSync() {
   let s;
   try { s = await invoke("sync_state"); } catch (err) { $("p-sync-state").textContent = `Couldn't check (${err}).`; return; }
@@ -3812,7 +4417,7 @@ $("p-sync-setup").addEventListener("click", async () => {
   try {
     const phrase = await invoke("sync_setup");
     await showSync();
-    showPhrase(phrase, "Your recovery phrase: type it on your other computers (Settings ▸ Downloading and sync ▸ Join), and keep a copy somewhere safe. ");
+    showPhrase(phrase, "Your recovery phrase: type it on your other computers (Settings ▸ Sync ▸ Join), and keep a copy somewhere safe. ");
   } catch (err) {
     showError("Setting up sync", err);
   }
@@ -3915,13 +4520,15 @@ let sharedRows = [];
 async function showShared() {
   try {
     const list = await invoke("shared_list");
-    sharedRows = list.mailboxes;
+    // always A to Z by name
+    const key = (r) => (r.name || r.address || "").toLowerCase();
+    sharedRows = [...list.mailboxes].sort((a, b) => key(a).localeCompare(key(b)) || a.address.localeCompare(b.address));
     renderShared();
     const note = $("p-shared-note");
     if (!$("p-shared-check").disabled) {
       const shown = sharedRows.filter((r) => r.added).length;
       note.textContent = list.checked
-        ? `${number.format(shown)} of ${number.format(sharedRows.filter((r) => r.inbox != null).length)} in Eleonora · last checked ${new Date(list.checked * 1000).toLocaleString()}`
+        ? `${number.format(shown)} of ${number.format(sharedRows.filter((r) => r.inbox != null).length)} in Eleonora · last checked ${whenText(list.checked * 1000)}`
         : "Not checked yet: Check Now asks Microsoft which mailboxes you can open (about a minute).";
     }
     // (new ones seen here count as offered: the daily look won't ask about them again)
@@ -4042,7 +4649,7 @@ async function sharedDailyCheck() {
       text: `You've been given access to ${names.join(", ")}. Eleonora hasn't added ${c.new.length === 1 ? "it" : "them"}: review the list to choose which to show.`,
       buttons: [{ label: "Not now", value: null }, { label: "Review in Settings…", value: "review", primary: true }],
     });
-    if (choice === "review") { openPrefs("accounts"); $("p-shared-title").scrollIntoView({ block: "start" }); }
+    if (choice === "review") openPrefs("shared");
   } catch { /* (signed out, or offline: tried again later) */ }
 }
 
@@ -4053,13 +4660,21 @@ const ICLOUD_HINT = "iCloud: use an app-specific password (appleid.apple.com ▸
 const SERVER_PRESETS = {
   "gmail.com": { imap: "imap.gmail.com", pop3: "pop.gmail.com", smtp: "smtp.gmail.com", hint: "Gmail: use an app password (Google Account ▸ Security ▸ 2-Step Verification ▸ App passwords), not your Google password." },
   "googlemail.com": { imap: "imap.gmail.com", pop3: "pop.gmail.com", smtp: "smtp.gmail.com", hint: "Gmail: use an app password, not your Google password." },
-  "yahoo.com": { imap: "imap.mail.yahoo.com", pop3: "pop.mail.yahoo.com", smtp: "smtp.mail.yahoo.com", hint: "Yahoo: use an app password (Account security ▸ Generate app password)." },
+  "yahoo.com": { imap: "imap.mail.yahoo.com", pop3: "pop.mail.yahoo.com", smtp: "smtp.mail.yahoo.com", warn: true, hint: "Yahoo needs an app password here, not your Yahoo password. Your Yahoo password only signs you in to Yahoo's own site; mail programs like Eleonora need a separate code Yahoo makes for them. To get it: sign in at login.yahoo.com/account/security with your Yahoo password, choose Generate app password (or Create app password, under External connections), and follow the steps. Type that code in Password below; it's used for both incoming (POP3 or IMAP) and outgoing (SMTP) mail. You only need to type it once." },
   // (@icloud.com, @me.com and @mac.com are one iCloud mailbox)
   "icloud.com": { imap: "imap.mail.me.com", pop3: "", smtp: "smtp.mail.me.com", hint: ICLOUD_HINT },
   "me.com": { imap: "imap.mail.me.com", pop3: "", smtp: "smtp.mail.me.com", hint: ICLOUD_HINT },
   "mac.com": { imap: "imap.mail.me.com", pop3: "", smtp: "smtp.mail.me.com", hint: ICLOUD_HINT },
-  "aol.com": { imap: "imap.aol.com", pop3: "pop.aol.com", smtp: "smtp.aol.com", hint: "AOL: use an app password." },
+  "aol.com": { imap: "imap.aol.com", pop3: "pop.aol.com", smtp: "smtp.aol.com", warn: true, hint: "AOL needs an app password here, not your AOL password: sign in at login.aol.com/account/security, choose Generate app password, and type that code in Password below (it's used for incoming and outgoing mail)." },
 };
+/** The servers for an address's domain: Yahoo's other domains (ymail.com, rocketmail.com,
+ *  yahoo.co.uk, yahoo.ca…) are Yahoo's, aim.com is AOL's. */
+function presetFor(domain) {
+  if (SERVER_PRESETS[domain]) return SERVER_PRESETS[domain];
+  if (/^yahoo\.[a-z.]+$/.test(domain) || domain === "ymail.com" || domain === "rocketmail.com") return SERVER_PRESETS["yahoo.com"];
+  if (domain === "aim.com") return SERVER_PRESETS["aol.com"];
+  return null;
+}
 // (Outlook.com, Hotmail and Microsoft 365 addresses don't come here: they sign in with Microsoft)
 /** Where this system keeps passwords (set at start from the `platform` command). */
 let passwordStore = "this computer's password store";
@@ -4166,12 +4781,21 @@ function accountConfig() {
     smtp_username: $("a-smtp-username").value.trim(),
     smtp_auth: $("a-smtp-auth").checked,
     server_writes: $("a-writes").checked,
+    folders: protocol() === "pop3" ? "" : $("a-folders").value,
+    // (set by Troubleshoot Sending; not shown in this window, so kept as they were)
+    smtp_auth_method: accountKept.smtp_auth_method || "",
+    smtp_pop_first: !!accountKept.smtp_pop_first,
     pop_delete_after_days: $("a-pop-now").checked ? 0 : $("a-pop-never").checked || $("a-pop-days").value === "" ? null : Number($("a-pop-days").value),
     pop_skip_over_mb: $("a-pop-mb").value === "" ? null : Number($("a-pop-mb").value),
   };
 }
 
 function accountResult(text, bad) {
+  // (a refused sign-in at Yahoo or AOL is nearly always their own password typed in place of an app password)
+  const preset = presetFor($("a-address").value.trim().split("@")[1]?.toLowerCase() || "");
+  if (bad && preset?.warn && /password|sign|auth|login|refus|denied|invalid/i.test(text)) {
+    text += ` ${preset === SERVER_PRESETS["yahoo.com"] ? "Yahoo" : "AOL"} accepts only an app password from mail programs, not your account's own password: see the note above.`;
+  }
   $("a-result").textContent = text;
   $("a-result").classList.toggle("bad", !!bad);
 }
@@ -4182,7 +4806,7 @@ function guessServers() {
   const domain = address.split("@")[1]?.toLowerCase() || "";
   if (!domain) return;
   // a company's domain on Google Workspace takes Gmail's servers
-  const preset = SERVER_PRESETS[domain] || (addressHost === "google" ? SERVER_PRESETS["gmail.com"] : null);
+  const preset = presetFor(domain) || (addressHost === "google" ? SERVER_PRESETS["gmail.com"] : null);
   const incoming = preset ? preset[protocol()] : `${protocol() === "pop3" ? "pop" : "imap"}.${domain}`;
   if (!$("a-server").value.trim() || !serverTouched) {
     if (incoming) $("a-server").value = incoming;
@@ -4194,6 +4818,8 @@ function guessServers() {
   }
   if (!$("a-username").value.trim()) $("a-username").value = address;
   $("a-hint").textContent = preset?.hint || defaultHint();
+  $("a-hint").classList.toggle("keep-warn", !!preset?.warn);
+  $("a-hint").setAttribute("role", preset?.warn ? "note" : "status");
 }
 
 // POP3: "Never delete" = no days, "delete as soon as it's downloaded" = 0 days; either one sets
@@ -4223,6 +4849,7 @@ function showProtocol() {
   // (POP3 has no folders or flags to change on the server)
   $("a-writes-row").hidden = $("a-writes-gap").hidden = pop;
   for (const e of document.querySelectorAll(".a-pop")) e.hidden = !pop;
+  for (const e of document.querySelectorAll(".a-imap")) e.hidden = pop;
 }
 
 /** At each start: accounts this computer has no sign-in for yet (after a restore, as Microsoft
@@ -4259,6 +4886,8 @@ async function checkSignIns() {
   if (password) openAccount(password.address);
 }
 
+/** What Troubleshoot Sending set for the account being changed (kept by its Save). */
+const accountKept = { smtp_auth_method: "", smtp_pop_first: false };
 /** The protocol of the account being changed (null: a new account): a switch asks first. */
 let editingProtocol = null;
 
@@ -4297,6 +4926,11 @@ async function openAccount(address) {
   $("a-smtp-port").value = c.smtp_port || DEFAULT_PORTS.smtp[c.smtp_security || "starttls"];
   $("a-smtp-auth").checked = c.smtp_auth !== false;
   $("a-writes").checked = c.server_writes !== false;
+  $("a-folders").value = c.folders || "";
+  accountKept.smtp_auth_method = c.smtp_auth_method || "";
+  accountKept.smtp_pop_first = !!c.smtp_pop_first;
+  // (Troubleshoot Sending works from the saved settings and passwords: a saved account only)
+  $("a-smtp-trouble").hidden = $("a-incoming-trouble").hidden = !have;
   $("a-pop-days").value = c.pop_delete_after_days ?? "";
   $("a-pop-now").checked = c.pop_delete_after_days === 0;
   $("a-pop-never").checked = c.pop_delete_after_days == null;
@@ -4356,7 +4990,7 @@ for (const r of document.querySelectorAll('input[name="a-protocol"]')) {
     }
     const server = $("a-server").value.trim().toLowerCase();
     const domain = $("a-address").value.trim().split("@")[1]?.toLowerCase() || "";
-    const preset = SERVER_PRESETS[domain];
+    const preset = presetFor(domain);
     const otherNames = [preset?.[before], ...(before === "imap" ? ["imap", "imap4"] : ["pop", "pop3"]).map((h) => `${h}.${domain}`)];
     if (domain && otherNames.filter(Boolean).includes(server)) serverTouched = false;
     showProtocol();
@@ -4415,6 +5049,100 @@ $("a-test").addEventListener("click", async () => {
     $("a-test").disabled = false;
   }
 });
+
+// ------------------------------------------------------------------ Troubleshoot Sending:
+// `smtp_doctor` tries the usual ports (each in its other mode and with weaker encryption when
+// its usual one fails, and the name its certificate is for), user names, sign-ins, and
+// POP-before-SMTP with the saved passwords, one step at a time ("smtp-trouble"); nothing is
+// sent. What works is saved at once and used from then on. Troubleshoot Receiving shares the
+// window: `incoming_doctor` tries the incoming server's ports, encryption, user names, and saved
+// passwords, saves what works, and checks mail with it. Nothing on the server is changed.
+const smtpTrouble = { address: null, running: false, receive: false };
+const SEND_INTRO = $("smtp-intro").innerHTML;
+const RECEIVE_INTRO = "Eleonora tries the usual ways of reaching and signing in to this account's incoming server: each port (the saved one, then 993 and 143 for IMAP, or 995 and 110 for POP3), then, when a port's usual encryption fails, its other mode (SSL/TLS or STARTTLS), older encryption, and the name the server's certificate is made out to; the user names (the one saved, the full address, and the part before the @) with the passwords saved on this computer. Once signed in it counts the Inbox. <b>Nothing on the server is changed</b>. It stops after a few refused sign-ins so the server doesn't lock you out. <b>What works is saved at once</b> and mail is checked with it right away.";
+function openSmtpTrouble(receive) {
+  if (!editingImap) return;
+  smtpTrouble.address = editingImap;
+  smtpTrouble.receive = receive;
+  $("smtp-title").textContent = `Troubleshoot ${receive ? "Receiving" : "Sending"}: ${editingImap}`;
+  $("smtp-intro").innerHTML = receive ? RECEIVE_INTRO : SEND_INTRO;
+  for (const id of ["smtp-to", "smtp-to-label", "smtp-to-tip"]) $(id).hidden = receive;
+  $("smtp-steps").replaceChildren();
+  const server = receive ? $("a-server").value.trim() : $("a-smtp-server").value.trim();
+  $("smtp-summary").textContent = server
+    ? "Uses the settings saved for this account: save any changes first."
+    : `Type the ${receive ? "incoming" : "outgoing (SMTP)"} server your provider gave you and save, then try again.`;
+  $("smtp-summary").classList.remove("bad");
+  $("smtp-go").disabled = false;
+  $("smtp-box").showModal();
+  (receive ? $("smtp-go") : $("smtp-to")).focus();
+}
+$("a-smtp-trouble").addEventListener("click", () => openSmtpTrouble(false));
+$("a-incoming-trouble").addEventListener("click", () => openSmtpTrouble(true));
+$("smtp-close").addEventListener("click", () => { if (!smtpTrouble.running) $("smtp-box").close(); });
+$("smtp-box").addEventListener("cancel", (e) => { if (smtpTrouble.running) e.preventDefault(); });
+$("smtp-go").addEventListener("click", async () => {
+  smtpTrouble.running = true;
+  $("smtp-go").disabled = true;
+  $("smtp-close").disabled = true;
+  $("smtp-steps").replaceChildren();
+  $("smtp-summary").classList.remove("bad");
+  let n = 0;
+  $("smtp-summary").textContent = "Trying step 1 (each port waits up to 10 seconds for an answer)…";
+  const unlisten = await window.__TAURI__.event.listen("smtp-trouble", (e) => {
+    const s = e.payload;
+    n += 1;
+    const li = el("li", s.ok ? "ok" : "bad");
+    li.append(el("b", "", `${s.ok ? "✓" : "✗"} ${s.what}: `), document.createTextNode(s.said));
+    $("smtp-steps").append(li);
+    li.scrollIntoView({ block: "nearest" });
+    $("smtp-summary").textContent = `Step ${n} done; trying the next…`;
+  });
+  try {
+    const r = smtpTrouble.receive
+      ? await invoke("incoming_troubleshoot", { address: smtpTrouble.address })
+      : await invoke("smtp_troubleshoot", { address: smtpTrouble.address, to: $("smtp-to").value.trim() || null });
+    $("smtp-summary").textContent = `${number.format(r.steps.length)} steps. ${r.summary}`;
+    $("smtp-summary").classList.toggle("bad", !r.found);
+    if (r.saved) (smtpTrouble.receive ? incomingSaved : smtpSaved)(r.found);
+    $("smtp-close").focus();
+  } catch (err) {
+    $("smtp-summary").textContent = String(err);
+    $("smtp-summary").classList.add("bad");
+  } finally {
+    unlisten();
+    smtpTrouble.running = false;
+    $("smtp-go").disabled = false;
+    $("smtp-close").disabled = false;
+  }
+});
+// The troubleshooter saved what works: the account's window shows it too, so a Save there keeps
+// it rather than putting the old settings back.
+function smtpSaved(f) {
+  if (f.server) $("a-smtp-server").value = f.server;
+  if (f.tls_level) $("a-smtp-tls-level").value = f.tls_level;
+  $("a-smtp-security").value = f.security;
+  $("a-smtp-port").value = f.port;
+  $("a-smtp-auth").checked = !f.pop_first && !!f.user;
+  $("a-smtp-username").value = f.user && f.user.toLowerCase() !== ($("a-username").value.trim() || $("a-address").value.trim()).toLowerCase() ? f.user : "";
+  if (f.password === "incoming") $("a-smtp-password").value = "";
+  accountKept.smtp_auth_method = f.method;
+  accountKept.smtp_pop_first = f.pop_first;
+  $("a-smtp-username").disabled = $("a-smtp-password").disabled = !$("a-smtp-auth").checked;
+  showPorts();
+  accountResult(`Sending settings saved for ${smtpTrouble.address}: port ${f.port}${f.pop_first ? ", signing in to the incoming server first (POP-before-SMTP)" : `, user name “${f.user}”`}.`);
+  status(`Sending settings saved for ${smtpTrouble.address}; Eleonora sends this way from now on.`);
+}
+function incomingSaved(f) {
+  $("a-server").value = f.server;
+  $("a-tls-level").value = f.tls_level;
+  $("a-security").value = f.security;
+  $("a-port").value = f.port;
+  $("a-username").value = f.user.toLowerCase() === $("a-address").value.trim().toLowerCase() ? "" : f.user;
+  showPorts();
+  accountResult(`Incoming settings saved for ${smtpTrouble.address}: ${f.server}, port ${f.port}, user name “${f.user}”. Checking mail now.`);
+  status(`Incoming settings saved for ${smtpTrouble.address}; checking mail with them now.`);
+}
 
 $("a-save").addEventListener("click", async () => {
   await checkHost();
@@ -4585,8 +5313,13 @@ $("p-shared-check").addEventListener("click", sharedCheckNow);
 $("p-shared-find").addEventListener("input", renderShared);
 $("p-ms-signin").addEventListener("click", microsoftSignIn);
 $("prefs-open").addEventListener("click", openPrefs);
-$("p-save").addEventListener("click", savePrefs);
-$("p-cancel").addEventListener("click", () => $("prefs").close());
+$("p-save").addEventListener("click", async () => { await labelsPending(); if (!(await keepSignaturesIfChanged())) return; savePrefs(); });
+$("p-cancel").addEventListener("click", async () => { if (await signaturesMayClose()) $("prefs").close(); });
+$("prefs").addEventListener("cancel", (e) => {
+  if (!sigs.changed) return;
+  e.preventDefault();
+  signaturesMayClose().then((ok) => { if (ok) $("prefs").close(); });
+});
 
 // ------------------------------------------------------------------ new mail
 
@@ -4666,6 +5399,11 @@ async function showNewAccount(address) {
 
 async function loadAccounts(quick = false) {
   const accounts = await invoke("accounts", { counts: !quick });
+  // (Mailboxes mode with them: the sidebar draws one or the other; the Classic Eudora look offers
+  // it once, when the accounts are first known)
+  const first = !state.mailboxes;
+  await loadMailboxesMode();
+  if (first && !READER) setTimeout(offerMailboxesForClassic, 2000);
   if (quick) {
     for (const a of accounts.accounts) a.messages = state.folders.filter((f) => f.account_id === a.id).reduce((n, f) => n + f.messages, 0);
     accounts.total = accounts.accounts.reduce((n, a) => n + a.messages, 0);
@@ -4683,14 +5421,24 @@ async function showDownload() {
   try { s = await invoke("download_status"); } catch { return; }
   const box = $("download");
   if (!s || (s.state === "done" && s.age > 24 * 3600)) { box.hidden = true; showStatusWork(); return; }
-  const active = s.state === "running" || s.state === "waiting" || s.state === "watching" || s.state === "paused";
+  const active = s.state === "running" || s.state === "waiting" || s.state === "watching" || s.state === "paused" || s.state === "disk-full";
   const percent = s.total ? ` (${Math.floor((s.done / s.total) * 100)}%)` : "";
   const progress = `${number.format(s.done)} of ${number.format(s.total)}${percent}`;
   let kind, text;
-  if (active && s.age > 60 && s.alive) {
-    // running, but a long step keeps it from saying so (it holds the library's lock)
-    kind = "running";
-    text = `Still working at ${progress}: a long step (${Math.round(s.age / 60)} min so far)`;
+  if (s.state === "watching" && s.age > 60 && s.alive) {
+    // between checks, busy keeping the library up (Views, header search): still up to date
+    kind = "done";
+    text = s.line;
+  } else if (s.state === "disk-full" && s.age <= 60) {
+    // (the disk nearly full: nothing is fetched that couldn't be written; goes on by itself)
+    kind = "problem";
+    text = s.line.split(" · ")[0];
+  } else if (active && s.age > 60 && s.alive) {
+    // running, but a long step keeps it from saying so (it holds the library's lock); a check
+    // with nothing coming in stays quiet
+    kind = s.total ? "running" : "done";
+    const mins = Math.round(s.age / 60);
+    text = s.total ? `Still working at ${progress}: a long step (${mins} min so far)` : `${s.line || "Checking for new mail"} (${mins} min so far)`;
   } else if (active && s.age > 60) {
     kind = "problem";
     text = `The download stopped at ${progress}; Eleonora starts it again by itself in a moment, and it carries on from there.`;
@@ -4728,8 +5476,12 @@ async function showDownload() {
   box.className = kind;
   box.dataset.kind = kind;
   box.hidden = false;
-  box.querySelector(".dl-text").textContent = text;
-  box.title = `${s.line}\n${number.format(s.new)} new, ${number.format(s.already)} already here as other copies` +
+  // quiet while there's nothing to say: between checks, and a check that finds no new mail, show
+  // only the green dot; the details are its tooltip and Activity's. Words only while mail
+  // arrives, or when something needs a look.
+  box.querySelector(".dl-text").textContent = kind === "done" ? "" : text;
+  box.setAttribute("aria-label", text);
+  box.title = `${text}\n${s.line}\n${number.format(s.new)} new, ${number.format(s.already)} already here as other copies` +
     (s.outages ? `\nConnection lost and recovered ${s.outages} time${s.outages > 1 ? "s" : ""} so far` : "") +
     (s.offline_reason ? `\nWhy: ${s.offline_reason}` : "");
   // an alert line when it changes (lost, back, finished, stopped)
@@ -4808,8 +5560,111 @@ async function recountLazily(withAccounts = true) {
   }
 }
 
+// An account that can't be checked is never left quietly. The download records each account's
+// check (core/account_health.rs); each failed check is said here in a window of its own, all the
+// accounts failing in one, unless the user chose Ignore Until It Works for it (taken off by the
+// download once the account works again). Offline (Work Offline, or every account out of reach) is
+// only a line in the status bar.
+const healthSaid = new Map(); // address → the failed check (its time) already said
+let healthAsking = false;
+let healthOfflineSaid = false;
+state.health = { accounts: {}, ignored: [], offline: false };
+
+/** Whether the computer looks offline: Work Offline, or every account's last check couldn't reach
+ *  its server. */
+function healthOffline(h) {
+  const all = Object.values(h.accounts || {});
+  return h.offline || (all.length > 0 && all.every((x) => !x.ok && x.kind === "network"));
+}
+
+/** An account's last check, when it failed (not while offline); else null. */
+function accountFailing(address) {
+  const h = state.health;
+  const x = address && h.accounts?.[address.toLowerCase()];
+  return x && !x.ok && !healthOffline(h) ? x : null;
+}
+
+async function checkAccountHealth() {
+  if (READER || healthAsking) return;
+  let h;
+  try { h = await invoke("account_health"); } catch { return; }
+  const shape = (v) => JSON.stringify(Object.entries(v.accounts || {}).map(([a, x]) => [a, x.ok, x.since]));
+  const changed = shape(h) !== shape(state.health) || h.offline !== state.health.offline;
+  state.health = h;
+  if (changed) renderSidebar();
+  if (healthOffline(h)) {
+    if (!healthOfflineSaid) {
+      status(h.offline ? "Mail can't be checked while you're working offline (File ▸ Work Offline)." : "Mail can't be checked while this computer is offline. Eleonora checks again by itself once it's back.");
+      healthOfflineSaid = true;
+    }
+    return;
+  }
+  if (healthOfflineSaid) {
+    healthOfflineSaid = false;
+    status("Back online: checking mail again.");
+  }
+  const ignored = new Set((h.ignored || []).map((a) => a.toLowerCase()));
+  for (const [address, x] of Object.entries(h.accounts || {})) {
+    if (x.ok) healthSaid.delete(address);
+  }
+  const fresh = Object.entries(h.accounts || {}).filter(([address, x]) => !x.ok && !ignored.has(address) && healthSaid.get(address) !== x.at);
+  if (!fresh.length) return;
+  healthAsking = true;
+  try {
+    for (const [address, x] of fresh) healthSaid.set(address, x.at);
+    const why = (x) => x.kind === "sign-in"
+      ? `it couldn't sign in. The server says: ${x.error}`
+      : x.kind === "network" ? `its server couldn't be reached (${x.error}). Your connection works, so the server may be down or its name or port wrong.` : x.error;
+    const since = (x) => whenText(x.since * 1000, { weekday: "short", month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
+    const one = fresh.length === 1;
+    const text = fresh.map(([address, x]) => `${address} can't be checked for new mail, since ${since(x)}: ${why(x)}`).join("\n\n")
+      + `\n\n${one ? "Its" : "Their"} mail already here stays, but nothing new arrives${fresh.some(([, x]) => x.kind === "sign-in") ? " and nothing can be sent from it" : ""} until this is fixed. Eleonora tries again at every check and tells you each time, unless you choose Ignore Until It Works.`;
+    const answer = await ask({
+      title: one ? `Can't check ${fresh[0][0]}` : `${fresh.length} accounts can't be checked`,
+      text,
+      buttons: [
+        { label: "Ignore Until It Works", value: "ignore" },
+        { label: "OK", value: "ok" },
+        { label: one ? "Fix It" : "Fix the First", value: "fix", primary: true },
+      ],
+    });
+    if (answer === "ignore") {
+      for (const [address] of fresh) {
+        try { await invoke("account_health_ignore", { address, on: true }); } catch { /* (said again next check) */ }
+      }
+      status(`Ignoring ${one ? fresh[0][0] : `${fresh.length} accounts`} until ${one ? "it works" : "each works"} again; Eleonora tells you if it stops working after that.`);
+    } else if (answer === "fix") {
+      fixAccount(fresh[0][0], fresh[0][1]);
+    }
+  } finally {
+    healthAsking = false;
+  }
+}
+
+/** Fix It: sign in again (Microsoft, Google), else the account's settings with Troubleshoot
+ *  Receiving beside them. */
+async function fixAccount(address, x) {
+  const a = (state.accounts?.accounts || []).find((acc) => (acc.address || "").toLowerCase() === address);
+  const kind = a?.kind || "";
+  if (kind === "graph" || kind === "gmail") {
+    status(`Signing in ${address}: finish in your browser (it waits up to 5 minutes)…`);
+    try {
+      await invoke(kind === "gmail" ? "google_sign_in" : "microsoft_sign_in", { address });
+      status(`Signed in: ${address}. Checking its mail now.`);
+      invoke("check_mail").catch(() => {});
+    } catch (err) { tell("Not signed in", `${address}: ${err}`); }
+    return;
+  }
+  if (kind === "imap" || kind === "pop3") {
+    await openAccount(address);
+    status(x?.kind === "sign-in" ? "Type the password again, or choose Troubleshoot Receiving to try the usual settings." : "Check the server and port, or choose Troubleshoot Receiving to try the usual settings.");
+    return;
+  }
+  openPrefs("accounts");
+}
+
 async function refresh(force = false) {
-  if (!force) { showDownload(); showNotices(); }
+  if (!force) { showDownload(); showNotices(); checkAccountHealth(); }
   if ((refreshing && !force) || !state.folders.length) return;
   refreshing = true;
   try {
@@ -5016,7 +5871,7 @@ function needMessage() {
 }
 
 /** Shift or Ctrl held while clicking Reply or Reply to All (a toolbar button, a menu item, or
- *  the message's own button): that reply quotes the other way than Settings ▸ Mail says.
+ *  the message's own button): that reply quotes the other way than Settings ▸ Writing ▸ Replies and quoting says.
  *  Noted on the way down to the button, used once by `compose`. */
 let swapQuoting = false;
 /** Shift or Ctrl held while clicking Send Again: the message starts with no one on it, to send
@@ -5059,6 +5914,8 @@ const COMPOSE_PLACE = {
   "lookout-new": "pane",
   gmail: "dock",
   yahoo: "tab",
+  // (Apple Mail writes in a window of its own)
+  "mac-mail": "window",
 };
 
 /** Where a message is written: the look's place; in Gmail-style a reply or forward is written
@@ -5142,9 +5999,16 @@ async function openComposer(mode, messageId, ids = null, quoting = null) {
     box.style.left = `${40 + (n % 8) * 28}px`;
     box.style.top = `${30 + (n % 8) * 28}px`;
     box.style.zIndex = ++innerZ;
+    // (Classic Eudora opened its windows maximized: 7.1's "Zoom windows when opening")
+    // and over the same place as a message being read: the whole window, or beside the
+    // Mailboxes pane when that's the messages' view
+    if (windowTabs()) {
+      box.classList.add("max");
+      box.classList.toggle("beside", innerView() === "beside");
+    }
     box.addEventListener("mousedown", () => { box.style.zIndex = ++innerZ; });
     dragByHead(box);
-    $("panes").append(box);
+    innerHome().append(box);
   } else if (place === "dock") {
     $("dock").append(box);
   } else if (place === "pane") {
@@ -5207,7 +6071,7 @@ window.addEventListener("storage", (e) => { if (e.key?.endsWith("compactHeaders"
 let readerCount = 0;
 function openInnerReader(id, title) {
   const key = `r${++readerCount}`;
-  const box = el("div", "cw cw-inner cw-reader max");
+  const box = el("div", "cw cw-inner cw-reader max" + (innerView() === "beside" ? " beside" : ""));
   const head = el("div", "cw-head");
   head.append(el("span", "cw-title", title || "Message"));
   const frame = document.createElement("iframe");
@@ -5222,7 +6086,23 @@ function openInnerReader(id, title) {
     head.append(b);
   };
   button("–", "Minimize", () => box.classList.toggle("min"));
-  button("□", "Maximize / restore", () => box.classList.toggle("max"));
+  // Three views, one button that draws the one it goes to next: the whole window → the message
+  // beside the Mailboxes pane → the Mailboxes pane, list and preview (the message a title bar
+  // along the bottom) → the whole window again. Never a small window inside.
+  const side = el("button", "cw-btn cw-view");
+  const drawSide = () => {
+    const next = box.classList.contains("beside") ? ["The whole window (the Mailboxes pane off)", viewSvg("whole")] : ["Beside the Mailboxes pane (the pane on)", viewSvg("beside")];
+    side.title = side.ariaLabel = next[0];
+    side.innerHTML = next[1];
+  };
+  side.addEventListener("click", (e) => {
+    e.stopPropagation();
+    if (box.classList.contains("min")) bringForward(box);
+    else setInnerView(box.classList.contains("beside") ? "whole" : "beside");
+  });
+  new MutationObserver(drawSide).observe(box, { attributes: true, attributeFilter: ["class"] });
+  drawSide();
+  head.append(side);
   button("⇱", "Pop out: in a window of its own", () => { popOutReader(id, title); box.remove(); });
   button("×", "Close (Esc)", () => box.remove());
   box.append(head, frame);
@@ -5233,7 +6113,259 @@ function openInnerReader(id, title) {
   box.addEventListener("mousedown", () => { box.style.zIndex = ++innerZ; });
   dragByHead(box);
   $("panes").append(box);
+  measureBeside();
   frame.addEventListener("load", () => frame.contentWindow?.focus());
+}
+
+// ------------------------------------------------------------------ window tabs
+/** Every message selected, each opened inside with a tab of its own (classic Eudora opened all
+ *  the messages chosen). More than 10 asks first. */
+async function openSelectedInside() {
+  const items = await selectedItems();
+  const inside = windowTabs() || previewOff();
+  if (items.length > 10 && !(await askYesNo("Open many messages", `Open ${number.format(items.length)} messages, each in a window ${inside ? "with a tab " : ""}of its own?`, "Open them"))) return;
+  for (const it of items.slice(0, inside ? 200 : 30)) (inside ? openInnerReader : popOutReader)(it.id, it.row?.subject || it.subject);
+}
+
+/** Where a message opened inside the window goes: with window tabs, over the list and preview
+ *  only, so the mailboxes stay beside it as classic Eudora's Mailboxes window did;
+ *  else over the whole of it, as before. */
+function innerHome() {
+  return $("panes");
+}
+
+/** Window tabs, chosen per look (setting "ui:window-tabs" = {look: true/false}): on at first in
+ *  Classic Eudora and in Eleonora, never in the looks of
+ *  other programs. With them on,
+ *  a double-click or Enter opens a message maximized inside, and new messages open maximized. */
+const WINDOW_TAB_LOOKS = { "eudora-classic": true, eudora: true };
+let windowTabChoices = {};
+function windowTabs() {
+  if (READER || !(state.skin in WINDOW_TAB_LOOKS)) return false;
+  return windowTabChoices[state.skin] ?? WINDOW_TAB_LOOKS[state.skin];
+}
+invoke("setting", { key: "ui:window-tabs" }).then((v) => {
+  try { windowTabChoices = JSON.parse(v || "{}") || {}; } catch { windowTabChoices = {}; }
+  window.updateWinTabs?.();
+}).catch(() => {});
+/** Settings ▸ Look: the box shows for the looks that have window tabs, for the look chosen there. */
+function showWindowTabsChoice() {
+  const look = $("p-skin").value;
+  $("p-wintabs-row").hidden = $("p-wintabs-note").hidden = !(look in WINDOW_TAB_LOOKS);
+  $("p-wintabs").checked = windowTabChoices[look] ?? WINDOW_TAB_LOOKS[look] ?? false;
+}
+$("p-skin").addEventListener("change", showWindowTabsChoice);
+$("p-wintabs").addEventListener("change", async () => {
+  windowTabChoices[$("p-skin").value] = $("p-wintabs").checked;
+  try { await invoke("set_setting", { key: "ui:window-tabs", value: JSON.stringify(windowTabChoices) }); } catch (err) { showError("Saving window tabs", err); }
+  window.updateWinTabs?.();
+});
+
+// Classic Eudora 7.1's "MDI task bar" (ShowMDITaskbar, on at first): a tab for the mailbox and
+// one for each message open or being written inside the main window, to switch between them; a
+// Shown in the Classic Eudora look while a message is open inside the window.
+function drawWinTabs() {
+  const bar = $("win-tabs");
+  if (!bar) return;
+  const wins = innerWindows();
+  syncWindowMenu(wins);
+  const show = windowTabs() && wins.length > 0;
+  bar.hidden = !show;
+  document.body.classList.toggle("has-win-tabs", show);
+  if (!show) { bar.replaceChildren(); return; }
+  const front = frontWindow(wins);
+  const tab = (label, title, active, act, close) => {
+    const t = el("div", "wt-tab" + (active ? " active" : ""));
+    t.setAttribute("role", "tab");
+    t.setAttribute("aria-selected", String(active));
+    t.tabIndex = 0;
+    t.title = title;
+    t.append(el("span", "wt-label", label));
+    t.addEventListener("click", act);
+    t.addEventListener("keydown", (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); act(); } });
+    t.addEventListener("auxclick", (e) => { if (e.button === 1 && close) { e.preventDefault(); close(); } });
+    if (close) {
+      const x = el("button", "wt-close", "×");
+      x.type = "button";
+      x.title = "Close";
+      x.setAttribute("aria-label", `Close ${label}`);
+      x.addEventListener("click", (e) => { e.stopPropagation(); close(); });
+      t.append(x);
+    }
+    return t;
+  };
+  const mailbox = state.list?.title || "Mailbox";
+  const tabs = [tab(mailbox, "The mailbox: the message windows step aside (they stay open on their tabs)", !front, () => showMailbox(), null)];
+  for (const w of wins) {
+    const title = w.querySelector(".cw-title")?.textContent || "Message";
+    const writing = !w.classList.contains("cw-reader");
+    tabs.push(tab(title, writing ? `Writing: ${title}` : title, w === front, () => bringForward(w), () => [...w.querySelectorAll(".cw-head .cw-btn")].find((b) => b.title.startsWith("Close"))?.click()));
+  }
+  // Close All at the end of the bar: every message
+  // open for reading; messages being written stay open (they'd ask to be saved)
+  if (wins.some((w) => w.classList.contains("cw-reader"))) {
+    const all = el("button", "wt-close-all", "Close All");
+    all.type = "button";
+    all.title = "Close every message open for reading (messages you're writing stay open)";
+    all.addEventListener("click", () => windowMenu("win:close-all"));
+    tabs.push(all);
+  }
+  bar.replaceChildren(...tabs);
+}
+{
+  let queued = false;
+  const later = () => { if (!queued) { queued = true; requestAnimationFrame(() => { queued = false; drawWinTabs(); }); } };
+  new MutationObserver((records) => {
+    if (records.some((r) => r.target.id === "panes" || r.target.id === "right" || r.target.closest?.(".cw-inner") || r.target.parentElement?.closest?.(".cw-inner"))) later();
+  }).observe($("panes"), { childList: true, subtree: true, attributes: true, attributeFilter: ["class", "style"], characterData: true });
+  new MutationObserver(later).observe(document.body, { attributes: true, attributeFilter: ["class"] });
+  // (a name of its own: a function declared at the top of a script is window's property of the
+  // same name, so `window.updateWinTabs = later` once replaced the drawing itself and the tabs
+  // were never drawn)
+  window.updateWinTabs = later;
+  // Ctrl+F6 (Shift: back) goes to the next window tab, as classic Eudora's windows did; Ctrl+Tab
+  // too. A message or a window being written passes the keys on (they're its own frames).
+  // Without the tab bar (off in this look) the same keys step through the windows open inside
+  // and the mailbox. Ctrl+F4 closes the message window in front; never the main window
+  document.addEventListener("keydown", (e) => {
+    if (!(e.key === "F4" && e.ctrlKey && !e.altKey) || READER) return;
+    const front = frontWindow();
+    if (!front) return;
+    e.preventDefault();
+    [...front.querySelectorAll(".cw-head .cw-btn")].find((b) => b.title.startsWith("Close"))?.click();
+  });
+  document.addEventListener("keydown", (e) => {
+    if (!((e.key === "F6" || e.key === "Tab") && e.ctrlKey && !e.altKey) || READER) return;
+    const wins = innerWindows();
+    if (!wins.length) return;
+    e.preventDefault();
+    const order = [null, ...wins];
+    const at = order.indexOf(frontWindow(wins));
+    const next = order[(at + (e.shiftKey ? order.length - 1 : 1)) % order.length];
+    if (next) bringForward(next);
+    else showMailbox();
+  });
+}
+
+/** The pictures on a message's view button: "whole" = the message alone, "beside" = the
+ *  Mailboxes pane on the left and the message on the right, "mailbox" = the pane, the list, and
+ *  the preview (the layout button's drawing). */
+function viewSvg(view) {
+  if (view === "mailbox") return layoutSvg(3, skin().reading === "right");
+  const inner = view === "beside" ? `<path d="M6 3v10"/>` : `<path d="M4 5.6h8M4 8h8M4 10.4h5.5"/>`;
+  return `<svg viewBox="0 0 16 16" width="1.15em" height="1.15em" fill="none" stroke="currentColor" stroke-width="1.4" aria-hidden="true"><rect x="1.7" y="2.7" width="12.6" height="10.6" rx="1.4"/>${inner}</svg>`;
+}
+/** One view for every message open inside: "whole" (the whole window) or "beside" (beside the Mailboxes pane), for all
+ *  of them at that moment, never one per message.
+ *  Behind the one in front, the others are then covered the same way (a message
+ *  over the whole window had shown where the Mailboxes pane belonged). */
+// (kept for the next start)
+function innerView() {
+  try { return localStorage.getItem("innerView") === "beside" ? "beside" : "whole"; } catch { return "whole"; }
+}
+function setInnerView(view) {
+  try { localStorage.setItem("innerView", view); } catch {}
+  for (const w of document.querySelectorAll("#panes .cw-reader, #panes .cw-inner.max")) w.classList.toggle("beside", view === "beside");
+  measureBeside();
+}
+/** Where "beside the Mailboxes pane" starts (the list's left edge), for messages shown there. */
+function measureBeside() {
+  const panes = $("panes");
+  if (!panes || READER) return;
+  const at = Math.max(0, $("right").getBoundingClientRect().left - panes.getBoundingClientRect().left);
+  panes.style.setProperty("--beside-left", `${Math.round(at)}px`);
+}
+if (!READER) new ResizeObserver(measureBeside).observe($("right"));
+// (the layout button follows whether a message open inside is in front)
+if (!READER) {
+  let pending = false;
+  new MutationObserver(() => {
+    if (pending) return;
+    pending = true;
+    requestAnimationFrame(() => { pending = false; applyPreview(); });
+  }).observe($("panes"), { childList: true, subtree: true, attributes: true, attributeFilter: ["class", "style"] });
+}
+
+/** The Window menu's list of open windows (as classic Eudora's Window menu listed them): each window open inside, its title, whether it's being written, whether it's in
+ *  front. The menu bar adds the windows of their own. */
+let windowKeys = 0;
+let windowMenuSaid = "";
+function syncWindowMenu(wins = innerWindows()) {
+  if (READER) return;
+  const front = frontWindow(wins);
+  const list = wins.map((w) => {
+    if (!w.dataset.wk) w.dataset.wk = String(++windowKeys);
+    return [w.dataset.wk, w.querySelector(".cw-title")?.textContent || "Message", !w.classList.contains("cw-reader"), w === front];
+  });
+  const said = JSON.stringify(list);
+  if (said === windowMenuSaid) return;
+  windowMenuSaid = said;
+  invoke("menu_windows", { wins: list }).catch(() => {});
+}
+/** A window chosen from the Window menu's list (or More Windows…, Close All Messages). */
+async function windowMenu(id) {
+  if (id === "win:mailbox") { showMailbox(); return; }
+  if (id.startsWith("win:i:")) {
+    const w = innerWindows().find((x) => x.dataset.wk === id.slice(6));
+    if (w) bringForward(w);
+    return;
+  }
+  if (id === "win:close-all") {
+    for (const w of innerWindows().filter((x) => x.classList.contains("cw-reader"))) {
+      [...w.querySelectorAll(".cw-head .cw-btn")].find((b) => b.title.startsWith("Close"))?.click();
+    }
+    status("Closed every message open for reading (messages being written stay open).");
+    return;
+  }
+  if (id === "win:more") {
+    let wins = [];
+    try { wins = await invoke("open_windows"); } catch (err) { showError("Listing the open windows", err); return; }
+    const pick = document.createElement("select");
+    pick.size = Math.min(16, Math.max(4, wins.length));
+    pick.className = "win-more";
+    pick.setAttribute("aria-label", "Open windows");
+    for (const w of wins) {
+      const o = new Option(`${w.writing ? "Writing: " : ""}${w.title}`, w.id);
+      if (w.front) o.selected = true;
+      pick.add(o);
+    }
+    pick.addEventListener("dblclick", () => pick.closest("dialog")?.querySelector(".p-buttons .primary")?.click());
+    setTimeout(() => pick.focus(), 0);
+    const go = await ask({ title: "More Windows", text: "Every window open: choose one to bring it to the front.", content: pick, buttons: [{ label: "Show", value: true, primary: true }, { label: "Cancel", value: false }] });
+    if (go && pick.value) invoke("window_pick", { id: pick.value }).catch((err) => showError("Showing the window", err));
+  }
+}
+window.__TAURI__.webviewWindow.getCurrentWebviewWindow().listen("window-menu", (e) => windowMenu(String(e.payload)));
+
+/** The windows open inside Eleonora's window (messages, messages being written). */
+function innerWindows() {
+  return READER ? [] : [...document.querySelectorAll("#panes .cw-inner")];
+}
+/** The one in front, or null when the mailbox is (every window out of sight or minimized). */
+function frontWindow(wins = innerWindows()) {
+  return wins.filter((w) => !w.classList.contains("min") && !w.classList.contains("wt-behind"))
+    .sort((a, b) => (Number(b.style.zIndex) || 0) - (Number(a.style.zIndex) || 0))[0] || null;
+}
+/** A window inside to the front, with the keyboard. */
+function bringForward(w) {
+  w.classList.remove("min", "wt-behind");
+  if (windowTabs()) w.classList.add("max");
+  w.style.zIndex = ++innerZ;
+  w.querySelector("iframe")?.contentWindow?.focus();
+}
+/** The mailbox to the front: the windows inside step aside, still open (with window tabs out of
+ *  sight until their tab is clicked, else minimized to their title bars). */
+function showMailbox(focus = true) {
+  const wins = innerWindows().filter((w) => !w.classList.contains("min") && !w.classList.contains("wt-behind"));
+  // (minimized, a maximized one sits along the bottom edge as a title bar, side by side)
+  innerWindows().filter((w) => w.classList.contains("min")).forEach((w, i) => w.style.setProperty("--min-at", i));
+  const already = innerWindows().filter((w) => w.classList.contains("min")).length;
+  wins.forEach((w, i) => {
+    if (!windowTabs()) w.style.setProperty("--min-at", already + i);
+    w.classList.add(windowTabs() ? "wt-behind" : "min");
+  });
+  if (focus) $("list").focus();
+  return wins.length > 0;
 }
 
 /** Pop out: the message in a window of its own. */
@@ -5241,6 +6373,9 @@ async function popOutReader(id, title) {
   try { await invoke("open_reader", { id, title: title || "Message" }); } catch (err) { showError("Opening the message in its own window", err); }
 }
 
+// Gmail-style's Compose and its buttons under a message
+$("side-compose").addEventListener("click", () => ACTIONS["new"]?.());
+for (const b of document.querySelectorAll("#m-quick button")) b.addEventListener("click", () => ACTIONS[b.dataset.act]?.());
 $("m-max").addEventListener("click", () => { if (state.messageId != null) openInnerReader(state.messageId, current?.subject); });
 $("m-pop").addEventListener("click", () => { if (state.messageId != null) popOutReader(state.messageId, current?.subject); });
 
@@ -5254,6 +6389,7 @@ function activeReader() {
 const LIST_ONLY = new Set(["select-all", "sort-selected", "filter-messages", "mark-all-read", "next-message", "previous-message"]);
 window.readerAction = (act) => {
   if (act === "close") { closeThisReader(); return; }
+  if (labelCommand(act)) return;
   if (LIST_ONLY.has(act)) status("That works in the main window, on the messages selected there.");
   else ACTIONS[act]?.();
 };
@@ -5263,6 +6399,17 @@ function closeThisReader() {
   else window.__TAURI__.webviewWindow.getCurrentWebviewWindow().close();
 }
 window.closeReader = (key) => document.querySelector(`iframe[data-reader="${key}"]`)?.closest(".cw")?.remove();
+/** Esc in Eleonora's window with a maximized message open in it (the keyboard left in the main
+ *  window: the message opened by its button): that message closes, the top one first. */
+function closeTopReader() {
+  const typing = document.activeElement?.matches?.("input, textarea, select, [contenteditable]");
+  if (typing) return false;
+  const open = [...document.querySelectorAll(".cw-reader:not(.min):not(.wt-behind)")];
+  if (!open.length) return false;
+  open.sort((a, b) => (Number(b.style.zIndex) || 0) - (Number(a.style.zIndex) || 0))[0].remove();
+  $("list").focus();
+  return true;
+}
 
 /** The message being written that has the keyboard (menu commands go to it). */
 function activeComposer() {
@@ -5376,6 +6523,7 @@ async function moveSelected(to, label) {
     remember({ groups: done, what: label });
     status(`${moved ? `Moved ${number.format(sel.count)} message${sel.count > 1 ? "s" : ""}` : "Already there"}: ${label}. (Edit ▸ Undo puts ${sel.count > 1 ? "them" : "it"} back.)`);
     await afterMove();
+    if (moved) recountAfterChange();
   } catch (err) {
     showError("Moving messages", err);
   }
@@ -5394,6 +6542,7 @@ async function deleteSelected() {
     remember({ groups: done, what: "deleted" });
     status(`${sel.count > 1 ? `${number.format(sel.count)} messages` : "Moved"} to the Trash. (Edit ▸ Undo puts ${sel.count > 1 ? "them" : "it"} back.)`);
     await afterMove();
+    recountAfterChange();
   } catch (err) {
     showError("Deleting messages", err);
   }
@@ -5460,7 +6609,10 @@ function currentFolderId() {
  * like the sidebar's. Only one branch is open at a time; typing filters it (matches with the
  * folders above them). Keys: ↑ ↓ move, → opens / goes in, ← closes / goes up, Enter chooses.
  */
-function pickFolder(title, okLabel = "OK") {
+/** Chooses a mailbox. `opts` (moving a mailbox): `account` = only that account's tree, `skip` =
+ *  a folder path left out with what's inside it, `top` = the account itself can be chosen (its
+ *  top level: the target is `{ top: true }`). The Online Archive is never offered then. */
+function pickFolder(title, okLabel = "OK", opts = {}) {
   return new Promise((resolve) => {
     const dialog = $("pick");
     $("pick-title").textContent = title;
@@ -5472,14 +6624,42 @@ function pickFolder(title, okLabel = "OK") {
     const byId = new Map(state.folders.map((f) => [f.id, f]));
     const own = state.accounts.accounts.filter((a) => a.kind !== "graph-shared");
     const shared = state.accounts.accounts.filter((a) => a.kind === "graph-shared");
-    for (const a of [...own, ...shared]) {
+    // Mailboxes mode: one tree, the joined mailboxes; choosing one files into this computer's
+    // mailbox of that name (made when it's first used)
+    if (mailboxesOn() && !opts.account) {
+      const mbx = state.mailboxes.account;
+      const root = { key: "#mbx", name: "Mailboxes", iconName: "inbox", account: { shown: "Mailboxes" }, parent: null, children: [], target: null, count: 0, text: "mailboxes" };
+      nodes.set(root.key, root);
+      roots.push(root);
+      const add = (treeNode, parent) => {
+        for (const c of mailboxOrder(treeNode)) {
+          const local = c.folders.map((id) => byId.get(id)).find((f) => f && f.account_id === mbx);
+          const node = {
+            key: c.key, name: c.name, account: root.account, parent, children: [], count: c.messages, unread: c.unread,
+            target: local ? { ...local, shown: c.path } : { id: null, mailboxPath: c.path, path: c.path, shown: c.path, account_id: mbx },
+            text: `mailboxes › ${c.path}`.toLowerCase(),
+          };
+          nodes.set(node.key, node);
+          parent.children.push(node);
+          add(c, node);
+        }
+      };
+      add(mailboxesTree(), root);
+    }
+    const accounts = opts.account ? state.accounts.accounts.filter((a) => a.id === opts.account) : mailboxesOn() ? shared : [...own, ...shared];
+    const leftOut = (path) => opts.account && ((opts.skip && (path === opts.skip || path.startsWith(`${opts.skip}/`))) || path.startsWith("Online Archive"));
+    for (const a of accounts) {
       const tree = folderTree(a);
-      const root = { key: `#${a.id}`, name: a.shown, iconName: "envelope", account: a, parent: null, children: [], target: null, count: a.messages, text: a.shown.toLowerCase() };
+      const root = {
+        key: `#${a.id}`, name: opts.top ? `${a.shown} (top level)` : a.shown, iconName: "envelope", account: a, parent: null, children: [],
+        target: opts.top ? { top: true, account_id: a.id, shown: "the top level" } : null, count: a.messages, text: a.shown.toLowerCase(),
+      };
       nodes.set(root.key, root);
       roots.push(root);
       const add = (treeNode, parent) => {
         const children = [...treeNode.children.values()].sort((x, y) => x.name.localeCompare(y.name, undefined, { numeric: true, sensitivity: "base" }));
         for (const c of children) {
+          if (leftOut(c.path)) continue;
           const folders = c.folders.map((id) => byId.get(id)).filter(Boolean);
           const f = folders.find((x) => !x.path.startsWith("Online Archive/")) || folders[0] || null;
           const node = {
@@ -5499,8 +6679,10 @@ function pickFolder(title, okLabel = "OK") {
       return out;
     };
     // where it starts: the current folder, its branch open (else the current account)
-    const here = state.folders.find((f) => f.id === currentFolderId());
-    let cur = (here && nodes.get(folderKey(here))) || (here && nodes.get(`#${here.account_id}`)) || roots[0];
+    const here = opts.account ? null : state.folders.find((f) => f.id === currentFolderId());
+    // (moving a mailbox: starting at the folder it's in now)
+    const startKey = opts.account && opts.skip?.includes("/") ? `#${opts.account}/${opts.skip.slice(0, opts.skip.lastIndexOf("/"))}` : null;
+    let cur = (startKey && nodes.get(startKey)) || (here && nodes.get(folderKey(here))) || (here && nodes.get(`#${here.account_id}`)) || roots[0];
     let open = new Set();
     const openOnly = (node) => {
       open = new Set([...ancestors(node), node].filter((n) => n.children.length).map((n) => n.key));
@@ -5508,8 +6690,23 @@ function pickFolder(title, okLabel = "OK") {
     const close = (node) => {
       for (const k of [...open]) if (k === node.key || k.startsWith(`${node.key}/`)) open.delete(k);
     };
-    if (cur) openOnly(cur.parent || cur);
-    if (cur && cur.parent) open.delete(cur.key);
+    // moving a mailbox is done by hand: only the account's own folders show, nothing opens by
+    // itself, a click only chooses, the arrow opens or closes one folder without closing the
+    // others, and the list scrolls only when you move with the keys
+    const manual = !!opts.manual;
+    let scrollTo = !manual;
+    if (manual) { cur = null; open = new Set(roots.map((r) => r.key)); }
+    if (cur && !manual) openOnly(cur.parent || cur);
+    if (cur && cur.parent && !manual) open.delete(cur.key);
+    // only the tree the message is in shows at first; one row shows the other accounts, and
+    // typing searches every one
+    let home = cur;
+    while (home?.parent) home = home.parent;
+    let others = roots.length <= 1 || !home;
+    const othersRow = { key: "#others", name: `Other accounts (${roots.length - 1})`, iconName: "ellipsis", parent: null, children: [], target: null, count: 0, others: true };
+    // hovering over a folder with folders inside opens it after two seconds, as classic Eudora's
+    // Transfer menu did
+    let hoverTimer = 0;
     // what shows: the open branch, or with words typed, every match and the folders above it
     let visible = [];
     const show = () => {
@@ -5530,7 +6727,8 @@ function pickFolder(title, okLabel = "OK") {
           if (expanded) walk(n.children, depth + 1);
         }
       };
-      walk(roots, 0);
+      walk(shownSet || others ? roots : [home], 0);
+      if (!shownSet && !others) visible.push({ n: othersRow, depth: 0 });
       if (shownSet && (!cur || !shownSet.has(cur.key) || !words.every((w) => cur.text.includes(w)))) {
         cur = visible.find((v) => v.n.target && words.every((w) => v.n.text.includes(w)))?.n || visible[0]?.n || null;
       }
@@ -5543,34 +6741,57 @@ function pickFolder(title, okLabel = "OK") {
         twist.addEventListener("click", (e) => {
           e.stopPropagation();
           cur = n;
-          if (open.has(n.key)) close(n); else openOnly(n);
+          if (open.has(n.key)) close(n); else if (manual) open.add(n.key); else openOnly(n);
           show();
         });
         const count = el("span", "f-count");
         count.append(el("span", "f-total", n.count ? number.format(n.count) : ""));
         if (n.unread) count.append(el("b", "f-unread", `(${number.format(n.unread)})`));
         row.append(twist, icon(n.iconName || folderIcon(n.name, expanded && n.children.length)), el("span", "f-name", n.name), count);
+        if (n.others) {
+          row.title = "Show every account's mailboxes";
+          row.addEventListener("click", () => { others = true; cur = home; show(); });
+          return row;
+        }
         row.title = n.parent ? `${n.account.shown} › ${n.target?.shown || n.key.slice(n.key.indexOf("/") + 1)}` : accountTip(n.account);
-        // a click picks it and opens it (one branch at a time); a double-click chooses it
+        row.addEventListener("mouseenter", () => {
+          clearTimeout(hoverTimer);
+          if (manual || !n.children.length || open.has(n.key) || $("pick-filter").value) return;
+          hoverTimer = setTimeout(() => { cur = n; openOnly(n); show(); }, 2000);
+        });
+        row.addEventListener("mouseleave", () => clearTimeout(hoverTimer));
+        // a click picks it and opens it (one branch at a time; when moving a mailbox, only picks
+        // it); a double-click chooses it
         row.addEventListener("click", () => {
           cur = n;
-          if (n.children.length && !open.has(n.key)) openOnly(n);
+          if (!manual && n.children.length && !open.has(n.key)) openOnly(n);
           show();
         });
         row.addEventListener("dblclick", () => { if (n.target) done(n.target); });
         return row;
       }));
       $("pick-ok").disabled = !cur?.target;
-      $("pick-list").querySelector(".folder.on")?.scrollIntoView({ block: "nearest" });
+      if (scrollTo) $("pick-list").querySelector(".folder.on")?.scrollIntoView({ block: "nearest" });
+      scrollTo = !manual;
     };
-    const done = (folder) => {
+    const done = async (folder) => {
+      clearTimeout(hoverTimer);
       dialog.onclose = null;
       dialog.close();
+      // a joined mailbox this computer doesn't have yet: made now, under that name
+      if (folder && folder.id == null && folder.mailboxPath) {
+        try {
+          const id = await invoke("mailbox_folder", { path: folder.mailboxPath });
+          await refresh(true);
+          folder = { ...folder, id };
+        } catch (err) { showError("Making the mailbox", err); folder = null; }
+      }
       resolve(folder);
     };
     $("pick-filter").value = "";
-    $("pick-filter").oninput = show;
+    $("pick-filter").oninput = () => { scrollTo = true; show(); };
     $("pick-filter").onkeydown = (e) => {
+      if (e.key.startsWith("Arrow") || e.key === "Enter") scrollTo = true;
       const at = visible.findIndex((v) => v.n === cur);
       const typing = $("pick-filter").value !== "";
       if (e.key === "ArrowDown" || e.key === "ArrowUp") {
@@ -5579,7 +6800,7 @@ function pickFolder(title, okLabel = "OK") {
         if (next) { cur = next.n; show(); }
       } else if (e.key === "ArrowRight" && !typing && cur?.children.length) {
         e.preventDefault();
-        if (!open.has(cur.key)) openOnly(cur);
+        if (!open.has(cur.key)) { if (manual) open.add(cur.key); else openOnly(cur); }
         else cur = cur.children[0];
         show();
       } else if (e.key === "ArrowLeft" && !typing && cur) {
@@ -5587,10 +6808,13 @@ function pickFolder(title, okLabel = "OK") {
         if (open.has(cur.key)) close(cur);
         else if (cur.parent) { cur = cur.parent; }
         show();
+      } else if (e.key === "Enter" && cur?.others) {
+        e.preventDefault();
+        others = true; cur = home; show();
       } else if (e.key === "Enter" && cur) {
         e.preventDefault();
         if (cur.target) done(cur.target);
-        else if (cur.children.length) { if (open.has(cur.key)) close(cur); else openOnly(cur); show(); }
+        else if (cur.children.length) { if (open.has(cur.key)) close(cur); else if (manual) open.add(cur.key); else openOnly(cur); show(); }
       }
     };
     $("pick-ok").onclick = () => { if (cur?.target) done(cur.target); };
@@ -5617,7 +6841,9 @@ function askNewMailbox(title) {
     const dialog = $("newbox");
     $("newbox-title").textContent = title;
     const here = state.list?.folders?.length ? state.folders.find((f) => f.id === state.list.folders[0])?.account_id : null;
-    options($("newbox-account"), state.accounts.accounts.map((a) => [String(a.id), a.shown]), String(here ?? state.accounts.accounts[0]?.id ?? ""));
+    // (Mailboxes mode: a new mailbox is this computer's, for every account)
+    const start = mailboxesOn() && state.mailboxes.account ? state.mailboxes.account : here;
+    options($("newbox-account"), state.accounts.accounts.map((a) => [String(a.id), a.shown]), String(start ?? state.accounts.accounts[0]?.id ?? ""));
     $("newbox-name").value = "";
     const finish = (value) => {
       $("newbox-ok").onclick = $("newbox-cancel").onclick = $("newbox-name").onkeydown = null;
@@ -5701,10 +6927,19 @@ async function openMailbox() {
 async function showDrafts() {
   try {
     const drafts = await invoke("drafts");
+    // Replies to review: what AI agents and Draft with AI wrote, first (docs/AI.md)
+    let review = [];
+    try { review = await invoke("ai_review"); } catch { /* (none) */ }
+    const byAi = new Map(review.map((r) => [r.id, r.ai]));
+    drafts.sort((a, b) => (byAi.has(b.id) ? 1 : 0) - (byAi.has(a.id) ? 1 : 0));
     const list = $("drafts-list");
-    list.replaceChildren(...(drafts.length ? drafts.map((d) => {
+    const heading = review.length ? [el("p", "p-note", `Replies to review: ${review.length} written by AI (✨), for you to send, change, or delete. Nothing was sent.`)] : [];
+    list.replaceChildren(...heading, ...(drafts.length ? drafts.map((d) => {
       const row = el("div", "draft-row");
-      const open = el("button", "pick-row", `${d.draft.subject || "(no subject)"} · to ${d.draft.to || "nobody yet"} · ${new Date(d.saved * 1000).toLocaleString()}`);
+      const ai = byAi.get(d.id);
+      const by = ai ? `✨ ${ai.model || ai.agent} · ` : "";
+      const open = el("button", "pick-row", `${by}${d.draft.subject || "(no subject)"} · to ${d.draft.to || "nobody yet"} · ${whenText(d.saved * 1000)}`);
+      if (ai) open.title = `Written by AI: ${ai.model || "a model it didn't name"}${ai.provider ? ` (${ai.provider})` : ""}, through ${ai.agent}${ai.task ? `, for ${ai.task}` : ""}`;
       open.addEventListener("click", () => { $("drafts-box").close(); invoke("open_compose", { mode: "draft", id: d.id }); });
       const remove = el("button", "", "Delete");
       remove.addEventListener("click", async () => { await invoke("delete_draft", { id: d.id }); showDrafts(); });
@@ -5717,6 +6952,152 @@ async function showDrafts() {
   }
 }
 $("drafts-close").addEventListener("click", () => $("drafts-box").close());
+
+// ---- the AI mark above a message an AI wrote (docs/AI.md: only the user sees it, never in what's
+// sent; traced to the log)
+async function showAiMark(id) {
+  const bar = $("m-ai");
+  bar.hidden = true;
+  bar.dataset.for = String(id);
+  let mark = null;
+  try { mark = await invoke("ai_mark_message", { id }); } catch { return; }
+  if (!mark || bar.dataset.for !== String(id)) return;
+  const when = whenText(mark.created * 1000);
+  const who = `${mark.model || "a model it didn't name"}${mark.provider ? ` (${mark.provider})` : ""}`;
+  const line = el("span", "", `✨ Written by AI: ${who}, through ${mark.agent}, ${when}${mark.task ? `, for ${mark.task}` : ""}; ${mark.edited ? "you changed it before it went" : "sent as it was written"}. Only you see this.`);
+  const log = el("button", "", "Show in the Log");
+  log.addEventListener("click", async () => {
+    try {
+      const lines = await invoke("ai_mark_log", { mark: mark.id });
+      const text = lines.length
+        ? lines.map((l) => `${whenText(l.at * 1000)}  ${l.client_name || "Eleonora"}  ${l.method}${l.allowed ? "" : " (refused)"}: ${l.detail}`).join("\n")
+        : "The log has no line for it (it was written before the log kept them).";
+      await tell("What the AI did", text);
+    } catch (err) { showError("Reading the log", err); }
+  });
+  bar.replaceChildren(line, document.createTextNode(" "), log);
+  bar.hidden = false;
+}
+
+// ---- Settings ▸ AI models and agents (docs/AI.md: bring your own model; the connector)
+async function renderPrefAi() {
+  let o;
+  try { o = await invoke("ai_providers"); } catch (err) { $("p-ai-list").textContent = `Couldn't read it: ${err}`; return; }
+  const presets = o.presets || [];
+  if (!$("p-ai-preset").options.length) {
+    options($("p-ai-preset"), [["", "(type your own)"], ...presets.map((p, i) => [String(i), p.name])], "");
+    $("p-ai-preset").addEventListener("change", () => {
+      const p = presets[Number($("p-ai-preset").value)];
+      if (!p) return;
+      $("p-ai-name").value = p.name;
+      $("p-ai-kind").value = p.kind;
+      $("p-ai-url").value = p.base_url;
+      $("p-ai-model").value = p.model;
+      $("p-ai-key").focus();
+    });
+  }
+  $("p-ai-list").replaceChildren(...(o.providers.length ? o.providers.map((p, i) => {
+    const row = el("div", "p-api-client");
+    const who = el("div", "p-who");
+    // (Test's answer, or why not, said here in the row: the status bar is behind Settings)
+    const said = el("div", "p-kind p-ai-test");
+    said.setAttribute("role", "status");
+    said.setAttribute("aria-live", "polite");
+    who.append(
+      el("div", "p-address", `${p.name}${i === 0 ? " (used by Draft with AI)" : ""}`),
+      el("div", "p-kind", `${p.model || "(no model named)"} · ${p.kind === "anthropic" ? "Anthropic" : "OpenAI-compatible"} · ${p.local ? "on this computer: nothing leaves it" : "another company's computers"} · ${p.has_key ? "key kept" : p.local ? "no key needed" : "no key yet: Edit to add it"}`),
+      el("div", "p-kind", p.base_url),
+      said,
+    );
+    row.append(who);
+    const test = el("button", "f-small", "Test");
+    test.addEventListener("click", async () => {
+      test.disabled = true;
+      said.classList.remove("p-bad");
+      const started = Date.now();
+      const tick = () => { said.textContent = `Asking ${p.name}… ${Math.round((Date.now() - started) / 1000)} s`; };
+      tick();
+      const timer = setInterval(tick, 1000);
+      try {
+        const answer = await invoke("ai_provider_test", { id: p.id });
+        said.textContent = `It answered in ${((Date.now() - started) / 1000).toFixed(1)} s: “${String(answer).trim().slice(0, 200)}”`;
+      } catch (err) {
+        said.textContent = `It didn't answer: ${err}`;
+        said.classList.add("p-bad");
+      } finally {
+        clearInterval(timer);
+        test.disabled = false;
+      }
+    });
+    const edit = el("button", "f-small", "Edit");
+    edit.addEventListener("click", () => editAiProvider(p));
+    row.append(test, edit);
+    if (i > 0) {
+      const first = el("button", "f-small", "Use This One");
+      first.title = "Draft with AI uses the first in the list";
+      first.addEventListener("click", async () => {
+        try { await invoke("ai_provider_save", { provider: p, key: null, first: true }); renderPrefAi(); } catch (err) { said.textContent = `Not changed: ${err}`; said.classList.add("p-bad"); }
+      });
+      row.append(first);
+    }
+    const remove = el("button", "f-small", "Remove");
+    remove.addEventListener("click", async () => {
+      if (!(await askYesNo("Remove model", `Remove ${p.name} and its key from this computer?`, "Remove"))) return;
+      try { await invoke("ai_provider_remove", { id: p.id }); renderPrefAi(); } catch (err) { said.textContent = `Not removed: ${err}`; said.classList.add("p-bad"); }
+    });
+    row.append(remove);
+    return row;
+  }) : [el("p", "p-note", "No model yet: choose one under Start from, add its key, and Add Model.")]));
+  // what an AI app's MCP settings need to start the connector
+  invoke("cli_path").then((cli) => {
+    $("p-ai-connector").textContent = JSON.stringify({ mcpServers: { eleonora: { command: cli, args: ["mcp"] } } }, null, 2);
+  }).catch(() => { $("p-ai-connector").textContent = JSON.stringify({ mcpServers: { eleonora: { command: "eleonora-cli", args: ["mcp"] } } }, null, 2); });
+}
+// Edit: the form below the list takes the model's values (its key box empty: left empty, the key
+// kept stays), and Save Changes keeps them under the same model
+let aiEditing = null;
+function editAiProvider(p) {
+  aiEditing = p;
+  $("p-ai-preset").value = "";
+  $("p-ai-name").value = p.name;
+  $("p-ai-kind").value = p.kind;
+  $("p-ai-url").value = p.base_url;
+  $("p-ai-model").value = p.model;
+  $("p-ai-key").value = "";
+  $("p-ai-key").placeholder = p.has_key ? "(kept: leave empty to keep it, or paste a new one)" : p.local ? "(none needed on this computer)" : "Paste its key";
+  $("p-ai-save").textContent = "Save Changes";
+  $("p-ai-cancel").hidden = false;
+  $("p-ai-said").textContent = `Changing ${p.name}.`;
+  $(p.has_key || p.local ? "p-ai-name" : "p-ai-key").focus();
+}
+function stopEditingAi() {
+  aiEditing = null;
+  for (const id of ["p-ai-name", "p-ai-url", "p-ai-model", "p-ai-key"]) $(id).value = "";
+  $("p-ai-key").placeholder = "(none for a model on this computer)";
+  $("p-ai-preset").value = "";
+  $("p-ai-save").textContent = "Add Model";
+  $("p-ai-cancel").hidden = true;
+}
+$("p-ai-cancel").addEventListener("click", () => { stopEditingAi(); $("p-ai-said").textContent = ""; });
+$("p-ai-save").addEventListener("click", async () => {
+  const editing = aiEditing;
+  const provider = { id: editing?.id || "", name: $("p-ai-name").value, kind: $("p-ai-kind").value, base_url: $("p-ai-url").value, model: $("p-ai-model").value };
+  const said = $("p-ai-said");
+  said.classList.remove("p-bad");
+  try {
+    // (kept in its place in the list when changed; a new one goes last)
+    await invoke("ai_provider_save", { provider, key: $("p-ai-key").value || null, first: false });
+    stopEditingAi();
+    said.textContent = editing ? `${provider.name} changed. Test checks it answers.` : `${provider.name} added. Test checks it answers.`;
+    renderPrefAi();
+  } catch (err) {
+    said.textContent = `${editing ? "Not changed" : "Not added"}: ${err}`;
+    said.classList.add("p-bad");
+  }
+});
+$("p-ai-copy").addEventListener("click", async () => {
+  try { await navigator.clipboard.writeText($("p-ai-connector").textContent); status("Copied: paste it into the AI app's MCP settings."); } catch (err) { showError("Copying", err); }
+});
 
 function viewSource() {
   if (!current) return;
@@ -5885,11 +7266,11 @@ function renderEditor() {
       text(a.with, "Reply text, or a classic stationery file", (v) => { a.with = v; }, "At most one reply a day to the same sender; never to automatic, bulk or list mail");
     } else if (a.do === "speak") {
       // classic Eudora's Speak: who it's from and / or its subject, with the speech chosen in
-      // Settings ▸ General ▸ Speech
+      // Settings ▸ Accessibility and sound ▸ Read aloud and voices
       choose([["both", "who it's from and its subject"], ["who", "who it's from"], ["subject", "its subject"]], a.who && a.subject ? "both" : a.who ? "who" : "subject", (v) => { a.who = v !== "subject"; a.subject = v !== "who"; });
     } else if (a.do === "sound") {
       const b = el("button", "f-folder", a.file ? a.file.split(/[\\/]/).pop() : "The new-mail sound");
-      b.title = a.file || "The sound chosen in Settings ▸ General ▸ New mail sound; click for a sound file of your own";
+      b.title = a.file || "The sound chosen in Settings ▸ Accessibility and sound ▸ New mail sound; click for a sound file of your own";
       b.addEventListener("click", async () => {
         let chosen;
         try { chosen = await invoke("pick_paths", { what: "file", title: "A sound for this rule", kind: "sound" }); } catch { /* (canceled) */ }
@@ -5919,7 +7300,24 @@ function saveEditor() {
   r.all = $("f-all").value === "1";
 }
 
+/** Try / Run name the mailbox they act on: the one open in the main window; none open = off, saying
+ *  why. */
+function labelRuleButtons() {
+  const list = state.list;
+  const folder = list?.kind === "folder" ? (state.folders || []).find((f) => f.id === list.folders[0]) : null;
+  const name = folder ? `${shownPath(folder.path)}${(state.accounts?.accounts || []).length > 1 ? ` (${folder.account})` : ""}` : "";
+  for (const [id, verb] of [["f-try", "Try"], ["f-run", "Run"]]) {
+    const b = $(id);
+    b.textContent = folder ? `${verb} on ${name}` : `${verb} on a Mailbox`;
+    b.disabled = !folder;
+    b.title = folder
+      ? `${verb === "Try" ? "Shows what the rules would do to" : "Runs the rules on"} the mailbox open in the main window: ${name}. To use another, open it in the main window first.`
+      : "Open a mailbox in the main window first: these run the rules on the mailbox that's open there.";
+  }
+}
+
 async function openFilters(newRule) {
+  labelRuleButtons();
   try {
     filters.rules = await invoke("rules_get");
   } catch (err) {
@@ -6071,6 +7469,9 @@ async function saveFilters() {
   }
 }
 
+// (another mailbox opened meanwhile: the names follow it)
+$("filters").addEventListener("pointerenter", labelRuleButtons);
+$("filters").addEventListener("focusin", labelRuleButtons);
 $("f-try").addEventListener("click", async () => {
   if (!(await saveFilters())) return;
   const r = await runRules(true);
@@ -6137,6 +7538,7 @@ function toggleMailboxes() {
   const hide = !document.body.classList.contains("no-mailboxes");
   document.body.classList.toggle("no-mailboxes", hide);
   store.set("hideMailboxes", hide);
+  syncMenuChecks();
   if (hide) {
     status("Mailboxes hidden: Tools ▸ Mailboxes shows them again.");
     return;
@@ -6236,13 +7638,16 @@ function followJob(prefix, done) {
     $(`${prefix}-bar`).max = j.total || 1;
     $(`${prefix}-bar`).value = j.total ? j.done : 0;
     if (!j.total) $(`${prefix}-bar`).removeAttribute("value");
-    $(`${prefix}-line`).textContent = j.running ? j.line : j.result;
+    // (an import's line in two: this mailbox, then all of them)
+    $(`${prefix}-line`).textContent = j.running ? (j.line || "").replace(" · all mailboxes: ", "\nAll mailboxes: ") : j.result;
     $(`${prefix}-line`).classList.toggle("bk-failed", !!j.failed);
     $(`${prefix}-stop`).hidden = !j.running;
     $(`${prefix}-go`).disabled = j.running;
     if (!j.running) {
       clearInterval(timer);
-      status(j.result);
+      $(`${prefix}-bar`).max = 1;
+      $(`${prefix}-bar`).value = j.failed ? 0 : 1;
+      status((j.result || "").split("\n")[0]);
       done?.(j);
     }
   }, 500);
@@ -6490,7 +7895,7 @@ async function openStats(fresh = false) {
   const years = s.oldest && s.newest ? ` from ${new Date(s.oldest * 1000).getFullYear()} to ${new Date(s.newest * 1000).getFullYear()}` : "";
   const parts = [el("p", "", `${n(s.messages)} messages${years}, each counted once.`)];
   parts.push(el("h3", "", "Received and sent"), table(["", "Received", "Sent"], s.periods.map((p) => [p.label, n(p.received), n(p.sent)])));
-  parts.push(el("h3", "", "Busiest days ever"), bars(s.busiest_days.map(([d, c]) => [new Date(d + "T12:00:00").toLocaleDateString([], { year: "numeric", month: "short", day: "numeric", weekday: "short" }), c])));
+  parts.push(el("h3", "", "Busiest days ever"), bars(s.busiest_days.map(([d, c]) => [dateText(d + "T12:00:00", { year: "numeric", month: "short", day: "numeric", weekday: "short" }), c])));
   parts.push(el("h3", "", "Last 12 months by weekday"), bars(["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"].map((d, i) => [d, s.weekdays[i] || 0])));
   if (s.sorted) {
     parts.push(el("h3", "", `Kinds of mail (the ${n(s.sorted)} message${s.sorted === 1 ? "" : "s"} the spam filter has sorted)`),
@@ -6508,7 +7913,7 @@ async function openStats(fresh = false) {
     ["Search index", gb(st.search_index)],
     ["Header search", gb(st.header_index)],
   ]));
-  if (s.counted) parts.unshift(el("p", "p-note", `Counted ${new Date(s.counted * 1000).toLocaleString([], { dateStyle: "medium", timeStyle: "short" })} (Eleonora counts again in the background every hour).`));
+  if (s.counted) parts.unshift(el("p", "p-note", `Counted ${whenText(s.counted * 1000, { dateStyle: "medium", timeStyle: "short" })} (Eleonora counts again in the background every hour).`));
   $("stats-recount").disabled = false;
   $("stats-body").replaceChildren(...parts);
 }
@@ -6542,7 +7947,7 @@ async function openAbout() {
   if (!$("about-box").open) $("about-box").showModal();
   // version and build date, from the program itself, so it always shows
   invoke("app_version").then((v) => {
-    const built = v.built ? new Date(v.built * 1000).toLocaleString(undefined, { dateStyle: "long", timeStyle: "short" }) : "";
+    const built = v.built ? whenText(v.built * 1000, { dateStyle: "long", timeStyle: "short" }) : "";
     $("about-version").textContent = `Version ${v.version}${built ? `, built ${built}` : ""}`;
     showWhatsNew(v.version);
   }).catch((err) => { $("about-version").textContent = `Version unknown (${err})`; });
@@ -6570,6 +7975,17 @@ $("stats-recount").addEventListener("click", () => openStats(true));
 
 // ------------------------------------------------------------------ the Out mailbox
 
+/** Mailbox ▸ Out (Ctrl+0): in Mailboxes mode the Mailboxes tree's Out (the mail sent, with what
+ *  waits above it), else the list of what waits to be sent. */
+async function openOut() {
+  if (!mailboxesOn()) return openOutbox();
+  await warnUnsent();
+  state.open.add("#mbx");
+  renderSidebar();
+  if (state.views.has(OUT_KEY)) return openView(OUT_KEY);
+  status("Nothing has been sent or is waiting to be sent yet.");
+}
+
 async function openOutbox() {
   await renderOutbox();
   if (!$("out-box").open) $("out-box").showModal();
@@ -6578,31 +7994,62 @@ async function openOutbox() {
 async function renderOutbox() {
   let list;
   try { list = await invoke("outbox_list"); } catch (err) { showError("Reading the Out mailbox", err); return; }
-  const when = (t) => t ? new Date(t * 1000).toLocaleString([], { weekday: "short", month: "short", day: "numeric", hour: "numeric", minute: "2-digit" }) : "with Send Queued Messages";
-  $("out-list").replaceChildren(...(list.length ? list.map((q) => {
-    const row = el("div", "out-row");
-    const what = el("div", "out-what");
-    what.append(el("div", "p-address", q.subject || "(no subject)"), el("div", "p-kind", `To ${q.to} · from ${q.from}`));
-    const state = q.state === "sending"
-      ? "Being sent (or cut short: check Sent before sending it again)"
-      : q.state === "failed" ? `Not sent yet (${q.last_error || "error"}); tried again soon` : when(q.send_at);
-    const edit = el("button", "f-small", "Change");
-    edit.title = "Back to a draft, to change it (then Send or Send Later again)";
-    edit.addEventListener("click", async () => {
-      try {
-        const id = await invoke("outbox_unqueue", { id: q.id });
-        invoke("open_compose", { mode: "draft", id });
-        renderOutbox();
-      } catch (err) { showError("Changing the message", err); }
-    });
-    const now = el("button", "f-small", "Send now");
-    now.addEventListener("click", async () => {
-      if (q.state === "sending" && !(await askYesNo("May have been sent already", "This one may have gone already (its sending was cut short). Send it again?", "Send it again", "Don't send"))) return;
-      try { await invoke("outbox_reschedule", { id: q.id, sendAt: Math.floor(Date.now() / 1000) - 1 }); sendQueued(); } catch (err) { showError("Sending", err); }
-    });
-    row.append(what, el("span", "p-kind", state), now, edit);
+  if (list.map((q) => `${q.id}:${q.state}`).join(",") !== (state.outbox || []).map((q) => `${q.id}:${q.state}`).join(",")) {
+    state.outbox = list;
+    renderSidebar();
+  }
+  $("out-list").replaceChildren(...(list.length ? list.map((q) => outboxRow(q, renderOutbox)) : [el("p", "p-note", "Nothing waiting.")]));
+  renderOutWaiting();
+}
+
+/** One message waiting in Out: what, to whom, when (or why it hasn't gone), Send now, Change.
+ *  `after`: redraws what shows it. */
+function outboxRow(q, after) {
+  const when = (t) => t ? whenText(t * 1000, { weekday: "short", month: "short", day: "numeric", hour: "numeric", minute: "2-digit" }) : "with Send Queued Messages";
+  const row = el("div", `out-row${q.state === "failed" ? " out-row-failed" : ""}`);
+  const what = el("div", "out-what");
+  what.append(el("div", "p-address", q.subject || "(no subject)"), el("div", "p-kind", `To ${q.to} · from ${q.from}`));
+  const state = q.state === "sending"
+    ? "Being sent (or cut short: check Sent before sending it again)"
+    : q.state === "failed" ? `Not sent yet (${q.last_error || "error"}); tried again soon` : when(q.send_at);
+  const edit = el("button", "f-small", "Change");
+  edit.title = "Back to a draft, to change it (then Send or Send Later again)";
+  edit.addEventListener("click", async () => {
+    try {
+      const id = await invoke("outbox_unqueue", { id: q.id });
+      invoke("open_compose", { mode: "draft", id });
+      after();
+    } catch (err) { showError("Changing the message", err); }
+  });
+  const now = el("button", "f-small", "Send now");
+  now.addEventListener("click", async () => {
+    if (q.state === "sending" && !(await askYesNo("May have been sent already", "This one may have gone already (its sending was cut short). Send it again?", "Send it again", "Don't send"))) return;
+    try { await invoke("outbox_reschedule", { id: q.id, sendAt: Math.floor(Date.now() / 1000) - 1 }); sendQueued(); } catch (err) { showError("Sending", err); }
+  });
+  row.append(what, el("span", "p-kind", state), now, edit);
+  return row;
+}
+
+/** Mailboxes mode's Out: the messages waiting to be sent, each marked Q (queued) or ! (not sent), above
+ *  the mail sent. */
+function renderOutWaiting() {
+  const band = $("out-waiting");
+  const waiting = state.outbox || [];
+  const show = mailboxesOn() && state.list?.key === OUT_KEY && waiting.length > 0;
+  band.hidden = !show;
+  if (!show) { band.replaceChildren(); return; }
+  const head = el("div", "out-waiting-head");
+  const send = el("button", "f-small", "Send Queued Messages");
+  send.title = "Send every message waiting here now (Ctrl+T)";
+  send.addEventListener("click", sendQueued);
+  head.append(el("span", null, `Waiting to be sent: ${waiting.length}`), send);
+  band.replaceChildren(head, ...waiting.map((q) => {
+    const row = outboxRow(q, () => warnUnsent());
+    const mark = el("span", "out-mark", q.state === "failed" ? "!" : "Q");
+    mark.title = q.state === "failed" ? "Not sent: the server or the network refused it" : "Queued: waiting to be sent";
+    row.prepend(mark);
     return row;
-  }) : [el("p", "p-note", "Nothing waiting.")]));
+  }));
 }
 
 async function sendQueued() {
@@ -6624,8 +8071,67 @@ window.__TAURI__.webviewWindow.getCurrentWebviewWindow().listen("link-clicked", 
 
 window.__TAURI__.webviewWindow.getCurrentWebviewWindow().listen("outbox", (e) => {
   status(e.payload.join(" · "));
+  syncShownFlags(); // (a reply or forward just sent marks its original)
   if ($("out-box").open) renderOutbox();
+  warnUnsent();
 });
+
+// A message that couldn't be sent is never left quietly in Out: each failure is said in a
+// window of its own, whoever tried to send it (this window, or the download while the window
+// was closed). One the server or the message itself refused comes back as a draft, open to be
+// corrected; one held up by the network (it goes by itself once the connection is back) asks
+// first, once per message and reason. The Out mailbox shows in the sidebar while anything waits
+// in it.
+const warnedSends = new Set();
+let warningSends = false;
+function sendWillRetry(error) {
+  return /^network|offline|timed out|\b(429|503|504)\b|throttl|try again later/i.test(error || "");
+}
+async function warnUnsent() {
+  if (READER || warningSends) return;
+  let list;
+  try { list = await invoke("outbox_list"); } catch { return; }
+  const shape = (l) => l.map((q) => `${q.id}:${q.state}`).join(",");
+  if (shape(list) !== shape(state.outbox || [])) {
+    state.outbox = list;
+    renderSidebar();
+    renderOutWaiting();
+  }
+  const failed = list.filter((q) => q.state === "failed" && !warnedSends.has(`${q.id}:${q.last_error}`));
+  if (!failed.length) return;
+  warningSends = true;
+  try {
+    for (const q of failed) {
+      warnedSends.add(`${q.id}:${q.last_error}`);
+      const what = `“${q.subject || "(no subject)"}” to ${q.to}`;
+      let fix;
+      if (sendWillRetry(q.last_error)) {
+        fix = await askYesNo("A message is waiting to be sent",
+          `${what} couldn't be sent yet: ${q.last_error}.\n\nIt's in the Out mailbox and goes by itself once the connection is back. Change it instead?`,
+          "Change It", "Keep Trying");
+      } else {
+        await tell("A message wasn't sent",
+          `${what} couldn't be sent: ${q.last_error || "an error"}.\n\nIt opens again now so you can correct it and Send it again.`,
+          "Correct It");
+        fix = true;
+      }
+      if (fix) {
+        try {
+          const id = await invoke("outbox_unqueue", { id: q.id });
+          invoke("open_compose", { mode: "draft", id });
+        } catch (err) { showError("Changing the message", err); }
+      }
+    }
+  } finally {
+    warningSends = false;
+    try { state.outbox = await invoke("outbox_list"); renderSidebar(); } catch {}
+    if ($("out-box").open) renderOutbox();
+  }
+}
+if (!READER) {
+  setTimeout(warnUnsent, 8000);
+  setInterval(warnUnsent, 120000);
+}
 
 function openOldAttachments() {
   $("oa-progress").hidden = true;
@@ -6666,7 +8172,7 @@ async function lookAtBackup() {
   try {
     const d = await invoke("restore_describe", { path: $("rs-file").value });
     const s = d.sizes;
-    $("rs-about").textContent = `Made ${new Date(d.created * 1000).toLocaleString()}: ${gbText(s.messages + s.database + s.indexes + s.other)} in ${d.parts} file${d.parts > 1 ? "s" : ""}`
+    $("rs-about").textContent = `Made ${whenText(d.created * 1000)}: ${gbText(s.messages + s.database + s.indexes + s.other)} in ${d.parts} file${d.parts > 1 ? "s" : ""}`
       + `${d.encrypted ? ", with a password" : ", no password"}${d.passwords ? ", passwords included" : ""}${d.indexes ? ", search indexes included" : " (the search index is built after restoring)"}.`;
     return d;
   } catch (err) {
@@ -6716,7 +8222,7 @@ $("rs-go").addEventListener("click", async () => {
     } else if (there.kind === "library") {
       replace = await askYesNo(
         "Replace the library there?",
-        `${dest} already holds an Eleonora library (${gbText(there.bytes)}, ${there.items.toLocaleString()} files and folders). Restoring deletes everything in that folder first, then puts the backup there. This can't be undone.`,
+        `${dest} already holds an Eleonora library (${gbText(there.bytes)}, ${numberFormat().format(there.items)} files and folders). Restoring deletes everything in that folder first, then puts the backup there. This can't be undone.`,
         "Delete it and restore",
       );
       if (!replace) return;
@@ -6789,21 +8295,45 @@ function buildClassicToolbar() {
   }
 }
 
-state.uiMode = { classic: false, ctrl_r_all: false, ctrl_j_junk: false, menus: "eudora" };
+state.uiMode = { classic: false, ctrl_r_all: false, ctrl_j_junk: false, ctrl1_opens_always: false, menus: "eudora" };
 
 /** The mode follows the look (Classic Eudora = Classic): the menu bar, the toolbar and the
  *  wording change with it. */
 async function applyMode() {
   const classic = !!skin().classic;
-  buildClassicToolbar();
   // whose menus the menu bar has: Outlook's for the Lookout looks, Thunderbird's, Gmail's, Yahoo's
-  const menus = state.skin.startsWith("lookout") ? "outlook" : ["thunderbird", "gmail", "yahoo"].includes(state.skin) ? state.skin : "eudora";
+  const menus = state.skin.startsWith("lookout") ? "outlook" : ["thunderbird", "gmail", "yahoo", "mac-mail"].includes(state.skin) ? state.skin : "eudora";
   state.uiMode = { ...state.uiMode, classic, menus };
   try { await invoke("ui_mode_set", { mode: state.uiMode }); } catch { /* the menu stays as it was */ }
+  toolbarForLook();
+}
+
+/** The toolbar and the right-click menu in the look's words (a message window too: it has the
+ *  toolbar, but the menu bar is the main window's). */
+function toolbarForLook() {
+  const classic = !!skin().classic;
+  buildClassicToolbar();
+  // labels in the look's own word (Categorize, Tag, Label as, Label)
+  const words = labelWords();
+  const rowItem = rowMenu?.querySelector('[data-act="label-menu"]');
+  if (rowItem) rowItem.textContent = `${words.verb} ▸`;
+  for (const b of document.querySelectorAll('#toolbar [data-act="label-menu"]')) {
+    b.title = `${words.verb}: give the selected messages a label, or take one off`;
+    const text = b.querySelector(".label");
+    if (text) text.textContent = words.verb;
+  }
   // the wording that differs: Junk (Classic) / Spam (Modern)
   const spam = rowMenu?.querySelector('[data-act="mark-spam"]'), notSpam = rowMenu?.querySelector('[data-act="mark-not-spam"]');
   if (spam) spam.textContent = classic ? "Junk" : "Spam";
   if (notSpam) notSpam.textContent = classic ? "Not Junk" : "Not Spam";
+  applyToolbarOrder();
+  // a message window's Spam button, in the look's own word
+  const junkWord = { gmail: "Report spam", yahoo: "Spam", eudora: "Spam" }[state.skin] || "Junk";
+  for (const b of document.querySelectorAll('#toolbar [data-act="mark-spam"]')) {
+    const text = b.querySelector(".label");
+    if (text) text.textContent = junkWord;
+    b.title = `${junkWord}: to the Spam mailbox, and this sender's mail from now on`;
+  }
 }
 
 async function loadMode() {
@@ -6832,6 +8362,185 @@ function stepMessage(by) {
   if (!list) return;
   const next = Math.min(listCount(list) - 1, Math.max(0, (state.selected < 0 ? -1 : state.selected) + by));
   select(next, true, "only");
+}
+
+// ------------------------------------------------------------------ classic's Alt+arrows In a
+// message, Alt+Left / Alt+Up opens the previous message of the list and Alt+Right / Alt+Down the
+// next, as classic Eudora's message windows did ("AltArrows", on by default; msgframe.cpp
+// PreTranslateMessage). The list in the main window moves with it. In the main window itself they
+// step through the list, as Previous / Next Message do.
+
+/** The message `by` rows from message `id` in the open list (its page read when it isn't yet). */
+async function neighborMessage(id, by) {
+  const list = state.list;
+  if (!list) return null;
+  let at = -1;
+  for (const [i, r] of list.rows) if (r?.id === id) { at = i; break; }
+  if (at < 0) return null;
+  const to = at + by;
+  if (to < 0 || to >= listCount(list)) return null;
+  if (!list.rows.get(to)) {
+    try { await loadPage(Math.floor(to / PAGE)); } catch { return null; }
+  }
+  const row = list.rows.get(to);
+  return row ? { index: to, row } : null;
+}
+
+/** A message window asked for the message before or after its own (main window). */
+async function readerStep(target, id, by) {
+  const n = await neighborMessage(id, by);
+  if (!n) {
+    status(by < 0 ? "That's the first message of the list." : "That's the last message of the list.");
+    return null;
+  }
+  select(n.index, true, "only");
+  if (typeof target === "string") {
+    // a message window inside Eleonora: shown in it, its title too
+    const frame = document.querySelector(`iframe[data-reader="${target}"]`);
+    frame?.contentWindow?.showReaderMessage?.(n.row.id);
+    const title = frame?.closest(".cw")?.querySelector(".cw-title");
+    if (title) title.textContent = n.row.subject || "(no subject)";
+  }
+  return n.row;
+}
+window.readerStep = readerStep;
+
+/** In a message window: shows another message (Alt+arrows). */
+window.showReaderMessage = (id) => {
+  showMessage(id);
+};
+
+document.addEventListener("keydown", (e) => {
+  if (!e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
+  const by = { ArrowLeft: -1, ArrowUp: -1, ArrowRight: 1, ArrowDown: 1 }[e.key];
+  if (!by) return;
+  if (e.target.closest?.("input, textarea, select, [contenteditable], dialog")) return;
+  e.preventDefault();
+  if (!READER) { stepMessage(by); return; }
+  if (state.messageId == null) return;
+  if (READER_FRAME) { window.parent.readerStep?.(READER_FRAME, state.messageId, by); return; }
+  // a message window of its own: the main window knows the list
+  const label = window.__TAURI__.webviewWindow.getCurrentWebviewWindow().label;
+  window.__TAURI__.event.emit("reader-step", { label, id: state.messageId, by }).catch(() => {});
+});
+if (!READER) {
+  // a message window of its own asked: the message to show goes back to it
+  window.__TAURI__.event.listen("reader-step", async (e) => {
+    const { label, id, by } = e.payload || {};
+    const row = await readerStep(null, id, by);
+    if (row) window.__TAURI__.event.emit("reader-show", { label, id: row.id, subject: row.subject || "" }).catch(() => {});
+  });
+} else if (!READER_FRAME) {
+  window.__TAURI__.event.listen("reader-show", (e) => {
+    const me = window.__TAURI__.webviewWindow.getCurrentWebviewWindow();
+    if (e.payload?.label !== me.label) return;
+    showMessage(e.payload.id);
+    me.setTitle(e.payload.subject || "Message").catch(() => {});
+  });
+}
+
+// ------------------------------------------------------------------ classic's Alt-click
+// Alt-click on a message gathers every message with the same value in the column clicked (the
+// same subject, sender, date…) next to it, in the list's order, and selects them; Shift+Alt-click
+// only selects them where they are (classic 7.1's SameItemSelect, "AltClickMoveSummary" on by
+// default). The gathered order lasts until the list is sorted again or its mail changes, as
+// classic's did; eleonora_core::gather works it out.
+
+/** The columns Alt-click gathers by (the list's column → what's compared). */
+const GATHER_KEYS = new Set(["subject", "from", "to", "cc", "date", "added", "size", "attachments", "status", "priority", "label", "list"]);
+
+/** The column under the pointer in a row; looks with no columns gather by subject. */
+function columnAt(e) {
+  const cell = e.target.closest?.(".cell");
+  const m = cell?.className.match(/\bc-([\w-]+)/);
+  if (m) return m[1];
+  return skin().stacked || skin().line ? "subject" : null;
+}
+
+/** A subject as matched: no "Re:" / "Fwd:", spaces evened, any case (as the core). */
+function gatherSubject(s) {
+  let t = String(s || "").trim();
+  for (;;) {
+    const m = t.match(/^(re|fw|fwd|aw|wg|sv|tr)\s?:\s*/i);
+    if (!m) break;
+    t = t.slice(m[0].length);
+  }
+  return t.replace(/\s+/g, " ").toLowerCase();
+}
+
+/** Search results (all here): gathered in the window. */
+function gatherRowsHere(list, index, key, selectOnly) {
+  const day = (t) => new Date(t * 1000).toDateString();
+  const value = {
+    subject: (r) => gatherSubject(r.subject), from: (r) => String(r.from || "").trim().toLowerCase(), to: (r) => String(r.to || "").trim().toLowerCase(),
+    cc: (r) => String(r.cc || "").trim().toLowerCase(), date: (r) => day(r.date), added: (r) => day(r.added), size: (r) => Math.floor((r.size || 0) / 1024),
+    attachments: (r) => r.attachments, status: (r) => r.flags & 15, priority: (r) => (r.flags >> 8) & 7, list: (r) => String(r.list_id || ""),
+    label: (r) => (r.labels || []).map((l) => l.name ?? l).sort().join(","),
+  }[key];
+  const rows = [...list.rows.values()];
+  const want = value(rows[index]);
+  const same = (r) => value(r) === want;
+  const matched = rows.map((r, i) => (same(r) ? i : -1)).filter((i) => i >= 0);
+  if (selectOnly) return { matched };
+  const order = [...rows.slice(0, index).filter((r) => !same(r)), ...rows.filter(same), ...rows.slice(index + 1).filter((r) => !same(r))];
+  const first = rows.slice(0, index).filter((r) => !same(r)).length;
+  list.rows = new Map(order.map((r, i) => [i, r]));
+  return { matched, first, count: matched.length, anchor: first + matched.indexOf(index) };
+}
+
+async function gatherAt(index, column, selectOnly) {
+  const list = state.list;
+  const row = list?.rows.get(index);
+  if (!list || !row || !column) return;
+  const key = column === "who" ? sortKeyOf("who") : column === "attach" ? "attachments" : column;
+  if (!GATHER_KEYS.has(key)) {
+    status(`Alt-click gathers messages by their subject, sender, recipients, date, size, status, priority, label, or mailing list, not by ${columnTitle(column)}.`);
+    return;
+  }
+  const what = { subject: "the same subject", from: "the same sender", to: "the same recipient", cc: "the same Cc", date: "the same date", added: "the same day added", size: "the same size", attachments: "as many attachments", status: "the same status", priority: "the same priority", label: "the same labels", list: "the same mailing list" }[key];
+  let g;
+  try {
+    if (list.kind === "search") {
+      g = gatherRowsHere(list, index, key, selectOnly);
+    } else {
+      if (list.total > 50_000) status(`Gathering the messages with ${what} among ${number.format(list.total)}…`);
+      const sort = listSort();
+      g = await invoke("gather_list", {
+        ...listArgs(list), sort: sort.custom ? sort.key : null, ascending: sort.custom ? sort.asc : null,
+        total: list.total, anchor: row.id, key, utcOffset: -new Date().getTimezoneOffset() * 60, selectOnly,
+      });
+      if (state.list !== list) return;
+    }
+  } catch (err) { showError("Gathering the messages", err); return; }
+  if (selectOnly) {
+    state.allSel = false;
+    state.sel = new Set(g.matched);
+    state.anchor = index;
+    state.selected = index;
+    showSelection();
+    window.announce?.(`${g.matched.length} messages with ${what} selected`);
+    status(`${number.format(g.matched.length)} messages with ${what} selected where they are.`);
+    return;
+  }
+  if (list.kind !== "search") {
+    list.gather = { key: g.key, total: list.total };
+    list.rows = new Map();
+    list.stale = null;
+    list.pending = new Set();
+    list.cached = false;
+  }
+  clearRows();
+  state.allSel = false;
+  state.sel = new Set(Array.from({ length: g.count }, (_, i) => g.first + i));
+  state.anchor = g.first;
+  state.selected = g.anchor;
+  // the message clicked stays where it was on screen
+  const box = $("list");
+  box.scrollTop = Math.max(0, g.anchor * rowHeight - (index * rowHeight - box.scrollTop));
+  renderList(true);
+  showSelection();
+  window.announce?.(`${g.count} messages with ${what} gathered together and selected`);
+  status(`${number.format(g.count)} message${g.count === 1 ? "" : "s"} with ${what} gathered together and selected (Shift+Alt-click selects them without moving them; sorting the list puts them back).`);
 }
 
 /** F7, classic's "Blah Blah Blah": every header of the message shown, and back. */
@@ -6925,7 +8634,7 @@ for (const b of document.querySelectorAll("[data-browse]")) {
 
 // ------------------------------------------------------------------ address suggestions
 
-/** Settings ▸ General ▸ Address completion ▸ Edit the List. */
+/** Settings ▸ Writing ▸ Address completion ▸ Edit the List. */
 const completionList = { timer: 0 };
 
 async function openCompletionList() {
@@ -6956,7 +8665,7 @@ async function renderCompletionList() {
       try { await invoke("completion_set", { address: p.address, name: name.value }); status(`${p.address} is suggested as “${name.value || p.address}”.`); }
       catch (err) { showError("Changing the name", err); }
     });
-    const when = p.last ? new Date(p.last * 1000).toLocaleDateString() : "";
+    const when = p.last ? dateText(p.last * 1000) : "";
     const remove = el("button", "", "×");
     remove.title = `Don't suggest ${p.address} again`;
     remove.setAttribute("aria-label", `Don't suggest ${p.address} again`);
@@ -7008,26 +8717,135 @@ function openClassicSettings(path = "") {
   classicSettings.read = null;
   $("cs-found").hidden = true;
   $("cs-progress").hidden = true;
+  $("cs-done").hidden = true;
   $("cs-go").disabled = true;
   $("cs-note").textContent = "";
   if (path) $("cs-path").value = path;
   $("classic-settings-box").showModal();
+  // an import already running (the window closed and opened again): its progress, and Import
+  // stays off until it ends
+  invoke("job_state").then((j) => { if (j?.running && j.kind === "import") { csRunning = true; $("cs-go").disabled = true; followJob("cs", () => { csRunning = false; }); } }).catch(() => {});
   if (path) return readClassicSettings();
   $("cs-path").focus();
 }
+let csRunning = false;
 
 function csMailCount() {
-  const ticks = [...$("cs-mailboxes").querySelectorAll("input[type=checkbox]")];
+  const ticks = [...$("cs-mailboxes").querySelectorAll("input.cs-mbx")];
   const on = ticks.filter((t) => t.checked);
   const bytes = on.reduce((n, t) => n + Number(t.dataset.bytes || 0), 0);
-  $("cs-mail-count").textContent = `${on.length} of ${ticks.length} mailboxes, ${bigSize(bytes)}`;
+  // a first guess at the time, from the size chosen: measured on a very fast
+  // computer, the whole import (mail, classic's marks, attachments, search) ran at about 13 MB
+  // a second; an older computer or a spinning hard disk can take several times as long. While
+  // it runs, the window says the time left from the pace measured on this computer.
+  const secs = bytes / 13e6;
+  const guess = !bytes ? "" : secs < 60 ? "under a minute" : secs < 3600 ? `about ${Math.round(secs / 60)} minute${Math.round(secs / 60) === 1 ? "" : "s"}` : `about ${(secs / 3600).toFixed(1)} hours`;
+  $("cs-mail-count").textContent = `${on.length} of ${ticks.length} mailboxes, ${bigSize(bytes)}${guess ? `: ${guess} on a very fast computer, several times as long on an older one or with a spinning hard disk` : ""}`;
   $("cs-mail").checked = on.length > 0;
+  csTreeTicks();
+  // (All and None do nothing when everything, or nothing, is ticked already: shown off then)
+  $("cs-all").disabled = on.length === ticks.length;
+  $("cs-none").disabled = on.length === 0;
+}
+
+/** Each branch's tick: on when every mailbox under it is, partly when some are. */
+function csTreeTicks() {
+  for (const t of $("cs-mailboxes").querySelectorAll("input.cs-fol")) {
+    const under = [...t.closest(".cs-node").querySelectorAll(":scope > .cs-kids input.cs-mbx")];
+    const on = under.filter((u) => u.checked).length;
+    t.checked = on > 0 && on === under.length;
+    t.indeterminate = on > 0 && on < under.length;
+  }
+}
+
+/** Opens or closes one branch of the mailbox tree. */
+function csTwist(open, kids, show) {
+  kids.hidden = !show;
+  open.textContent = show ? "\u25BE" : "\u25B8";
+  open.setAttribute("aria-expanded", String(show));
+}
+
+/** The mailboxes as a tree by classic's folders: a
+ *  branch's tick ticks or unticks everything under it; branches open and close (top level open). */
+function csMailboxTree(mailboxes) {
+  const root = { kids: new Map(), boxes: [] };
+  for (const m of mailboxes) {
+    const parts = (m.shown || "Inbox").split("/");
+    let node = root;
+    for (const part of parts.slice(0, -1)) {
+      if (!node.kids.has(part)) node.kids.set(part, { kids: new Map(), boxes: [] });
+      node = node.kids.get(part);
+    }
+    node.boxes.push({ ...m, name: parts[parts.length - 1] });
+  }
+  const total = (node) => {
+    let n = node.boxes.length, bytes = node.boxes.reduce((b, m) => b + Number(m.bytes || 0), 0);
+    for (const k of node.kids.values()) { const [a, b] = total(k); n += a; bytes += b; }
+    return [n, bytes];
+  };
+  const byName = (a, b) => a.localeCompare(b, undefined, { sensitivity: "base", numeric: true });
+  const draw = (node, into, depth) => {
+    for (const name of [...node.kids.keys()].sort(byName)) {
+      const kid = node.kids.get(name);
+      const [n, bytes] = total(kid);
+      const branch = el("div", "cs-node");
+      branch.setAttribute("role", "treeitem");
+      const row = el("div", "cs-row");
+      const open = el("button", "cs-twisty");
+      open.type = "button";
+      open.setAttribute("aria-label", `Show the mailboxes in ${name}`);
+      const kids = el("div", "cs-kids");
+      kids.setAttribute("role", "group");
+      csTwist(open, kids, false);
+      open.addEventListener("click", () => csTwist(open, kids, kids.hidden));
+      const label = el("label", "cs-label");
+      const tick = el("input", "cs-fol");
+      tick.type = "checkbox";
+      tick.addEventListener("change", () => {
+        for (const t of kids.querySelectorAll("input.cs-mbx")) t.checked = tick.checked;
+        csMailCount();
+      });
+      label.append(tick, ` ${name}`, el("span", "p-note", ` ${number.format(n)} ${n === 1 ? "mailbox" : "mailboxes"}, ${bigSize(bytes)}`));
+      row.append(open, label);
+      branch.append(row, kids);
+      into.append(branch);
+      draw(kid, kids, depth + 1);
+    }
+    for (const m of node.boxes.sort((a, b) => byName(a.name, b.name))) {
+      const row = el("div", "cs-row cs-leaf");
+      row.setAttribute("role", "treeitem");
+      const label = el("label", "cs-label");
+      const tick = el("input", "cs-mbx");
+      tick.type = "checkbox";
+      tick.checked = true;
+      tick.dataset.folder = m.folder;
+      tick.dataset.bytes = m.bytes;
+      tick.addEventListener("change", csMailCount);
+      label.append(tick, ` ${m.name}`, el("span", "p-note", ` ${bigSize(m.bytes)}${m.toc ? "" : " \u00B7 no .toc file"}`));
+      row.append(label);
+      into.append(row);
+    }
+  };
+  const boxes = $("cs-mailboxes");
+  boxes.replaceChildren();
+  boxes.setAttribute("role", "tree");
+  draw(root, boxes, 0);
 }
 
 async function readClassicSettings() {
   const path = $("cs-path").value.trim();
   if (!path) { $("cs-note").textContent = "Choose classic Eudora's folder first."; return; }
-  const done = working($("cs-note"), "Reading classic Eudora's folder…");
+  // each step as it goes, with the seconds so far
+  let step = "Reading classic Eudora's folder";
+  const started = Date.now();
+  const show = () => {
+    const secs = Math.round((Date.now() - started) / 1000);
+    $("cs-note").textContent = `${step}…${secs >= 2 ? ` (${secs} s)` : ""}`;
+  };
+  show();
+  const tick = setInterval(show, 1000);
+  const unlisten = await window.__TAURI__.event.listen("classic-read", (e) => { step = String(e.payload); show(); }).catch(() => null);
+  const done = () => { clearInterval(tick); unlisten?.(); };
   let s;
   try {
     s = await invoke("classic_settings_read", { path });
@@ -7039,20 +8857,8 @@ async function readClassicSettings() {
   done();
   classicSettings.read = s;
   // mail: every mailbox, ticked
-  const boxes = $("cs-mailboxes");
-  boxes.replaceChildren();
-  for (const m of s.mailboxes) {
-    const label = el("label", "p-row");
-    const tick = el("input");
-    tick.type = "checkbox";
-    tick.checked = true;
-    tick.dataset.folder = m.folder;
-    tick.dataset.bytes = m.bytes;
-    tick.addEventListener("change", csMailCount);
-    label.append(tick, ` ${m.shown}`, el("span", "p-note", ` ${bigSize(m.bytes)}${m.folder && m.folder !== m.shown ? ` (${m.folder})` : ""}`));
-    boxes.append(label);
-  }
-  if (!s.mailboxes.length) boxes.append(el("p", "p-note", "No mailboxes in this folder."));
+  csMailboxTree(s.mailboxes);
+  if (!s.mailboxes.length) $("cs-mailboxes").append(el("p", "p-note", "No mailboxes in this folder."));
   $("cs-mail-title").textContent = `Mail (${s.mailboxes.length} mailboxes)`;
   csMailCount();
   $("cs-mail").disabled = !s.mailboxes.length;
@@ -7100,6 +8906,18 @@ async function readClassicSettings() {
   $("cs-nicks-title").textContent = `Nicknames (${number.format(s.nicknames)})`;
   $("cs-nicks").checked = s.nicknames > 0;
   $("cs-nicks").disabled = s.nicknames === 0;
+  // which account gets the mail
+  $("cs-note").textContent = "Listing your accounts…";
+  const here = (await invoke("accounts", { counts: false }).catch(() => null))?.accounts || [];
+  const ownAccounts = here.filter((a) => ["graph", "gmail", "imap", "pop3", "eudora", "mailboxes"].includes(a.kind));
+  const personas = s.personalities.filter((p) => !ownAccounts.some((a) => (a.address || "").toLowerCase() === p.address.toLowerCase()));
+  options($("cs-mail-into"), [
+    ["personality", `the main personality's account${s.owner ? ` (${s.owner})` : ""}: In becomes its Inbox`],
+    ...personas.filter((p) => p.address !== s.owner).map((p) => [`address:${p.address}`, `the personality ${p.persona}: ${p.address} (added by this import)`]),
+    ...ownAccounts.map((a) => [`account:${a.id}`, `${a.label || a.address || a.name} (already in Eleonora${a.kind_name ? `, ${a.kind_name}` : ""})`]),
+    ["own", "an account of its own, named as in classic Eudora"],
+  ], "personality");
+  $("cs-note").textContent = "Listing your address books…";
   const { targets } = await contactTargets();
   options($("cs-nicks-into"), [["", "the main personality (on this computer)"],
     ...targets.map((t) => [String(t.account), `${t.address} (${t.service})`])], "");
@@ -7110,6 +8928,20 @@ async function readClassicSettings() {
   $("cs-labels-label").textContent = s.labels.length ? `Label names and colors (${s.labels.map((l) => l.name).join(", ")})` : "Label names and colors (classic's own seven)";
   $("cs-labels").checked = s.labels.length > 0;
   $("cs-labels").disabled = !s.labels.length;
+  const ownWords = s.dictionary + s.dictionary_pairs;
+  $("cs-dictionary-label").textContent = ownWords
+    ? `Spelling dictionary (${number.format(s.dictionary)} words you added${s.dictionary_pairs ? ` and ${number.format(s.dictionary_pairs)} Always change pairs` : ""})`
+    : "Spelling dictionary (nothing of your own in classic's dictionary)";
+  $("cs-dictionary").checked = ownWords > 0;
+  $("cs-dictionary").disabled = !ownWords;
+  $("cs-typos-label").textContent = s.typos ? `Classic's typo list as Always change pairs (${number.format(s.typos)}: “teh” → “the”)` : "Classic's typo list (not in this folder)";
+  $("cs-typos").checked = false;
+  $("cs-typos").disabled = !s.typos;
+  // the look and feel the person had chosen in classic (eudora.ini): offered, ticked
+  const own = classicLookWords(s.look || {});
+  $("cs-like-own-row").hidden = !own.length;
+  $("cs-like-own-list").textContent = own.join("; ");
+  $("cs-like-own").checked = own.length > 0 && $("cs-like").checked;
   // what's missing or can't be read: said here, and those parts are simply left out
   const left = [...s.missing];
   if (s.stationery) left.push(`${number.format(s.stationery)} stationery files aren't brought in (Eleonora has no stationery; a filter that replies with one still reads it from classic's folder).`);
@@ -7122,7 +8954,7 @@ async function readClassicSettings() {
     leftBox.append(ul);
   }
   $("cs-found").hidden = false;
-  $("cs-go").disabled = false;
+  $("cs-go").disabled = csRunning;
   $("cs-note").textContent = `Found ${s.mailboxes.length} mailboxes, ${s.personalities.length} ${s.personalities.length === 1 ? "personality" : "personalities"}, ${number.format(s.filters)} filters, and ${number.format(s.nicknames)} nicknames. Untick anything you don't want, then Import.`;
 }
 
@@ -7130,22 +8962,30 @@ $("p-classic-settings").addEventListener("click", () => openClassicSettings());
 $("im-classic-settings").addEventListener("click", (e) => { e.preventDefault(); const p = $("im-paths").value.split("|")[0].trim(); $("import-box").close(); openClassicSettings(p); });
 $("cs-read").addEventListener("click", () => readClassicSettings());
 $("cs-path").addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); readClassicSettings(); } });
-$("cs-all").addEventListener("click", () => { for (const t of $("cs-mailboxes").querySelectorAll("input")) t.checked = true; csMailCount(); });
-$("cs-none").addEventListener("click", () => { for (const t of $("cs-mailboxes").querySelectorAll("input")) t.checked = false; csMailCount(); });
+$("cs-open-all").addEventListener("click", () => { for (const b of $("cs-mailboxes").querySelectorAll(".cs-twisty")) csTwist(b, b.closest(".cs-node").querySelector(":scope > .cs-kids"), true); });
+$("cs-close-all").addEventListener("click", () => { for (const b of $("cs-mailboxes").querySelectorAll(".cs-twisty")) csTwist(b, b.closest(".cs-node").querySelector(":scope > .cs-kids"), false); });
+$("cs-all").addEventListener("click", () => { for (const t of $("cs-mailboxes").querySelectorAll("input.cs-mbx")) t.checked = true; csMailCount(); });
+$("cs-none").addEventListener("click", () => { for (const t of $("cs-mailboxes").querySelectorAll("input.cs-mbx")) t.checked = false; csMailCount(); });
 $("cs-mail").addEventListener("change", () => {
-  for (const t of $("cs-mailboxes").querySelectorAll("input")) t.checked = $("cs-mail").checked;
+  for (const t of $("cs-mailboxes").querySelectorAll("input.cs-mbx")) t.checked = $("cs-mail").checked;
   csMailCount();
 });
 $("cs-cancel").addEventListener("click", () => $("classic-settings-box").close());
+$("cs-save-log").addEventListener("click", async () => {
+  let chosen;
+  try { chosen = await invoke("pick_paths", { what: "folder", title: "Save the import log in", kind: null }); } catch (err) { showError("Choosing", err); return; }
+  if (!chosen?.length) return;
+  try { $("cs-log-note").textContent = `Saved as ${await invoke("import_log_save", { folder: chosen[0] })}`; } catch (err) { showError("Saving the log", err); }
+});
 $("cs-stop").addEventListener("click", () => invoke("job_cancel"));
 $("cs-go").addEventListener("click", async () => {
   const s = classicSettings.read;
-  if (!s) return;
+  if (!s || csRunning) return;
   const accounts = [...$("cs-accounts").querySelectorAll("input[type=checkbox]:checked:not(:disabled)")].map((t) => ({
     address: t.dataset.address,
     password: $("cs-accounts").querySelector(`input[data-password="${CSS.escape(t.dataset.address)}"]`)?.value || null,
   }));
-  const ticks = [...$("cs-mailboxes").querySelectorAll("input[type=checkbox]")];
+  const ticks = [...$("cs-mailboxes").querySelectorAll("input.cs-mbx")];
   const chosen = ticks.filter((t) => t.checked).map((t) => t.dataset.folder);
   const into = $("cs-nicks-into").value;
   const choice = {
@@ -7161,28 +9001,41 @@ $("cs-go").addEventListener("click", async () => {
     nicknames_into: into ? Number(into) : null,
     mail: chosen.length > 0,
     mailboxes: chosen.length === ticks.length ? null : chosen,
-    mail_into_personality: $("cs-mail-into").value === "personality",
+    mail_into_personality: $("cs-mail-into").value !== "own",
+    mail_into_account: $("cs-mail-into").value.startsWith("account:") ? Number($("cs-mail-into").value.slice(8)) : null,
+    mail_into_address: $("cs-mail-into").value.startsWith("address:") ? $("cs-mail-into").value.slice(8) : null,
     marks: $("cs-marks").checked,
     attachments: $("cs-attach").checked,
     signatures: $("cs-sigs").checked,
     labels: $("cs-labels").checked,
+    dictionary: $("cs-dictionary").checked || $("cs-typos").checked,
+    typos: $("cs-typos").checked,
   };
-  if (choice.replace_rules && choice.filters && !(await askYesNo("Replace your rules?", "The rules already in Eleonora are replaced by classic Eudora's filters.", "Replace Them", "Cancel"))) return;
+  $("cs-go").disabled = true;
+  if (choice.replace_rules && choice.filters && !(await askYesNo("Replace your rules?", "The rules already in Eleonora are replaced by classic Eudora's filters.", "Replace Them", "Cancel"))) { $("cs-go").disabled = false; return; }
   $("cs-note").textContent = "";
   await workLikeClassic();
   try {
+    $("cs-go").disabled = true;
+    csRunning = true;
+    $("cs-done").hidden = true;
     await invoke("classic_import", { path: $("cs-path").value.trim(), choice });
     followJob("cs", async (j) => {
+      csRunning = false;
+      csShowDone(j);
+      // finished: Import stays off, so the same mail isn't imported twice by a second click;
+      // reading a folder again, or opening the window again, turns it back on
+      if (!j.failed) $("cs-go").disabled = true;
       if (!j.failed && /The mail waits for your answer/.test(j.result || "")) {
         const merge = await ask({
           title: "That address has an account already",
-          text: `${(j.result || "").replace(/^.*The mail waits for your answer: /, "")}\n\nAdd classic Eudora's mail to it, or keep it as an account of its own?`,
+          text: `${(j.result || "").replace(/^[\s\S]*The mail waits for your answer: /, "")}\n\nAdd classic Eudora's mail to it, or keep it as an account of its own?`,
           buttons: [{ label: "Keep It Apart", value: false }, { label: "Add to It", value: true, primary: true }],
         });
         if (merge != null) {
           // only the mail (and its marks and attachments) again: the settings are done
           const mailOnly = { ...choice, accounts: [], filters: false, nicknames: false, signatures: false, labels: false, check_every: false, merge_account: merge };
-          try { await invoke("classic_import", { path: $("cs-path").value.trim(), choice: mailOnly }); followJob("cs", () => refresh(true)); } catch (err) { showError("Importing", err); }
+          try { await invoke("classic_import", { path: $("cs-path").value.trim(), choice: mailOnly }); followJob("cs", (k) => { if (!k.failed) $("cs-go").disabled = true; refresh(true); }); } catch (err) { showError("Importing", err); }
         }
       }
       if (j.failed) {
@@ -7193,7 +9046,7 @@ $("cs-go").addEventListener("click", async () => {
             buttons: [{ label: "Keep It Apart", value: false }, { label: "Add to It", value: true, primary: true }],
           });
           if (merge != null) {
-            try { await invoke("classic_import", { path: $("cs-path").value.trim(), choice: { ...choice, accounts: [], merge_account: merge } }); followJob("cs", () => refresh(true)); } catch (err) { showError("Importing", err); }
+            try { await invoke("classic_import", { path: $("cs-path").value.trim(), choice: { ...choice, accounts: [], merge_account: merge } }); followJob("cs", (k) => { if (!k.failed) $("cs-go").disabled = true; refresh(true); }); } catch (err) { showError("Importing", err); }
           }
         }
         return;
@@ -7202,10 +9055,35 @@ $("cs-go").addEventListener("click", async () => {
       await refresh(true);
       await loadAccounts(true);
       renderSidebar();
+      // and again shortly: the mailboxes showed only later, after Done
+      for (const ms of [3000, 15000]) setTimeout(async () => { await refresh(true); await loadAccounts(true); renderSidebar(); }, ms);
       if ($("prefs").open) openPrefs();
     });
-  } catch (err) { showError("Importing", err); }
+  } catch (err) { csRunning = false; $("cs-go").disabled = false; showError("Importing", err); }
 });
+
+/** A finished import: "Done" in large letters where the bar was, then the report, a line each
+ *  (what came in, with counts and the time; then what needs a look), as written in its log. */
+function csShowDone(j) {
+  if (j.failed || !j.result) return;
+  $("cs-progress").hidden = true;
+  const report = $("cs-report");
+  report.replaceChildren();
+  let list = null;
+  for (const line of j.result.split("\n")) {
+    if (line.startsWith("\u2022 ")) {
+      if (!list) { list = el("ul"); report.append(list); }
+      list.append(el("li", "", line.slice(2)));
+    } else {
+      list = null;
+      const look = line === "Needs a look:";
+      report.append(el(look ? "h4" : "p", look ? "cs-look" : "", line));
+    }
+  }
+  $("cs-log-note").textContent = "";
+  $("cs-done").hidden = false;
+  $("cs-done-title").focus();
+}
 
 /** After mail from a classic Eudora folder came in: the rest of it (its personalities, filters,
  *  nicknames, signatures, labels) is offered, in the Import from Classic Eudora window. */
@@ -7225,7 +9103,7 @@ async function offerClassicSettings(paths) {
   $("import-box").close();
   await openClassicSettings(folder);
   // (the mail just came in)
-  for (const t of $("cs-mailboxes").querySelectorAll("input")) t.checked = false;
+  for (const t of $("cs-mailboxes").querySelectorAll("input.cs-mbx")) t.checked = false;
   csMailCount();
   $("cs-attach").checked = false;
 }
@@ -7235,6 +9113,14 @@ async function offerClassicSettings(paths) {
 async function workLikeClassic() {
   if (!$("cs-like").checked) return;
   const done = [];
+  // one set of mailboxes (Mailboxes mode): chosen here, so the Classic look doesn't ask about
+  // it again
+  if (state.mailboxes && $("cs-like-mailboxes").checked !== !!state.mailboxes.mode.on) {
+    await setMailboxesMode($("cs-like-mailboxes").checked);
+  } else if (state.mailboxes && !state.mailboxes.mode.asked) {
+    try { await invoke("mailboxes_mode_set", { on: $("cs-like-mailboxes").checked }); await loadMailboxesMode(); } catch { /* (asked later instead) */ }
+  }
+  if ($("cs-like-mailboxes").checked) done.push("one set of mailboxes");
   if ($("cs-like-look").checked) {
     setSkin("eudora-classic");
     done.push("the Classic Eudora look and keys");
@@ -7255,12 +9141,64 @@ async function workLikeClassic() {
       done.push(embedded ? "attachments as files in Attach, pictures in Embedded" : "attachments as files in Attach");
     } catch (err) { showError("Keeping attachments as files", err); }
   }
+  if ($("cs-like-pictures").checked) {
+    pictures.everyMessage = true;
+    try { await savePictureSettings(); done.push("pictures from the web in every message"); } catch (err) { showError("Showing pictures in every message", err); }
+  }
+  if ($("cs-like-own").checked && !$("cs-like-own-row").hidden) {
+    try { done.push(...(await takeClassicLook(classicSettings.read?.look || {}))); } catch (err) { showError("Taking on classic Eudora's display settings", err); }
+  }
   if (done.length) status(`Working like classic Eudora: ${done.join(", ")}.`);
 }
-for (const id of ["cs-like-look", "cs-like-quote", "cs-like-attach"]) {
-  $(id).addEventListener("change", () => { $("cs-like").checked = ["cs-like-look", "cs-like-quote", "cs-like-attach"].some((x) => $(x).checked); });
+
+/** Classic Eudora's own display settings (its eudora.ini's look and feel), in words. */
+function classicLookWords(look) {
+  const words = [];
+  if (look.preview_pane != null) words.push(look.preview_pane ? "the preview pane shown" : "no preview pane");
+  if (look.window_tabs != null) words.push(look.window_tabs ? "window tabs" : "no window tabs");
+  if (look.ctrl_r_all) words.push("Ctrl+R replies to all");
+  if (look.ctrl_j_junk) words.push("Ctrl+J marks Junk");
+  if (look.message_font || look.message_font_points) {
+    words.push(`messages written in ${[look.message_font, look.message_font_points ? `${look.message_font_points} points` : ""].filter(Boolean).join(", ")}`);
+  }
+  return words;
 }
-$("cs-like").addEventListener("change", () => { for (const id of ["cs-like-look", "cs-like-quote", "cs-like-attach", "cs-like-embedded"]) $(id).checked = $("cs-like").checked; syncEmbeddedChoice(); });
+
+/** Takes on classic's display settings. */
+async function takeClassicLook(look) {
+  const done = [];
+  if (look.preview_pane != null) {
+    store.set("previewOff", !look.preview_pane);
+    applyPreview();
+    done.push(look.preview_pane ? "the preview pane" : "no preview pane");
+  }
+  if (look.window_tabs != null) {
+    windowTabChoices["eudora-classic"] = look.window_tabs;
+    await invoke("set_setting", { key: "ui:window-tabs", value: JSON.stringify(windowTabChoices) });
+    window.updateWinTabs?.();
+    done.push(look.window_tabs ? "window tabs" : "no window tabs");
+  }
+  if (look.ctrl_r_all != null || look.ctrl_j_junk != null) {
+    state.uiMode = { ...state.uiMode, ctrl_r_all: !!look.ctrl_r_all, ctrl_j_junk: !!look.ctrl_j_junk };
+    await applyMode();
+    done.push("classic's key choices");
+  }
+  if (look.message_font || look.message_font_points) {
+    const known = MAIL_FONTS.find(([name]) => name.toLowerCase() === String(look.message_font || "").toLowerCase());
+    const d = {};
+    if (look.message_font) d.family = known ? known[1] : `'${look.message_font.replace(/'/g, "")}', Arial, sans-serif`;
+    if (look.message_font_points) d.size = look.message_font_points;
+    await invoke("set_setting", { key: "compose-font", value: JSON.stringify(d) });
+    window.__TAURI__.event.emit("compose-font", d).catch(() => {});
+    done.push("classic's message font");
+  }
+  return done;
+}
+const CS_LIKE = ["cs-like-look", "cs-like-mailboxes", "cs-like-quote", "cs-like-attach", "cs-like-pictures"];
+for (const id of CS_LIKE) {
+  $(id).addEventListener("change", () => { $("cs-like").checked = CS_LIKE.some((x) => $(x).checked); });
+}
+$("cs-like").addEventListener("change", () => { for (const id of [...CS_LIKE, "cs-like-embedded", "cs-like-own"]) $(id).checked = $("cs-like").checked; syncEmbeddedChoice(); });
 // (the Embedded folder only means something with attachments kept as files)
 function syncEmbeddedChoice() { $("cs-like-embedded").disabled = !$("cs-like-attach").checked; }
 $("cs-like-attach").addEventListener("change", syncEmbeddedChoice);
@@ -7377,7 +9315,7 @@ $("ec-go").addEventListener("click", async () => {
   } catch (err) { showError("Exporting to classic Eudora", err); }
 });
 
-/** Settings ▸ Library ▸ Keep a classic Eudora copy current: how it's set. */
+/** Settings ▸ Data Files ▸ Import and export: how it's set. */
 async function showClassicMirror() {
   try {
     const v = await invoke("classic_mirror");
@@ -7428,12 +9366,107 @@ async function fillSpellLanguages(select) {
   select.value = others.includes(chosen) ? chosen : "";
   select.disabled = false;
 }
+/** Settings ▸ Writing ▸ Spelling ▸ Your Dictionary: the words added and those always ignored, one
+ *  a line, to change, add, or remove, and classic Eudora's dictionary to bring in. */
+$("p-spell-words").addEventListener("click", async () => {
+  let lists;
+  try { lists = await invoke("spell_words"); } catch (err) { showError("Reading your dictionary", err); return; }
+  const box = el("div", "spell-words");
+  const area = (id, label, words, note) => {
+    // (a section each: its name above, the list filling its width, what it takes below)
+    const part = el("div", `sw-part ${id}`);
+    const l = el("label", "sw-label", label);
+    l.htmlFor = id;
+    const t = el("textarea");
+    t.id = id;
+    t.rows = 9;
+    t.spellcheck = false;
+    t.value = words.join("\n");
+    t.setAttribute("aria-describedby", `${id}-note`);
+    const n = el("p", "p-note", note);
+    n.id = `${id}-note`;
+    part.append(l, t, n);
+    return [part];
+  };
+  box.append(
+    ...area("sw-words", `Words in your dictionary (${number.format(lists.words.length)})`, lists.words, "One a line, spelled as it's right: “Eleonora” is also right as “ELEONORA”, but “eleonora” is still flagged."),
+    ...area("sw-ignored", `Words always ignored (${number.format(lists.ignored.length)})`, lists.ignored, "One a line: never flagged, in any capitals."),
+    ...area("sw-changes", `Always change (${number.format(lists.changes.length)})`, lists.changes.map(([from, to]) => `${from} → ${to}`), "One a line, the wrong word, an arrow (→, ->, or a colon), then what it becomes: “teh → the”. Check Spelling changes these by itself, and so does typing when Fix spelling as you type is on. Capitals follow the word typed: “Teh” becomes “The”."),
+  );
+  const classic = el("button", "sw-classic", "Bring In Classic Eudora's Dictionary…");
+  classic.type = "button";
+  classic.addEventListener("click", async () => {
+    const chosen = await invoke("pick_paths", { what: "folder", title: "Classic Eudora's folder (the one with eudora.ini and uignore.tlx)", kind: null }).catch((err) => { showError("Choosing a folder", err); return null; });
+    const folder = chosen?.[0];
+    if (!folder) return;
+    try {
+      const typos = await ask({
+        title: "Classic Eudora's typo list too?",
+        text: "Classic Eudora came with a list of about 350 common typos and their fixes (“teh” → “the”, “adn” → “and”). Add them to your Always change list too?",
+        buttons: [{ label: "Cancel", value: null }, { label: "Only My Own", value: "own" }, { label: "Add the Typos Too", value: "typos", primary: true }],
+      });
+      if (!typos) return;
+      const r = await invoke("spell_import_classic", { folder, typos: typos === "typos" });
+      if (!r.files.length && !r.typos) { tell("No dictionary there", "There's no uignore.tlx (classic Eudora's own dictionary) in that folder. It's in classic Eudora's mail folder, beside eudora.ini."); return; }
+      const now = await invoke("spell_words");
+      $("sw-words").value = now.words.join("\n");
+      $("sw-changes").value = now.changes.map(([from, to]) => `${from} → ${to}`).join("\n");
+      tell("Classic Eudora's dictionary", `${number.format(r.found)} words found, ${number.format(r.added)} new to your dictionary; ${number.format(r.added_pairs)} new Always change pairs (${number.format(r.pairs)} of your own${typos === "typos" ? `, ${number.format(r.typos)} from classic's typo list` : ""}).`);
+    } catch (err) { showError("Bringing in classic Eudora's dictionary", err); }
+  });
+  box.append(classic);
+  const answer = await ask({ title: "Your Dictionary", text: "", content: box, buttons: [{ label: "Cancel", value: null }, { label: "Save", value: "save", primary: true }] });
+  if (answer !== "save") return;
+  const lines = (id) => $(id).value.split(/\r?\n/).map((w) => w.trim()).filter(Boolean);
+  const changes = [];
+  const unread = [];
+  for (const line of lines("sw-changes")) {
+    const pair = line.split(/\s*(?:→|->|:)\s*/);
+    if (pair.length === 2 && pair[0] && pair[1]) changes.push(pair); else unread.push(line);
+  }
+  try {
+    const kept = await invoke("spell_words_set", { words: { words: lines("sw-words"), ignored: lines("sw-ignored"), changes } });
+    status(`Your dictionary: ${number.format(kept.words.length)} words, ${number.format(kept.ignored.length)} always ignored, ${number.format(kept.changes.length)} always changed.`);
+    if (unread.length) tell("Some changes weren't kept", `These lines aren't a word, an arrow, and its fix, so they were left out:\n\n${unread.slice(0, 20).join("\n")}`);
+  } catch (err) { showError("Saving your dictionary", err); }
+});
+// Edge's own shortcuts (Diagnostics): off unless turned on here; applied to every window
+$("p-edge-keys").addEventListener("change", (e) => {
+  const on = e.target.checked;
+  invoke("set_setting", { key: "edge-keys", value: on ? "on" : "off" })
+    .then(() => invoke("edge_keys_set", { on }))
+    .then(() => status(on ? "Edge's own shortcuts are on in Eleonora's windows (Shift+Esc, F12, F5…)." : "Edge's own shortcuts are off in Eleonora's windows."))
+    .catch((err) => showError("Saving Edge's shortcuts", err));
+});
+// (on at start only when turned on here; they're off unless so)
+if (!READER) invoke("setting", { key: "edge-keys" }).then((v) => { if (v === "on") invoke("edge_keys_set", { on: true }); }).catch(() => {});
+// the red wavy lines while writing; setting `spell-underline`, unset = on; message windows read
+// it when they get the focus classic Eudora 7.1's UTF-8 kept as Windows-1252 ("cafÃ©"), shown
+// right; setting `repair-classic-utf8`, unset = on; the message shown is drawn again
+$("p-repair-utf8").addEventListener("change", (e) => {
+  invoke("set_setting", { key: "repair-classic-utf8", value: e.target.checked ? "on" : "off" })
+    .then(() => {
+      status(e.target.checked ? "Accented letters classic Eudora stored wrongly are put right when shown." : "Classic Eudora's messages are shown exactly as stored.");
+      if (state.messageId) showMessage(state.messageId);
+    })
+    .catch((err) => showError("Saving the classic accented letters choice", err));
+});
+$("p-spell-underline").addEventListener("change", (e) => {
+  invoke("set_setting", { key: "spell-underline", value: e.target.checked ? "on" : "off" })
+    .then(() => status(e.target.checked ? "Misspelled words are underlined as you type." : "Misspelled words aren't underlined as you type; Check Spelling still checks a message when you ask."))
+    .catch((err) => showError("Saving Underline misspelled words", err));
+});
+$("p-autocorrect").addEventListener("change", (e) => {
+  invoke("set_setting", { key: "autocorrect", value: e.target.checked ? "on" : "off" })
+    .then(() => status(e.target.checked ? "Words on your Always change list are fixed as you type." : "Words on your Always change list are fixed only by Check Spelling."))
+    .catch((err) => showError("Saving Fix spelling as you type", err));
+});
 $("p-spell-language").addEventListener("change", (e) => {
   invoke("set_setting", { key: "spell-language", value: e.target.value })
     .then(() => status(`Spelling is checked in ${e.target.selectedOptions[0].textContent}.`))
     .catch((err) => showError("Saving the spelling language", err));
 });
-// Settings ▸ Mail ▸ Subjects: Let me edit the subjects of messages (this computer only)
+// Settings ▸ Writing ▸ Subjects: Let me edit the subjects of messages (this computer only)
 $("p-edit-subjects").addEventListener("change", (e) => {
   invoke("set_setting", { key: "edit-subjects", value: e.target.checked ? "on" : "off" })
     .then(() => document.body.classList.toggle("edit-subjects", e.target.checked))
@@ -7441,24 +9474,64 @@ $("p-edit-subjects").addEventListener("change", (e) => {
     .catch((err) => showError("Saving Subjects", err));
 });
 
-// Settings ▸ Library ▸ Attachments as files (setting attachments-as-files; this computer only):
+// Settings ▸ Data Files ▸ Attachments as files (setting attachments-as-files; this computer only):
+// the font new messages start in (Settings ▸ Font for new messages; setting "compose-font" =
+// {family, size, color}): every message window takes a change at once
+fillFontSelect($("p-cfont-family"), "font");
+fillFontSelect($("p-cfont-size"), "size");
+async function loadComposeFont() {
+  let d = {};
+  try { d = JSON.parse((await invoke("setting", { key: "compose-font" })) || "{}") || {}; } catch { /* (none yet) */ }
+  $("p-cfont-family").value = d.family || "";
+  $("p-cfont-size").value = Number(d.size) > 7 ? String(d.size) : "";
+  $("p-cfont-color-on").checked = !!d.color;
+  $("p-cfont-color").value = d.color || "#000000";
+  $("p-cfont-color").disabled = !d.color;
+  showComposeFontSample();
+}
+function showComposeFontSample() {
+  const box = $("p-cfont-family");
+  box.style.fontFamily = box.value || "";
+}
+async function saveComposeFont() {
+  const d = {};
+  if ($("p-cfont-family").value) d.family = $("p-cfont-family").value;
+  if ($("p-cfont-size").value) d.size = Number($("p-cfont-size").value);
+  if ($("p-cfont-color-on").checked) d.color = $("p-cfont-color").value;
+  $("p-cfont-color").disabled = !$("p-cfont-color-on").checked;
+  showComposeFontSample();
+  try {
+    await invoke("set_setting", { key: "compose-font", value: JSON.stringify(d) });
+    window.__TAURI__.event.emit("compose-font", d).catch(() => {});
+    status("New messages start in this font.");
+  } catch (err) { showError("Saving the font for new messages", err); }
+}
+for (const id of ["p-cfont-family", "p-cfont-size", "p-cfont-color", "p-cfont-color-on"]) $(id).addEventListener("change", saveComposeFont);
+
 // attachments written once each into Attachments/<year>/<month>, the message files without them;
 // the download moves new mail's out, and older mail's when asked, a batch each round
 let filesTimer = null;
+// what's saved, so the boxes below the main one (shown unchecked while it's off) keep their choices
+let filesSaved = null;
 function showAttachmentFiles(v) {
   const o = v.options;
+  filesSaved = { ...o };
+  // the boxes that only mean something while attachments are kept as files show unchecked and
+  // can't be used while that's off; a file kept before can still go with Empty Trash
+  const trashMeans = !!o.on || v.detached > 0;
   $("p-files-on").checked = !!o.on;
   $("p-files-min").value = String(o.min_kb || 0);
-  $("p-files-pictures").checked = !!o.pictures;
-  $("p-files-programs").checked = !!o.programs;
-  $("p-files-trash").checked = !!o.delete_on_empty;
+  $("p-files-pictures").checked = !!o.on && !!o.pictures;
+  $("p-files-programs").checked = !!o.on && !!o.programs;
+  $("p-files-trash").checked = trashMeans && !!o.delete_on_empty;
+  $("p-files-trash").disabled = !trashMeans;
   if (document.activeElement !== $("p-files-folder")) $("p-files-folder").value = o.folder;
   const ownFolder = !!(o.embedded_folder || "").trim();
-  $("p-files-embedded-on").checked = ownFolder;
+  $("p-files-embedded-on").checked = !!o.on && !!o.pictures && ownFolder;
   if (document.activeElement !== $("p-files-embedded")) $("p-files-embedded").value = ownFolder ? o.embedded_folder : "Embedded/%year%/%month%";
   $("p-files-embedded").disabled = !o.on || !o.pictures || !ownFolder;
   $("p-files-embedded-on").disabled = !o.on || !o.pictures;
-  $("p-files-embedded-example").textContent = ownFolder ? `For example: ${v.embedded_example}. The same variables work here.` : "Off: pictures go into the attachments' folder.";
+  $("p-files-embedded-example").textContent = !o.on ? "Off: attachments and pictures stay inside their messages." : !o.pictures ? "Off: pictures stay inside their messages." : ownFolder ? `For example: ${v.embedded_example}. The same variables work here.` : "Off: pictures go into the attachments' folder.";
   $("p-files-example").textContent = `For example: ${v.example}. A file that came in several messages is kept once, where the first one put it; changing the folder applies to files written from then on.`;
   const vars = $("p-files-vars");
   if (!vars.childElementCount) for (const [name, what] of v.variables) vars.append(el("li", "", `${name}: ${what}`));
@@ -7477,9 +9550,9 @@ function showAttachmentFiles(v) {
   if (running) {
     line = `${job.kind === "out" ? "Moving attachments out of older mail" : "Putting attachments back"}: message ${number.format(job.done)} of ${number.format(total)} (${total ? Math.floor((job.done * 100) / total) : 0}%), newest first. ${number.format(job.changed)} written again so far. It goes on in the background while you work; closing Eleonora pauses it.`;
   } else if (job.finished && job.last === "out") {
-    line = `Older mail done ${new Date(job.finished * 1000).toLocaleString()}: ${number.format(job.changed)} message${job.changed === 1 ? "" : "s"} written again, ${number.format(job.files)} file${job.files === 1 ? "" : "s"} written. ${kept} Maintenance gives back the space in the message files.`;
+    line = `Older mail done ${whenText(job.finished * 1000)}: ${number.format(job.changed)} message${job.changed === 1 ? "" : "s"} written again, ${number.format(job.files)} file${job.files === 1 ? "" : "s"} written. ${kept} Maintenance gives back the space in the message files.`;
   } else if (job.finished && job.last === "back") {
-    line = `Attachments put back ${new Date(job.finished * 1000).toLocaleString()}: ${number.format(job.changed)} message${job.changed === 1 ? "" : "s"} whole again. The files in the Attachments folder are still there; delete them yourself if you don't want them.`;
+    line = `Attachments put back ${whenText(job.finished * 1000)}: ${number.format(job.changed)} message${job.changed === 1 ? "" : "s"} whole again. The files in the Attachments folder are still there; delete them yourself if you don't want them.`;
   } else if (job.finished && job.last === "stop") {
     line = `Stopped. ${kept}`;
   } else {
@@ -7492,15 +9565,22 @@ function showAttachmentFiles(v) {
 async function loadAttachmentFiles() {
   try { showAttachmentFiles(await invoke("attachment_files")); } catch {}
 }
-async function saveAttachmentFiles() {
+async function saveAttachmentFiles(e) {
+  const on = $("p-files-on").checked;
+  const was = filesSaved || {};
+  // the main box just turned on: the boxes below come back as they were chosen; while it's off,
+  // their (unchecked) look isn't a choice and the saved ones stay
+  const shown = on && was.on;
   const options = {
-    on: $("p-files-on").checked,
+    on,
     min_kb: Math.max(0, parseInt($("p-files-min").value, 10) || 0),
-    pictures: $("p-files-pictures").checked,
-    programs: $("p-files-programs").checked,
-    delete_on_empty: $("p-files-trash").checked,
+    pictures: shown ? $("p-files-pictures").checked : was.pictures ?? true,
+    programs: shown ? $("p-files-programs").checked : !!was.programs,
+    delete_on_empty: $("p-files-trash").disabled ? !!was.delete_on_empty : $("p-files-trash").checked,
     folder: $("p-files-folder").value.trim(),
-    embedded_folder: $("p-files-embedded-on").checked ? ($("p-files-embedded").value.trim() || "Embedded/%year%/%month%") : "",
+    embedded_folder: shown
+      ? ($("p-files-embedded-on").checked ? ($("p-files-embedded").value.trim() || "Embedded/%year%/%month%") : "")
+      : was.embedded_folder || "",
   };
   try {
     showAttachmentFiles(await invoke("attachment_files_set", { options }));
@@ -7511,7 +9591,7 @@ for (const id of ["p-files-on", "p-files-min", "p-files-pictures", "p-files-prog
 async function runAttachmentFiles(kind) {
   try {
     showAttachmentFiles(await invoke("attachment_files_run", { kind }));
-    if (kind !== "stop") status(kind === "out" ? "Moving attachments out of older mail: Settings ▸ Library and Tools ▸ Activity show how far it is." : "Putting attachments back: Settings ▸ Library and Tools ▸ Activity show how far it is.");
+    if (kind !== "stop") status(kind === "out" ? "Moving attachments out of older mail: Settings ▸ Data Files and Tools ▸ Activity show how far it is." : "Putting attachments back: Settings ▸ Data Files and Tools ▸ Activity show how far it is.");
   } catch (err) { showError("Attachments as files", err); }
 }
 $("p-files-out").addEventListener("click", async () => {
@@ -7808,7 +9888,7 @@ async function showDetails(job, name) {
   $("ac-details").hidden = false;
   await moreDetails();
 }
-const runFormat = new Intl.DateTimeFormat("en-US", { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
+const runFormat = dateFormat({ month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
 async function moreDetails() {
   let page;
   try { page = await invoke("job_details", { job: details.job, before: details.before, runs: details.before == null ? 1 : 3 }); } catch (err) { showError("Reading the details", err); return; }
@@ -7916,7 +9996,9 @@ async function checkApi() {
 
 function showGrant(r) {
   $("ag-title").textContent = `“${r.name}” asks to use your mail`;
-  $("ag-who").textContent = `${r.kind === "plugin" ? "A plugin" : "A program"} from “${r.publisher}” (as it says), asking now.`;
+  $("ag-who").textContent = r.kind === "agent"
+    ? `An AI agent, “${r.publisher}” (as it says), through Eleonora's connector, asking now. Whatever it writes is saved as a draft for you to review, with the AI mark; it can't send mail. Untick what you don't want it to read or do.`
+    : `${r.kind === "plugin" ? "A plugin" : "A program"} from “${r.publisher}” (as it says), asking now.`;
   $("ag-reason").textContent = `Why, in its words: “${r.reason}”`;
   $("ag-list").replaceChildren(...r.asked.map((g, i) => {
     const line = el("label", `ag-line${SENSITIVE.has(g.permission) ? " sensitive" : ""}`);
@@ -7943,7 +10025,7 @@ function showGrant(r) {
     try { await invoke("api_answer", { request: r.id, grants }); } catch (err) { showError("Answering the program", err); }
     $("api-grant-box").close();
     api.busy = false;
-    status(grants ? `“${r.name}” may now use what you allowed (Settings ▸ Programs and plugins).` : `“${r.name}” was refused.`);
+    status(grants ? `“${r.name}” may now use what you allowed (Settings ▸ Privacy and security ▸ Programs and plugins).` : `“${r.name}” was refused.`);
   };
   $("ag-allow").onclick = () => {
     const grants = r.asked.filter((_, i) => $("ag-list").querySelector(`input[data-i="${i}"]`).checked);
@@ -7968,7 +10050,7 @@ function showSend(s) {
   };
   $("as-send").onclick = () => answer(true, false);
   $("as-trust").onclick = async () => {
-    if (await askYesNo("Allow sending without asking", `From now on “${s.client_name}” may send mail as you without showing it to you first. (You can take that back in Settings ▸ Programs and plugins.)`, "Allow it", "Don't allow")) answer(true, true);
+    if (await askYesNo("Allow sending without asking", `From now on “${s.client_name}” may send mail as you without showing it to you first. (You can take that back in Settings ▸ Privacy and security ▸ Programs and plugins.)`, "Allow it", "Don't allow")) answer(true, true);
   };
   $("as-refuse").onclick = () => answer(false, false);
   $("api-send-box").showModal();
@@ -7988,7 +10070,7 @@ async function renderPrefApi() {
     const who = el("div", "p-who");
     who.append(
       el("div", "p-address", `${c.name}${c.revoked ? " (revoked)" : ""}`),
-      el("div", "p-kind", `${c.kind} from ${c.publisher} · ${c.last_used ? `last used ${new Date(c.last_used * 1000).toLocaleString()}` : "not used yet"}`),
+      el("div", "p-kind", `${c.kind} from ${c.publisher} · ${c.last_used ? `last used ${whenText(c.last_used * 1000)}` : "not used yet"}`),
       el("div", "p-kind", c.grants.map(grantText).join(" · ") || "nothing"),
     );
     row.append(who);
@@ -8040,7 +10122,7 @@ async function renderApiLog() {
   $("al-list").replaceChildren(...(lines.length ? lines.map((l) => {
     const row = el("div", `al-row${l.allowed ? "" : " refused"}${l.write ? " write" : ""}`);
     row.append(
-      el("span", "al-at", new Date(l.at * 1000).toLocaleString()),
+      el("span", "al-at", whenText(l.at * 1000)),
       el("span", "al-who", l.client_name || "Eleonora"),
       el("span", "al-what", `${l.method}${l.allowed ? "" : " (refused)"}`),
       el("span", "al-detail", l.detail),
@@ -8073,7 +10155,7 @@ function renderPlugins() {
     who.append(
       el("div", "p-address", `${m.name} ${m.version}`),
       el("div", "p-kind", `from ${m.publisher}${m.description ? ` · ${m.description}` : ""}`),
-      el("div", "p-kind", p.granted ? "Allowed (Settings ▸ Programs and plugins shows what)" : "Waiting for you to say what it may do"),
+      el("div", "p-kind", p.granted ? "Allowed (Settings ▸ Privacy and security ▸ Programs and plugins shows what)" : "Waiting for you to say what it may do"),
     );
     row.append(who);
     for (const c of m.commands) {
@@ -8150,14 +10232,44 @@ function fillPluginMenu() {
 
 // ------------------------------------------------------------------ Tools ▸ Signatures
 
-const sigs = { data: null, at: 0 };
+const sigs = { data: null, at: 0, changed: false };
+
+/** Settings' own Save keeps the signature editor's changes too. */
+async function keepSignaturesIfChanged() {
+  if (!sigs.changed || !sigs.data) return true;
+  keepEditing();
+  try {
+    await invoke("signatures_set", { signatures: sigs.data });
+    sigs.changed = false;
+    return true;
+  } catch (err) { showError("Keeping the signatures", err); return false; }
+}
+
+/** Before the signatures are closed or Settings canceled: unsaved changes are saved, dropped, or
+ *  kept open, as the user says.
+ *  True = go ahead and close. */
+async function signaturesMayClose() {
+  if (!sigs.changed) return true;
+  const answer = await ask({
+    title: "Unsaved signature changes",
+    text: "You changed the signatures. Save the changes before closing?",
+    buttons: [{ label: "Keep Editing", value: "stay" }, { label: "Don't Save", value: "drop" }, { label: "Save Changes", value: "save", primary: true }],
+  });
+  if (answer === "save") return keepSignaturesIfChanged();
+  if (answer === "drop") { sigs.changed = false; sigs.data = null; return true; }
+  return false;
+}
 
 async function openSignatures() {
+  // (back on the page with changes not saved yet: they're still here)
+  if (sigs.changed && sigs.data) { renderSignatures(); if (!$("sig-box").open) $("sig-box").showModal(); return; }
   try { sigs.data = await invoke("signatures"); } catch (err) { showError("Reading the signatures", err); return; }
   if (!sigs.data.list.length) sigs.data.list.push({ name: "Signature", html: "" });
   sigs.at = 0;
+  sigs.changed = false;
   renderSignatures();
-  $("sig-box").showModal();
+  // (shown inside Settings ▸ Signatures it's open already: settings.js)
+  if (!$("sig-box").open) $("sig-box").showModal();
 }
 
 function keepEditing() {
@@ -8186,7 +10298,7 @@ async function renderSignatures() {
     select.firstChild.value = "";
     for (const x of d.list) { const o = el("option", "", x.name); o.value = x.name; select.append(o); }
     select.value = value || "";
-    select.addEventListener("change", () => set(select.value));
+    select.addEventListener("change", () => { set(select.value); sigs.changed = true; });
     return select;
   };
   const rows = [];
@@ -8201,6 +10313,7 @@ async function renderSignatures() {
 $("sig-add").addEventListener("click", () => {
   keepEditing();
   sigs.data.list.push({ name: `Signature ${sigs.data.list.length + 1}`, html: "" });
+  sigs.changed = true;
   sigs.at = sigs.data.list.length - 1;
   renderSignatures();
   $("sig-name").focus();
@@ -8208,6 +10321,7 @@ $("sig-add").addEventListener("click", () => {
 });
 $("sig-remove").addEventListener("click", () => {
   sigs.data.list.splice(sigs.at, 1);
+  sigs.changed = true;
   sigs.at = Math.max(0, sigs.at - 1);
   renderSignatures();
 });
@@ -8217,9 +10331,11 @@ $("sig-name").addEventListener("input", () => {
   // the defaults follow a renamed signature
   for (const [a, n] of Object.entries(sigs.data.defaults)) if (n === s.name) sigs.data.defaults[a] = $("sig-name").value;
   if (sigs.data.fallback === s.name) sigs.data.fallback = $("sig-name").value;
+  sigs.changed = true;
   s.name = $("sig-name").value;
   $("sig-list").children[sigs.at].textContent = s.name || "(no name)";
 });
+$("sig-editor").addEventListener("input", () => { sigs.changed = true; });
 for (const b of document.querySelectorAll("[data-sig-cmd]")) {
   b.addEventListener("mousedown", (e) => e.preventDefault());
   b.addEventListener("click", () => document.execCommand(b.dataset.sigCmd));
@@ -8234,13 +10350,18 @@ $("sig-link").addEventListener("click", async () => {
   if (range) { sel.removeAllRanges(); sel.addRange(range); }
   document.execCommand("createLink", false, url);
 });
-$("sig-cancel").addEventListener("click", () => $("sig-box").close());
+$("sig-cancel").addEventListener("click", async () => { if (await signaturesMayClose()) $("sig-box").close(); });
+$("sig-box").addEventListener("cancel", (e) => {
+  e.preventDefault();
+  signaturesMayClose().then((ok) => { if (ok) $("sig-box").close(); });
+});
 $("sig-save").addEventListener("click", async () => {
   keepEditing();
   try {
     await invoke("signatures_set", { signatures: sigs.data });
+    sigs.changed = false;
     $("sig-box").close();
-    status("Signatures kept.");
+    status("Signatures saved.");
   } catch (err) { showError("Keeping the signatures", err); }
 });
 
@@ -8253,13 +10374,62 @@ const PRIORITY_NAMES = ["", "Highest", "High", "Normal", "Low", "Lowest"];
 
 async function loadLabels() {
   try { state.labelDefs = await invoke("label_list"); } catch { state.labelDefs = []; }
+  // (the menu bar's Label submenu lists them by name)
+  if (!READER) invoke("menu_labels", { names: state.labelDefs.map((l) => l.name) }).catch(() => {});
 }
 
 function labelColor(name) {
-  return state.labelDefs?.find((l) => l.name.toLowerCase() === name.toLowerCase())?.color || "#808080";
+  return labelDef(name)?.color || "#808080";
+}
+function labelDef(name) {
+  return state.labelDefs?.find((l) => l.name.toLowerCase() === name.toLowerCase());
 }
 
-/** Message ▸ Edit Subject… (and a click on the subject above the message, when Settings ▸ Mail
+/** Whether rows take their label's color: "look" (the first time) = in
+ *  the Classic Eudora look; "on" / "off" = in every look. This computer only. */
+function labelRowsOn() {
+  const choice = store.get("labelRows", "look");
+  return choice === "on" || (choice === "look" && !!skin().classic);
+}
+/** A color's relative luminance (WCAG). */
+function luminance(hex) {
+  const n = parseInt((hex || "#808080").slice(1), 16);
+  const [r, g, b] = [(n >> 16) & 255, (n >> 8) & 255, n & 255].map((v) => { v /= 255; return v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4; });
+  return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+}
+/** Text that reads on a color: white on dark ones, near-black on light ones. */
+function textOn(hex) {
+  return luminance(hex) > 0.4 ? "#111" : "#fff";
+}
+/** A reversed label's background: white in light mode, black in dark mode, unless the label's color is too
+ *  close to it to read (contrast under 3:1: a yellow on white, a navy on black), then the other. */
+function reverseBackground(hex) {
+  const l = luminance(hex);
+  const onWhite = 1.05 / (l + 0.05);
+  const onBlack = (l + 0.05) / 0.05;
+  const preferBlack = darkNow.matches;
+  const [first, firstRatio, second] = preferBlack ? ["#000", onBlack, "#fff"] : ["#fff", onWhite, "#000"];
+  return firstRatio >= 3 ? first : second;
+}
+/** A row in its label's color: a tint of it, or (a reversed label) the color itself with text
+ *  that reads on it. Several labels: the first in the label list. */
+function paintLabelRow(e, row) {
+  e.classList.remove("labeled", "reverse");
+  e.style.removeProperty("--row-label");
+  e.style.removeProperty("--row-label-text");
+  const cats = row.categories || [];
+  if (!cats.length || !labelRowsOn()) return;
+  const order = state.labelDefs || [];
+  const first = order.find((l) => cats.some((c) => c.toLowerCase() === l.name.toLowerCase())) || { name: cats[0], color: "#808080" };
+  e.classList.add("labeled");
+  e.classList.toggle("reverse", !!first.reverse);
+  e.style.setProperty("--row-label", first.color);
+  e.style.setProperty("--row-label-text", textOn(first.color));
+  if (first.reverse) e.style.setProperty("--row-label-bg", reverseBackground(first.color));
+  else e.style.removeProperty("--row-label-bg");
+}
+
+/** Message ▸ Edit Subject… (and a click on the subject above the message, when Settings ▸ Writing ▸ Subjects
  *  lets subjects be edited): a subject of the user's own, in Eleonora only; empty = the
  *  original again. */
 async function editSubject() {
@@ -8270,7 +10440,7 @@ async function editSubject() {
   if (!on) {
     const yes = await askYesNo(
       "Edit subjects?",
-      "Editing the subjects of messages is off. Turn it on? You can turn it off again in Settings ▸ Mail ▸ Subjects.",
+      "Editing the subjects of messages is off. Turn it on? You can turn it off again in Settings ▸ Writing ▸ Subjects.",
       "Turn It On",
       "Not Now",
     );
@@ -8302,6 +10472,28 @@ $("m-subject").addEventListener("click", async () => {
 });
 
 /** The rows shown with these ids changed by `change` (a row object), drawn again. */
+/** The rows on screen read again: status (Replied, Forwarded, read / unread), priority, and flag,
+ *  changed by a send, a rule, the download, or another device, show within seconds without
+ *  redrawing the list. Only rows whose flags changed are redrawn. */
+let syncingFlags = false;
+async function syncShownFlags() {
+  if (syncingFlags || !state.list || document.hidden) return;
+  const shown = new Map();
+  for (const index of rowPool.keys()) {
+    const row = state.list.rows.get(index);
+    if (row) shown.set(row.id, row.flags);
+  }
+  if (!shown.size) return;
+  syncingFlags = true;
+  try {
+    const fresh = await invoke("flags_of_ids", { ids: [...shown.keys()] });
+    const changed = new Map(fresh.filter(([id, flags]) => shown.get(id) !== flags));
+    if (changed.size) patchRows([...changed.keys()], (r) => { r.flags = changed.get(r.id); });
+  } catch { /* (tried again in a moment) */ } finally {
+    syncingFlags = false;
+  }
+}
+
 function patchRows(ids, change) {
   const wanted = new Set(ids);
   for (const row of state.list?.rows.values() || []) if (wanted.has(row.id)) change(row);
@@ -8406,7 +10598,7 @@ async function openLabelPicker() {
   const ids = await selectedIds();
   if (!ids.length) return;
   await loadLabels();
-  const rows = ids.map((id) => [...state.list.rows.values()].find((r) => r.id === id)).filter(Boolean);
+  const rows = (await labelsOf(ids)).map((categories) => ({ categories }));
   const has = (name) => rows.filter((r) => (r.categories || []).includes(name)).length;
   $("label-note").textContent = ids.length > 1 ? `${number.format(ids.length)} messages: a tick gives the label to all of them, an empty box takes it off.` : "A tick gives the message the label; several labels are fine.";
   $("label-list").replaceChildren(...state.labelDefs.map((l, i) => {
@@ -8419,7 +10611,7 @@ async function openLabelPicker() {
     box.addEventListener("change", async () => {
       try {
         await invoke("set_label", { ids, label: l.name, on: box.checked });
-        patchRows(ids, (r) => {
+        labelsChanged(ids, (r) => {
           const set = new Set(r.categories || []);
           if (box.checked) set.add(l.name); else set.delete(l.name);
           r.categories = [...set];
@@ -8428,32 +10620,157 @@ async function openLabelPicker() {
     });
     const dot = el("span", "label-dot");
     dot.style.background = l.color;
-    line.append(box, dot, el("span", "", `${i < 9 ? `${i + 1}. ` : ""}${l.name}`));
+    line.append(box, dot, el("span", "", `${i < LABEL_KEY_NAMES.length ? `${LABEL_KEY_NAMES[i]}. ` : ""}${l.name}`));
     return line;
   }));
   $("label-none").onclick = async () => {
     try {
       await invoke("set_label", { ids, label: null, on: false });
-      patchRows(ids, (r) => { r.categories = []; });
+      labelsChanged(ids, (r) => { r.categories = []; });
       $("label-box").close();
     } catch (err) { showError("Taking the labels off", err); }
   };
   $("label-box").showModal();
 }
 $("label-done").addEventListener("click", () => $("label-box").close());
+
+/** What each look calls labels, and its words in the quick label menu: Outlook's Categorize (Clear All Categories, All Categories…), Thunderbird's Tag
+ *  (Remove All Tags, Manage Tags…), Gmail's Label as (Manage labels), Classic Eudora's Label. */
+function labelWords() {
+  const k = state.skin || "eudora";
+  if (k.startsWith("lookout")) return { verb: "Categorize", none: "Clear All Categories", edit: "All Categories…" };
+  if (k === "thunderbird") return { verb: "Tag", none: "Remove All Tags", edit: "Manage Tags…" };
+  if (k === "gmail") return { verb: "Label as", none: "Remove all labels", edit: "Manage labels" };
+  if (k === "yahoo") return { verb: "Label", none: "Remove all labels", edit: "Manage labels" };
+  if (k === "eudora-classic") return { verb: "Label", none: "None", edit: "Edit Labels…" };
+  return { verb: "Label", none: "No labels", edit: "Edit Labels…" };
+}
+
+/** The labels each chosen message has, read from the library (a message window has no list,
+ *  and a large selection isn't all loaded): one array per id, in the order given. */
+async function labelsOf(ids) {
+  let found = [];
+  try { found = await invoke("labels_on", { ids }); } catch { /* (none known) */ }
+  const by = new Map(found);
+  return ids.map((id) => by.get(id) || []);
+}
+/** After a label change: the list's rows (here, or in the main window when this is a message
+ *  window) show it. */
+function labelsChanged(ids, change) {
+  if (state.list) patchRows(ids, change);
+  if (READER) window.__TAURI__.event.emit("labels-changed", { ids }).catch?.(() => {});
+}
+/** Gives the selected messages a label, or takes it off (all of them have it: off; else on). */
+async function toggleLabelOn(name) {
+  const ids = await selectedIds();
+  if (!ids.length) return;
+  const has = await labelsOf(ids);
+  const on = !has.every((cats) => cats.some((c) => c.toLowerCase() === name.toLowerCase()));
+  try {
+    await invoke("set_label", { ids, label: name, on });
+    labelsChanged(ids, (r) => {
+      const set = new Set(r.categories || []);
+      if (on) set.add(name); else set.delete(name);
+      r.categories = [...set];
+    });
+    status(`${on ? "Labeled" : "Label taken off"}: ${name}${ids.length > 1 ? ` (${number.format(ids.length)} messages)` : ""}.`);
+  } catch (err) { showError("Changing the label", err); }
+}
+async function clearLabels() {
+  const ids = await selectedIds();
+  if (!ids.length) return;
+  try {
+    await invoke("set_label", { ids, label: null, on: false });
+    labelsChanged(ids, (r) => { r.categories = []; });
+    status(ids.length > 1 ? `Labels taken off ${number.format(ids.length)} messages.` : "Labels taken off.");
+  } catch (err) { showError("Taking the labels off", err); }
+}
+// a message window changed labels: the main window's rows catch up
+if (!READER) {
+  window.__TAURI__.event.listen("labels-changed", async (e) => {
+    const ids = e.payload?.ids || [];
+    if (!ids.length || !state.list) return;
+    const has = await labelsOf(ids);
+    const now = new Map(ids.map((id, i) => [id, has[i]]));
+    patchRows(ids, (r) => { r.categories = now.get(r.id) || []; });
+  });
+}
+
+/** The quick label menu: every label with a tick when the selection has it, then take them all
+ *  off and edit the list. Opened by the toolbar's label button, the right-click menu, and the
+ *  look's own key (Gmail L). */
+const labelMenu = el("div", "popup-menu label-menu");
+labelMenu.hidden = true;
+labelMenu.setAttribute("role", "menu");
+document.body.append(labelMenu);
+async function openLabelMenu(x, y) {
+  await loadLabels();
+  const ids = await selectedIds();
+  if (!ids.length) return;
+  const rows = (await labelsOf(ids)).map((categories) => ({ categories }));
+  const words = labelWords();
+  const items = state.labelDefs.map((l, i) => {
+    const n = rows.filter((r) => (r.categories || []).includes(l.name)).length;
+    const b = el("button", "label-menu-item");
+    b.type = "button";
+    b.setAttribute("role", "menuitemcheckbox");
+    b.setAttribute("aria-checked", n === 0 ? "false" : n === rows.length ? "true" : "mixed");
+    const mark = el("span", "label-menu-mark", n === 0 ? "" : n === rows.length ? "✓" : "–");
+    const dot = el("span", "label-dot");
+    dot.style.background = l.color;
+    if (l.reverse) dot.classList.add("reverse");
+    b.append(mark, dot, el("span", "", l.name));
+    if (i < LABEL_KEY_NAMES.length) b.append(el("span", "c-menu-key", LABEL_KEY_NAMES[i]));
+    b.addEventListener("click", () => { labelMenu.hidden = true; toggleLabelOn(l.name); });
+    return b;
+  });
+  const none = el("button", "", words.none);
+  none.type = "button";
+  none.addEventListener("click", () => { labelMenu.hidden = true; clearLabels(); });
+  const edit = el("button", "", words.edit);
+  edit.type = "button";
+  edit.addEventListener("click", () => { labelMenu.hidden = true; openPrefs("labels"); });
+  labelMenu.replaceChildren(el("div", "label-menu-title", words.verb), ...(items.length ? items : [el("div", "p-note", "No labels yet.")]), el("hr"), none, edit);
+  labelMenu.hidden = false;
+  const { innerWidth, innerHeight } = window;
+  labelMenu.style.left = `${Math.max(4, Math.min(x, innerWidth - labelMenu.offsetWidth - 8))}px`;
+  labelMenu.style.top = `${Math.max(4, Math.min(y, innerHeight - labelMenu.offsetHeight - 8))}px`;
+  labelMenu.querySelector("button")?.focus();
+}
+labelMenu.addEventListener("keydown", (e) => {
+  const items = [...labelMenu.querySelectorAll("button")];
+  const i = items.indexOf(document.activeElement);
+  if (e.key === "ArrowDown") { e.preventDefault(); items[(i + 1) % items.length]?.focus(); }
+  else if (e.key === "ArrowUp") { e.preventDefault(); items[(i - 1 + items.length) % items.length]?.focus(); }
+  else if (e.key === "Escape") { e.preventDefault(); labelMenu.hidden = true; $("list").focus(); }
+  else if (labelKeyIndex(e) >= 0) { e.preventDefault(); labelMenu.querySelectorAll(".label-menu-item")[labelKeyIndex(e)]?.click(); }
+});
+document.addEventListener("mousedown", (e) => { if (!labelMenu.contains(e.target) && !e.target.closest?.('[data-act="label-menu"]')) labelMenu.hidden = true; });
+/** The toolbar's label button (and the right-click menu's): the menu under it, or at the pointer. */
+function labelMenuFrom(anchor) {
+  const box = anchor?.getBoundingClientRect?.();
+  if (box && box.width) openLabelMenu(box.left, box.bottom + 2);
+  else {
+    const row = rowPool.get(state.selected)?.getBoundingClientRect();
+    openLabelMenu(row ? row.left + 40 : 200, row ? row.bottom : 200);
+  }
+}
 $("label-edit").addEventListener("click", () => {
   $("label-box").close();
-  openPrefs("mail");
+  openPrefs("labels");
 });
 $("label-box").addEventListener("keydown", (e) => {
-  // 1-9 ticks a label, as classic Eudora's label shortcuts
-  const n = Number(e.key);
-  if (n >= 1 && n <= 9) {
-    const box = $("label-list").querySelectorAll("input")[n - 1];
+  // 1 to 0, -, = tick the first twelve labels, as in the message list
+  const i = labelKeyIndex(e);
+  if (i >= 0 && !e.ctrlKey && !e.altKey && !e.metaKey) {
+    e.preventDefault();
+    const box = $("label-list").querySelectorAll("input")[i];
     if (box) { box.checked = !box.checked; box.dispatchEvent(new Event("change")); }
   }
 });
 
+/** Keeps the labels being edited in Settings when they differ from the ones kept (Settings' Save). */
+let labelsPending = () => null;
 function renderPrefLabels() {
   const defs = (state.labelDefs || []).map((l) => ({ ...l, was: l.name }));
   const draw = () => {
@@ -8466,18 +10783,126 @@ function renderPrefLabels() {
       const name = el("input");
       name.type = "text";
       name.value = l.name;
-      name.addEventListener("input", () => { l.name = name.value; });
+      name.setAttribute("aria-label", "Label name");
+      const preview = el("span", "p-label-preview");
+      const showPreview = () => {
+        preview.textContent = l.name || "Label";
+        preview.classList.toggle("reverse", !!l.reverse);
+        preview.style.setProperty("--row-label", l.color);
+        preview.style.setProperty("--row-label-text", textOn(l.color));
+        preview.style.setProperty("--row-label-bg", reverseBackground(l.color));
+      };
+      name.addEventListener("input", () => { l.name = name.value; showPreview(); });
+      color.addEventListener("input", showPreview);
+      const reverse = el("label", "p-label-reverse");
+      const box = el("input");
+      box.type = "checkbox";
+      box.checked = !!l.reverse;
+      box.addEventListener("change", () => { l.reverse = box.checked; showPreview(); });
+      reverse.append(box, document.createTextNode(" Reverse"));
+      reverse.title = "The row's words in the label's color, on white (black in dark mode, or whichever the color stands out on): easier to tell apart from a tinted label of the same color";
+      showPreview();
       const remove = el("button", "f-small", "Remove");
       remove.title = "Take it out of the list (messages that have it keep it until you take it off them)";
       remove.addEventListener("click", () => { defs.splice(i, 1); draw(); });
-      row.append(color, name, remove);
+      // the order is the labels' numbers: their keys, and which color a row with several takes
+      // (the lowest number's)
+      const move = (by, text, what) => {
+        const b = el("button", "f-small p-label-move", text);
+        b.setAttribute("aria-label", `${what}: ${l.name || "label"}`);
+        b.title = `${what} (its number and key change; with several labels on a message, the lowest number's color shows)`;
+        b.disabled = i + by < 0 || i + by >= defs.length;
+        b.addEventListener("click", () => {
+          [defs[i], defs[i + by]] = [defs[i + by], defs[i]];
+          draw();
+          $("p-labels").children[i + by]?.querySelector(`.p-label-move:nth-of-type(${by < 0 ? 1 : 2})`)?.focus();
+        });
+        return b;
+      };
+      const number = el("span", "p-label-number");
+      numberLabel(number, i);
+      // a handle to drag the label to its place; Up / Down on it move it too
+      const grip = el("span", "p-label-grip");
+      grip.append(icon("bars"));
+      grip.tabIndex = 0;
+      grip.setAttribute("role", "button");
+      grip.setAttribute("aria-label", `Move ${l.name || "label"}: drag, or press Up or Down`);
+      grip.title = "Drag to put the label in its place (its number and key change; with several labels on a message, the lowest number's color shows)";
+      grip.addEventListener("pointerdown", (e) => dragLabel(e, row));
+      grip.addEventListener("keydown", (e) => {
+        const by = e.key === "ArrowUp" ? -1 : e.key === "ArrowDown" ? 1 : 0;
+        if (!by || i + by < 0 || i + by >= defs.length) return;
+        e.preventDefault();
+        [defs[i], defs[i + by]] = [defs[i + by], defs[i]];
+        draw();
+        $("p-labels").children[i + by]?.querySelector(".p-label-grip")?.focus();
+        announce(`${l.name || "Label"} is now label ${i + by + 1}.`);
+      });
+      row.dataset.index = String(i);
+      row.append(grip, number, color, name, reverse, preview, move(-1, "↑", "Move up"), move(1, "↓", "Move down"), remove);
       return row;
     }));
   };
+  // a label's number beside it: its place in the list (and the key that gives it)
+  const numberLabel = (number, i) => {
+    number.textContent = i < LABEL_KEY_NAMES.length ? LABEL_KEY_NAMES[i] : String(i + 1);
+    number.title = i < LABEL_KEY_NAMES.length ? `Label ${i + 1}: the ${LABEL_KEY_NAMES[i]} key gives it` : `Label ${i + 1}`;
+  };
+  // dragging by the handle: the row moves among the others as the pointer goes, every number
+  // following its new place; let go = the list in that order
+  const dragLabel = (e, row) => {
+    if (e.button !== 0) return;
+    e.preventDefault();
+    const list = $("p-labels");
+    row.classList.add("dragging");
+    list.classList.add("dragging-labels");
+    const renumber = () => [...list.children].forEach((r, n) => {
+      const number = r.querySelector(".p-label-number");
+      if (number) numberLabel(number, n);
+    });
+    const moveTo = (ev) => {
+      const others = [...list.children].filter((r) => r !== row);
+      const at = others.findIndex((r) => {
+        const box = r.getBoundingClientRect();
+        return ev.clientY < box.top + box.height / 2;
+      });
+      const before = at < 0 ? null : others[at];
+      if (row.nextElementSibling !== before || (before === null && list.lastElementChild !== row)) {
+        list.insertBefore(row, before);
+        renumber();
+      }
+    };
+    const done = () => {
+      window.removeEventListener("pointermove", moveTo);
+      window.removeEventListener("pointerup", done);
+      window.removeEventListener("pointercancel", done);
+      row.classList.remove("dragging");
+      list.classList.remove("dragging-labels");
+      const order = [...list.children].map((r) => defs[Number(r.dataset.index)]);
+      const moved = order.indexOf(defs[Number(row.dataset.index)]);
+      defs.splice(0, defs.length, ...order);
+      draw();
+      list.children[moved]?.querySelector(".p-label-grip")?.focus();
+    };
+    window.addEventListener("pointermove", moveTo);
+    window.addEventListener("pointerup", done);
+    window.addEventListener("pointercancel", done);
+  };
   draw();
-  $("p-label-add").onclick = () => { defs.push({ name: `Label ${defs.length + 1}`, color: "#3498db", was: null }); draw(); };
-  $("p-labels-save").onclick = async () => {
-    const list = defs.filter((l) => l.name.trim()).map((l) => ({ name: l.name.trim(), color: l.color }));
+  $("p-label-rows").value = store.get("labelRows", "look");
+  // (kept with Settings' Save, put back with Cancel)
+  $("p-label-add").onclick = () => {
+    defs.push({ name: `Label ${defs.length + 1}`, color: "#3498db", reverse: false, was: null });
+    draw();
+    $("p-labels").lastElementChild?.querySelector('input[type="text"]')?.select();
+  };
+  // (Settings' own Save keeps the labels too, not only Keep these labels)
+  labelsPending = () => {
+    const now = JSON.stringify(defs.filter((l) => l.name.trim()).map((l) => [l.name.trim(), l.color, !!l.reverse]));
+    return now !== JSON.stringify((state.labelDefs || []).map((l) => [l.name, l.color, !!l.reverse])) ? saveLabels() : null;
+  };
+  const saveLabels = async () => {
+    const list = defs.filter((l) => l.name.trim()).map((l) => ({ name: l.name.trim(), color: l.color, reverse: !!l.reverse }));
     const renamed = defs.filter((l) => l.was && l.name.trim() && l.was !== l.name.trim()).map((l) => [l.was, l.name.trim()]);
     try {
       await invoke("label_list_set", { list, renamed });
@@ -8520,6 +10945,7 @@ $("trash-go").addEventListener("click", async () => {
     $("trash-box").close();
     status(`Emptied the Trash: ${number.format(n)} messages deleted.`);
     refresh(true);
+    recountAfterChange();
   } catch (err) { showError("Emptying the Trash", err); }
   finally { $("trash-go").disabled = false; }
 });
@@ -8541,6 +10967,8 @@ function closeContacts() {
 window.closeContacts = closeContacts;
 
 async function openAddressBook(account) {
+  // (in front of a message open over the list)
+  if (!READER) showMailbox(false);
   const accounts = state.accounts?.accounts || [];
   const select = $("ab-account");
   // (from the sidebar: that account's; from the menu or the toolbar, the last choice)
@@ -9113,7 +11541,7 @@ async function showDuplicates() {
     box.append(el("h4", "", "Recent merges"));
     for (const m of merges.slice(0, 20)) {
       const line = el("div", "ab-field");
-      const when = new Date(m.at * 1000).toLocaleString([], { dateStyle: "medium", timeStyle: "short" });
+      const when = whenText(m.at * 1000, { dateStyle: "medium", timeStyle: "short" });
       line.append(el("span", "", `${m.name || "(no name)"}: ${number.format(m.cards)} contacts, ${when} `));
       const undo = el("button", "", "Undo");
       undo.addEventListener("click", async () => {
@@ -9180,7 +11608,7 @@ function showCard(r) {
     return line;
   };
   for (const e of c.emails) {
-    const write = () => invoke("open_compose", { mode: "new", to: r.shown ? `${r.shown} <${e.value}>` : e.value }).catch((err) => showError("Opening a message window", err));
+    const write = () => invoke("open_compose", { mode: "new", to: addressEntry(r.shown, e.value) }).catch((err) => showError("Opening a message window", err));
     const a = el("a", "", e.value);
     a.title = `Write to ${e.value}`;
     a.addEventListener("click", write);
@@ -9204,7 +11632,7 @@ function showCard(r) {
   box.append(where);
   invoke("card_origin", { id: r.id }).then((o) => {
     if (ab.at !== r.id) return;
-    const when = o.updated ? new Date(o.updated * 1000).toLocaleString([], { dateStyle: "medium", timeStyle: "short" }) : "";
+    const when = o.updated ? whenText(o.updated * 1000, { dateStyle: "medium", timeStyle: "short" }) : "";
     where.textContent = `From ${o.service} · ${o.address} · address book “${o.book}”` +
       (o.waiting ? ` · ${o.waiting}${o.last_error ? ` (last try: ${o.last_error})` : ""}` : o.on_server ? ` · up to date with the server${when ? ` (${when})` : ""}` : "") +
       (o.editable ? "" : " · its address book can't be changed from Eleonora");
@@ -9546,45 +11974,213 @@ $("vwhy-close").addEventListener("click", () => $("vwhy-box").close());
 // Subscriptions: every legitimate list, notification and marketing sender, and unsubscribing
 const subs = { list: [] };
 
+/** Shows what the window is doing while it reads or counts: a spinner, the step with its
+ *  seconds, the hourglass pointer; none = done. */
+function subsBusy(text) {
+  subs.busy = text || null;
+  clearInterval(subs.busyTick);
+  const box = $("subs-busy");
+  if (!text) {
+    box.hidden = true;
+    $("subs-box").classList.remove("busy");
+    return;
+  }
+  if (!subs.busyStarted) subs.busyStarted = Date.now();
+  const show = () => {
+    const s = Math.round((Date.now() - subs.busyStarted) / 1000);
+    box.replaceChildren(el("span", "bg-spin"), el("span", "", `${subs.busy}${s >= 2 ? ` (${s} s)` : ""}`));
+  };
+  box.hidden = false;
+  $("subs-box").classList.add("busy");
+  show();
+  subs.busyTick = setInterval(show, 1000);
+}
+function subsIdle() { subs.busyStarted = 0; subsBusy(null); }
+
 async function openSubscriptions() {
-  $("subs-list").replaceChildren(el("p", "p-note", "Reading the last 12 months of mail with an unsubscribe link…"));
+  $("subs-list").replaceChildren();
   $("subs-count").textContent = "";
   if (!$("subs-box").open) $("subs-box").showModal();
+  subs.busyStarted = 0;
+  subsBusy("Reading the last 12 months of mailing lists, newsletters, and notices…");
   try {
     subs.list = await invoke("subscriptions");
+    subs.tops = await invoke("auto_sort_folders").catch(() => null);
+    subsCategoryTicks();
+    for (const x of subs.list) if (!x.kind_choice) x.autoKind = x.kind;
+    subsAccountTicks();
+    subsIdle();
+    // the mailing lists' counts, when a day old, are counted again in the background; the list
+    // shows what was counted last meanwhile, then again with the new counts
+    countListsThenRefresh(false);
   } catch (err) {
+    subsIdle();
     $("subs-list").replaceChildren(el("p", "p-note", `Couldn't read them: ${err}`));
     return;
   }
   renderSubscriptions();
 }
 
+/** Counts the mailing lists again in the background (when due, or `force`), with how far it is
+ *  in the window's count line, then shows the list again. */
+async function countListsThenRefresh(force) {
+  let counted = false;
+  try { counted = await invoke("list_count", { force }); } catch (err) { subsIdle(); status(`Counting the mailing lists: ${err}`); return; }
+  if (counted && $("subs-box").open) {
+    subsBusy("Mailing lists counted: showing them…");
+    subs.list = await invoke("subscriptions").catch(() => subs.list);
+    for (const x of subs.list) if (!x.kind_choice) x.autoKind = x.kind;
+    subsAccountTicks();
+    subsIdle();
+    renderSubscriptions();
+    status("Mailing lists counted again.");
+  } else {
+    subsIdle();
+    if ($("subs-box").open) renderSubscriptions();
+  }
+}
+window.__TAURI__.webviewWindow.getCurrentWebviewWindow().listen("list-count", (e) => {
+  if ($("subs-box").open) {
+    subsBusy(e.payload);
+    if (!subs.list.some((x) => x.kind === "Mailing list")) renderSubscriptions();
+  }
+}).catch(() => {});
+
+/** The Kind cell: for a list, a choice that sticks, with the numbers it's judged by; else the kind in words. */
+function subsKindCell(s) {
+  // any row's kind can be corrected; Mailing list only for mail with a List-Id
+  const td = el("td", "subs-kind-cell");
+  const pick = el("select");
+  pick.setAttribute("aria-label", `What kind of mail is ${subsTitle(s)}?`);
+  const kinds = [["", s.autoKind ? `${s.autoKind} (Eleonora's guess)` : "Eleonora's guess"]];
+  if (s.list_id || s.list_address) kinds.push(["list", "Mailing list"]);
+  kinds.push(["notifications", "Notifications"], ["marketing", "Marketing"], ...(subs.tops?.custom || []).map((c) => [`cat:${c.name}`, c.name]));
+  options(pick, kinds, s.kind_choice || "");
+  pick.title = "Eleonora guesses from its mail; your choice wins, here and in the spam filter, which files its new mail by it. A mailing list is one people write to and answer each other on.";
+  pick.addEventListener("change", async () => {
+    const kind = pick.value || null;
+    try {
+      await invoke("subscription_kind_set", { key: s.key, listId: s.list_address || s.list_id || null, kind });
+      s.kind_choice = kind;
+      s.kind = kind === "list" ? "Mailing list" : kind === "notifications" ? "Notifications" : kind === "marketing" ? "Marketing" : kind?.startsWith("cat:") ? kind.slice(4) : (s.autoKind || s.kind);
+      status(kind ? `${subsTitle(s)} is ${s.kind === "Mailing list" ? "a mailing list" : s.kind} from now on: new mail is filed that way. Auto-Sort moves a mailing list's mail already here.` : `${subsTitle(s)}: Eleonora's guess again.`);
+      renderSubscriptions();
+    } catch (err) { showError("Saving its kind", err); }
+  });
+  td.append(pick);
+  if (s.list_stats) td.append(el("div", "p-note", s.list_stats));
+  return td;
+}
+
+/** A tick for each category of yours, beside Mailing lists, Notifications, and Marketing. */
+function subsCategoryTicks() {
+  const box = document.querySelector(".subs-kinds");
+  box.querySelectorAll(".subs-kind-own").forEach((l) => l.remove());
+  for (const c of subs.tops?.custom || []) {
+    const label = el("label", "subs-kind-own");
+    const tick = el("input", "subs-kind");
+    tick.type = "checkbox";
+    tick.value = c.name;
+    tick.checked = true;
+    tick.addEventListener("change", renderSubscriptions);
+    label.append(tick, ` ${c.name}`);
+    box.append(label);
+  }
+}
+
+/** The accounts ticked (none ticked or every one = every account). */
+function subsChosenAccounts() {
+  const boxes = [...document.querySelectorAll(".subs-account")];
+  const on = boxes.filter((b) => b.checked).map((b) => b.value);
+  return on.length === boxes.length ? [] : on;
+}
+/** A row's counts in the accounts ticked: [12 months, 30 days]. */
+function subsCounts(s) {
+  const chosen = subsChosenAccounts();
+  if (!chosen.length) return [s.year, s.month];
+  let year = 0, month = 0;
+  for (const a of chosen) { const c = s.accounts?.[a]; if (c) { year += c[0]; month += c[1]; } }
+  return [year, month];
+}
+/** The account ticks, from every account the subscriptions arrive in (remembered). */
+function subsAccountTicks() {
+  const all = [...new Set(subs.list.flatMap((s) => Object.keys(s.accounts || {})))].sort();
+  // shared mailboxes (other people's, or a team's such as noc@) are unticked at first
+  const shared = new Set((state.accounts?.accounts || []).filter((a) => a.kind === "graph-shared").map((a) => (a.address || "").toLowerCase()));
+  let off = all.filter((a) => shared.has(a));
+  try { const kept = localStorage.getItem("subsAccountsOff"); if (kept) off = JSON.parse(kept); } catch { /* none */ }
+  const box = $("subs-accounts");
+  box.replaceChildren(el("span", "subs-label", "Accounts:"), ...all.map((a) => {
+    const label = el("label");
+    const tick = el("input", "subs-account");
+    tick.type = "checkbox";
+    tick.value = a;
+    tick.checked = !off.includes(a);
+    tick.addEventListener("change", () => {
+      const now = [...document.querySelectorAll(".subs-account")].filter((b) => !b.checked).map((b) => b.value);
+      try { localStorage.setItem("subsAccountsOff", JSON.stringify(now)); } catch { /* not kept */ }
+      renderSubscriptions();
+    });
+    label.append(tick, ` ${a}${shared.has(a) ? " (shared)" : ""}`);
+    return label;
+  }));
+  box.hidden = all.length < 2;
+}
+
 function renderSubscriptions() {
   const find = $("subs-find").value.trim().toLowerCase();
-  const kind = $("subs-kind").value;
+  const kinds = new Set([...document.querySelectorAll(".subs-kind:checked")].map((c) => c.value));
   const left = $("subs-left").checked;
-  const rows = subs.list.filter((s) => (!kind || s.kind === kind)
+  const few = $("subs-few").checked;
+  const ruled = $("subs-ruled").checked;
+  // sorted by the column chosen
+  const by = subs.sort || { key: "year", down: true };
+  const value = (s) => ({ name: subsTitle(s).toLowerCase(), kind: s.kind, month: subsCounts(s)[1], year: subsCounts(s)[0], last: s.last })[by.key];
+  const rows = subs.list.filter((s) => kinds.has(s.kind)
+    && !s.blocked
+    && (ruled || !s.ruled)
+    && subsCounts(s)[0] > 0
+    && (few || subsCounts(s)[0] >= 3)
     && (left || !s.unsubscribed)
     && (!find || `${s.name} ${s.address} ${s.list_id ?? ""}`.toLowerCase().includes(find)));
-  const total = rows.reduce((n, s) => n + s.year, 0);
+  rows.sort((a, b) => { const x = value(a), y = value(b); return (x < y ? -1 : x > y ? 1 : 0) * (by.down ? -1 : 1) || subsCounts(b)[0] - subsCounts(a)[0]; });
+  const total = rows.reduce((n, s) => n + subsCounts(s)[0], 0);
   $("subs-count").textContent = `${number.format(rows.length)} senders, ${number.format(total)} messages in 12 months`;
+  // (the table: sender, kind, how often, then what can be done)
   const table = el("table", "subs-table");
   const head = el("tr");
-  for (const h of ["From", "Kind", "Mailbox", "30 days", "12 months", "Last", ""]) head.append(el("th", "", h));
+  for (const [key, h] of [["name", "Sender"], ["kind", "Kind"], ["month", "30 days"], ["year", "12 months"], ["last", "Last"], [null, "What you can do"]]) {
+    const th = el("th", key ? "sortable" : "", `${h}${key && by.key === key ? (by.down ? " ▼" : " ▲") : ""}`);
+    if (key) {
+      th.tabIndex = 0;
+      th.title = "Sort by this column (again: the other way)";
+      th.setAttribute("aria-sort", by.key === key ? (by.down ? "descending" : "ascending") : "none");
+      const pick = () => { subs.sort = { key, down: by.key === key ? !by.down : ["month", "year", "last"].includes(key) }; renderSubscriptions(); };
+      th.addEventListener("click", pick);
+      th.addEventListener("keydown", (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); pick(); } });
+    }
+    head.append(th);
+  }
   table.append(head);
   for (const s of rows.slice(0, 1000)) {
     const tr = el("tr", s.unsubscribed ? "subs-left" : "");
     const who = el("td", "subs-who");
-    who.append(el("div", "subs-name", s.name || s.address), el("div", "p-note", s.list_id ? `${s.address} · list ${s.list_id}` : s.address));
-    const last = new Date(s.last * 1000).toLocaleDateString();
-    tr.append(who, el("td", "", s.kind), el("td", "", s.mailbox), el("td", "num", number.format(s.month)), el("td", "num", number.format(s.year)), el("td", "", last));
+    // a list by its own name and how many write to it; anything else by its sender
+    const isList = s.kind === "Mailing list" && s.list_name;
+    who.append(el("div", "subs-name", subsTitle(s)), el("div", "p-note", (isList
+      ? [s.list_address || `list ${listIdOf(s.list_id)}`, s.people ? `${number.format(s.people)} ${s.people === 1 ? "person writes" : "people write"} to it` : "", s.mailbox ? `to ${s.mailbox}` : ""]
+      : [s.address, s.list_id ? `List-Id ${listIdOf(s.list_id)}` : "", s.mailbox ? `to ${s.mailbox}` : ""]).filter(Boolean).join(" · ")));
+    const last = dateText(s.last * 1000);
+    const [year, month] = subsCounts(s);
+    tr.append(who, subsKindCell(s), el("td", "num", number.format(month)), el("td", "num", number.format(year)), el("td", "", last));
     const act = el("td", "subs-act");
+    if (s.ruled) act.append(el("div", "p-note", `Sorted by your rule “${s.ruled}”`));
     if (s.unsubscribed) {
-      act.append(el("div", "p-note", `Left on ${new Date(s.unsubscribed * 1000).toLocaleDateString()}${s.since_unsubscribed ? `; ${number.format(s.since_unsubscribed)} since` : ""}`));
+      act.append(el("div", "p-note", `Left on ${dateText(s.unsubscribed * 1000)}${s.since_unsubscribed ? `; ${number.format(s.since_unsubscribed)} since` : ""}`));
     }
     const show = el("button", "", "Show");
     show.title = "Show its mail";
-    show.addEventListener("click", () => { $("subs-box").close(); searchMail(s.list_id ? `list-id:"${s.list_id}"` : `from:${s.address}`); });
+    show.addEventListener("click", () => { $("subs-box").close(); if ($("prefs").open) $("prefs").close(); const chosen = subsChosenAccounts(); const only = chosen.length ? ` (${chosen.map((a) => `account:${a}`).join(" OR ")})` : ""; searchMail((s.list_address ? `recipient:${s.list_address}` : s.list_id ? `list-id:"${listIdOf(s.list_id)}"` : `from:${s.address}`) + only); });
     act.append(show);
     if (s.way) {
       const how = { "one-click": "Eleonora unsubscribes for you (one click)", page: "Opens its unsubscribe page in your browser", email: `Writes an unsubscribe message to ${s.way.address}` }[s.way.how];
@@ -9595,25 +12191,150 @@ function renderSubscriptions() {
     } else {
       act.append(el("span", "p-note", "no unsubscribe link"));
     }
+    if (s.kind === "Mailing list" ? s.list_address || s.list_id : true) {
+      const sort = el("button", "", "Auto-Sort");
+      sort.title = "Its own folder inside the top folder for its kind (the gear sets them), by a rule of yours, and its mail moved there now";
+      sort.addEventListener("click", () => autoSortRow(s, sort));
+      act.append(sort);
+    }
+    const block = el("button", "danger", "Block");
+    block.title = "Its mail goes to Spam from now on, and its last year's mail moves there now";
+    block.addEventListener("click", () => blockSubscription(s, block));
+    act.append(block);
     tr.append(act);
     table.append(tr);
   }
-  $("subs-list").replaceChildren(rows.length ? table : el("p", "p-note", "None."));
+  $("subs-list").replaceChildren(rows.length ? table : el("p", "p-note", subs.busy ? "Still looking: they appear here as soon as they're counted." : "None."));
   if (rows.length > 1000) $("subs-list").append(el("p", "p-note", `The first 1,000 of ${number.format(rows.length)} are listed: find a sender to narrow it.`));
+}
+
+/** What a row is called: a mailing list by its name, else its sender. */
+function subsTitle(s) { return s.kind === "Mailing list" && s.list_name ? s.list_name : s.name || s.address; }
+/** A List-Id's own id, without its name ("eudora-dev.hades.listmoms.net"). */
+function listIdOf(listId) { const m = /<([^>]*)>/.exec(listId || ""); return (m ? m[1] : listId || "").trim(); }
+
+/** Auto-Sort: any row into a folder of its own
+ *  inside the top folder for its kind (Lists, Notifications, Bulk/Marketing; the gear sets them),
+ *  named after the list (the part before the @, or its List-Id's first part) or the sender, as
+ *  you like; a rule of yours files its new mail there, and its mail is moved there now. */
+async function autoSortRow(s, button) {
+  const tops = await invoke("auto_sort_folders").catch(() => ({ list: "Lists", notifications: "Notifications", marketing: "Bulk/Marketing", custom: [] }));
+  const own = (tops.custom || []).find((c) => c.name === s.kind);
+  const kind = s.kind === "Mailing list" ? "list" : s.kind === "Marketing" ? "marketing" : s.kind === "Notifications" ? "notifications" : own ? `cat:${own.name}` : "notifications";
+  const top = kind === "list" ? tops.list : kind === "marketing" ? tops.marketing : own ? own.folder : tops.notifications;
+  // a list's mail is found by its address or List-Id, whatever its category
+  const isList = !!(s.list_address || s.list_id) && (kind === "list" || own);
+  const list = isList ? s.list_address || listIdOf(s.list_id) : null;
+  const plain = (s.name || "").replace(/^["']|["']$/g, "").replace(/ via .*$/i, "").trim();
+  const suggested = isList
+    ? (s.list_address ? s.list_address.split("@")[0] : listIdOf(s.list_id).split(".")[0]) || subsTitle(s)
+    : plain && !plain.includes("@") ? plain : s.key.replace(/^.*@/, "").split(".")[0];
+  const what = isList ? `mail written to ${list}` : `mail from ${s.key.includes("@") ? s.key : `anyone at ${s.key}`}`;
+  const chosen = subsChosenAccounts();
+  const name = await askText(`Auto-Sort ${subsTitle(s)}`, `Its folder inside ${top} (${what} goes there from now on, and its mail${chosen.length ? ` in ${chosen.join(", ")}` : ""} moves there now):`, suggested, "Auto-Sort");
+  if (name == null || !name.trim()) return;
+  button.disabled = true;
+  try {
+    subs.busyStarted = 0;
+    subsBusy(`Auto-Sort: moving ${subsTitle(s)}'s mail into ${top}/${name.trim()}…`);
+    const [folder, moved, made] = await (isList
+      ? invoke("list_auto_sort", { list, name: name.trim(), accounts: chosen, kind })
+      : invoke("sender_auto_sort", { key: s.key, name: name.trim(), kind, accounts: chosen })).finally(subsIdle);
+    s.kind_choice = kind;
+    s.ruled = folder;
+    status(`${subsTitle(s)}: ${number.format(moved)} message${moved === 1 ? "" : "s"} moved into ${folder}; new mail goes there by your rule (${made ? "made" : "changed"} in Mail Filter Rules).`);
+    renderSubscriptions();
+  } catch (err) {
+    showError("Auto-Sort", err);
+  } finally {
+    button.disabled = false;
+  }
+}
+
+/** The gear: the top folder Auto-Sort files each kind into. */
+async function autoSortFoldersBox() {
+  const tops = await invoke("auto_sort_folders").catch(() => ({ list: "Lists", notifications: "Notifications", marketing: "Bulk/Marketing" }));
+  $("asf-list").value = tops.list;
+  $("asf-notifications").value = tops.notifications;
+  $("asf-marketing").value = tops.marketing;
+  $("asf-own").replaceChildren();
+  for (const c of tops.custom || []) addCategoryRow(c.name, c.folder);
+  $("asf-box").showModal();
+}
+/** One category of yours in the gear's window: its name, its top folder, Remove. */
+function addCategoryRow(name = "", folder = "") {
+  const row = el("div", "asf-own-row");
+  const n = el("input", "asf-own-name");
+  n.type = "text";
+  n.value = name;
+  n.placeholder = "Newsletters";
+  n.setAttribute("aria-label", "Category name");
+  const f = el("input", "asf-own-folder");
+  f.type = "text";
+  f.value = folder;
+  f.placeholder = "its top folder (empty: the same as its name)";
+  f.setAttribute("aria-label", "Its top folder");
+  const remove = el("button", "", "Remove");
+  remove.type = "button";
+  remove.addEventListener("click", () => row.remove());
+  row.append(n, f, remove);
+  $("asf-own").append(row);
+  n.focus();
+}
+$("asf-add").addEventListener("click", () => addCategoryRow());
+$("subs-folders-gear").addEventListener("click", autoSortFoldersBox);
+$("asf-cancel").addEventListener("click", () => $("asf-box").close());
+$("asf-save").addEventListener("click", async () => {
+  try {
+    const custom = [...document.querySelectorAll(".asf-own-row")].map((r) => ({ name: r.querySelector(".asf-own-name").value, folder: r.querySelector(".asf-own-folder").value })).filter((c) => c.name.trim());
+    const kept = await invoke("auto_sort_folders_set", { folders: { list: $("asf-list").value, notifications: $("asf-notifications").value, marketing: $("asf-marketing").value, custom } });
+    $("asf-box").close();
+    subs.tops = kept;
+    subsCategoryTicks();
+    renderSubscriptions();
+    const own = kept.custom.map((c) => `${c.name} into ${c.folder}`);
+    status(`Auto-Sort files mailing lists into ${kept.list}, notifications into ${kept.notifications}, marketing into ${kept.marketing}${own.length ? `, ${own.join(", ")}` : ""}.`);
+  } catch (err) { showError("Saving the folders", err); }
+});
+
+/** Block: the sender to Spam from now on, and its last year's mail moved there. */
+async function blockSubscription(s, button) {
+  const who = subsTitle(s);
+  const what = s.list_address ? `Every message written to ${s.list_address} goes to Spam from now on, whoever writes it (by a rule of yours you can change),`
+    : s.list_id ? `Every message of the list ${listIdOf(s.list_id)} goes to Spam from now on, whoever writes it,` : `Its mail goes to Spam from now on (from ${s.address}, and the same mailing from other addresses),`;
+  const chosen = subsChosenAccounts();
+  const where = chosen.length ? ` In ${chosen.join(", ")} only.` : "";
+  const ok = await askYesNo(`Block ${who}?`, `${what} and its ${number.format(subsCounts(s)[0])} messages from the last 12 months move to Spam now.${where} Nothing is sent to the sender.
+
+Not Spam on any of its messages undoes it.`, "Block");
+  if (!ok) return;
+  button.disabled = true;
+  try {
+    subs.busyStarted = 0;
+    subsBusy(`Blocking ${who}: moving its mail to Spam…`);
+    const [, moved] = await invoke("subscription_block", { key: s.key, address: s.address, newest: s.newest, accounts: subsChosenAccounts(), listAddress: s.list_address ?? null }).finally(subsIdle);
+    s.blocked = true;
+    status(`Blocked ${who}: ${number.format(moved)} message${moved === 1 ? "" : "s"} moved to Spam.`);
+    renderSubscriptions();
+  } catch (err) {
+    showError("Blocking", err);
+  } finally {
+    button.disabled = false;
+  }
 }
 
 async function unsubscribeFrom(s, button) {
   const how = { "one-click": "Eleonora will tell the sender's server to stop (one click, as the sender offers).", page: "Eleonora opens the sender's unsubscribe page in your browser: finish there.", email: `Eleonora opens a message to ${s.way.address} asking to leave: press Send.` }[s.way.how];
-  const ok = await askYesNo(`Unsubscribe from ${s.name || s.address}?`, `${how}\n\n${number.format(s.year)} messages in the last 12 months, ${number.format(s.month)} in the last 30 days.`, "Unsubscribe");
+  const ok = await askYesNo(`Unsubscribe from ${subsTitle(s)}?`, `${how}\n\n${number.format(s.year)} messages in the last 12 months, ${number.format(s.month)} in the last 30 days.`, "Unsubscribe");
   if (!ok) return;
   button.disabled = true;
   try {
     const r = await invoke("unsubscribe", { key: s.key, newest: s.newest });
     if (r.done === "unsubscribed") {
-      status(r.status < 400 ? `Unsubscribed from ${s.name || s.address}.` : `${s.name || s.address} answered ${r.status}: it may not have worked; try its page (Show, then the link in a message).`);
+      status(r.status < 400 ? `Unsubscribed from ${subsTitle(s)}.` : `${subsTitle(s)} answered ${r.status}: it may not have worked; try its page (Show, then the link in a message).`);
     } else if (r.done === "open-page") {
       await invoke("open_link", { url: r.url });
-      status(`Opened ${s.name || s.address}'s unsubscribe page in your browser.`);
+      status(`Opened ${subsTitle(s)}'s unsubscribe page in your browser.`);
     } else if (r.done === "write-to") {
       await invoke("open_compose", { mode: "new", to: r.address, subject: r.subject });
     }
@@ -9627,8 +12348,10 @@ async function unsubscribeFrom(s, button) {
   }
 }
 $("subs-find").addEventListener("input", renderSubscriptions);
-$("subs-kind").addEventListener("change", renderSubscriptions);
+for (const c of document.querySelectorAll(".subs-kind")) c.addEventListener("change", renderSubscriptions);
 $("subs-left").addEventListener("change", renderSubscriptions);
+$("subs-few").addEventListener("change", renderSubscriptions);
+$("subs-ruled").addEventListener("change", renderSubscriptions);
 $("subs-close").addEventListener("click", () => $("subs-box").close());
 $("list-subs").addEventListener("click", openSubscriptions);
 
@@ -9648,6 +12371,7 @@ const ACTIONS = {
   "priority-raise": () => changePriority(0, -1),
   "priority-lower": () => changePriority(0, 1),
   "change-label": openLabelPicker,
+  "label-menu": () => labelMenuFrom(document.activeElement?.closest?.('[data-act="label-menu"]') || (READER ? $("m-subject") : lastLabelAnchor)),
   "flag-todo": flagAsTodo,
   "add-trip": addToTrips,
   "empty-trash": openEmptyTrash,
@@ -9657,8 +12381,8 @@ const ACTIONS = {
   print: printMessage,
   "read-aloud": readAloud,
   "stop-reading": () => { stopSpeaking(); status("Stopped reading."); },
-  signatures: settingsAt("mail", openSignatures),
-  plugins: settingsAt("programs", openPlugins),
+  signatures: settingsAt("signatures", openSignatures),
+  plugins: settingsAt("plugins", openPlugins),
   "mailbox-in": () => openRole("in"),
   "mailbox-junk": () => openRole("junk"),
   "mailbox-trash": () => openRole("trash"),
@@ -9688,7 +12412,7 @@ const ACTIONS = {
   "transfer-new": () => newMailbox(true),
   delete: deleteSelected,
   "to-trash": deleteSelected,
-  filters: settingsAt("mail", () => openFilters()),
+  filters: settingsAt("rules", () => openFilters()),
   "make-filter": makeFilter,
   "filter-messages": filterMessages,
   "sort-selected": sortSelected,
@@ -9697,7 +12421,7 @@ const ACTIONS = {
   "save-files": saveMessagesAsFiles,
   subscriptions: openSubscriptions,
   "address-book": openAddressBook,
-  "spam-rules": settingsAt("mail", () => openSpamRules()),
+  "spam-rules": settingsAt("spam", () => openSpamRules()),
   "mark-spam": () => markSpam(true),
   "mark-not-spam": () => markSpam(false),
   undo: undoHere,
@@ -9718,7 +12442,7 @@ const ACTIONS = {
   backup: openBackup,
   "phone-send": openPhoneSend,
   stats: () => openStats(),
-  outbox: openOutbox,
+  outbox: openOut,
   "send-queued": sendQueued,
   "old-attachments": openOldAttachments,
   "export-classic": openExportClassic,
@@ -9737,10 +12461,11 @@ const ACTIONS = {
   "go-people": () => openAddressBook(),
   "go-todo": () => openTodo(),
   "new-appointment": async () => { await openCalendar(); openNewAppointment(); },
-  "settings-labels": settingsAt("mail"),
-  "settings-mail": settingsAt("mail"),
+  "settings-labels": settingsAt("labels"),
+  "settings-mail": settingsAt("replies"),
   "add-account": () => openAccount(),
   mailboxes: toggleMailboxes,
+  preview: togglePreview,
   about: () => openAbout(),
   "check-updates": () => checkUpdates(true),
 };
@@ -9770,14 +12495,92 @@ async function chosenItems() {
 /** Sort with the Spam Filter: decides for the selection (or the list), shows where each
  *  would go and why; nothing moves until Move. */
 async function sortSelected() {
-  const items = await chosenItems();
+  sortItems(await chosenItems());
+}
+
+/** Sort Existing Mail Again (Mail Filter Rules): the folders the spam
+ *  filter files into (Lists, Bulk, Notifications and what's inside them), and the Inboxes when
+ *  chosen, through the same review as Sort with the Spam Filter. */
+async function resortExisting(only) {
+  // from Mailing Lists and Subscriptions: only Lists and its folders
+  const where = only || await ask({
+    title: "Sort Existing Mail Again",
+    text: "Put mail already sorted where the rules now say? Every move is shown first; nothing moves until you choose Move.",
+    buttons: [{ label: "Cancel", value: null }, { label: "Sorted Folders and Inboxes", value: "inbox" }, { label: "Sorted Folders", value: "sorted" }, { label: "Lists Only", value: "lists", primary: true }],
+  });
+  if (!where) return;
+  const top = (f) => shownPath(f.path).split("/")[0].toLowerCase();
+  // (the list sort looks in Notifications too, where old lists were once filed as notices: only
+  // a list's mail moves from there)
+  const tops = where === "lists" ? ["lists", "notifications"] : ["lists", "bulk", "notifications"];
+  const folders = (state.folders || []).filter((f) => tops.includes(top(f)) || (where === "inbox" && shownPath(f.path).toLowerCase() === "inbox"));
+  if (!folders.length) { status(where === "lists" ? "Nothing has been sorted into Lists yet." : "Nothing has been sorted into Lists, Bulk, or Notifications yet."); return; }
+  status(`Gathering the mail in ${number.format(folders.length)} folders…`);
+  let items = [];
+  try {
+    for (const f of folders) {
+      const ids = await invoke("list_ids", { folders: [f.id], hideSent: false, filtered: false, recent: null, view: null, accounts: null });
+      for (const [id] of ids) items.push({ id, from: f.id });
+    }
+  } catch (err) { showError("Gathering the mail", err); return; }
+  if (!items.length) { status("Lists is empty: nothing to sort."); return; }
+  if (where === "lists") {
+    // the list sort says what it does and names its folders, never "the spam filter" one tick per
+    // mailbox: each account's Lists with the folders inside it, its Online Archive's apart
+    const byFolder = new Map(folders.map((f) => [f.id, f]));
+    const groups = new Map();
+    for (const i of items) {
+      const f = byFolder.get(i.from);
+      const archive = /^online archive\//i.test(f.path);
+      const key = `${f.account}\u0000${archive}`;
+      if (!groups.has(key)) groups.set(key, { label: archive ? `${f.account}, its Online Archive` : f.account, items: [], notices: 0 });
+      groups.get(key).items.push(i);
+      if (top(f) === "notifications") groups.get(key).notices += 1;
+    }
+    const list = [...groups.values()].sort((a, b) => b.items.length - a.items.length);
+    const box = el("div", "resort-lists");
+    const ticks = list.map((g) => {
+      const label = el("label", "p-row");
+      const tick = el("input");
+      tick.type = "checkbox";
+      tick.checked = true;
+      const inLists = g.items.length - g.notices;
+      label.append(tick, ` ${g.label}: ${number.format(inLists)} in Lists${g.notices ? `, ${number.format(g.notices)} in Notifications` : ""}`);
+      box.append(label);
+      return tick;
+    });
+    const ok = await ask({
+      title: "Sort Mail Already in Lists Again",
+      text: `Look again at the mail in Lists and Notifications, in the mailboxes ticked below?\n\n` +
+        `Each real mailing list (a discussion list people write to and reply on, named by its List-Id) gets a folder of its own inside Lists, named after the list, and a rule of your own in Mail Filter Rules ("Mailing list: <name>") that you can change later. A list one of your rules already handles gets no new rule. ` +
+        `Mail that came through list software but isn't a discussion list, such as marketing and notifications, is proposed for Bulk/Marketing or Notifications themselves: no folders are made for it. From Notifications only a mailing list's mail moves (lists once filed there as notices, such as Eudora-Dev's); the rest stays where it is.\n\n` +
+        `Nothing moves until you've seen every proposed move and chosen Move. You can stop it from the status bar.`,
+      content: box,
+      buttons: [{ label: "Cancel", value: null }, { label: "Look at Them", value: true, primary: true }],
+    });
+    if (!ok) return;
+    items = list.filter((g, n) => ticks[n].checked).flatMap((g) => g.items);
+    if (!items.length) { status("No mailbox was ticked: nothing sorted."); return; }
+    status(`Deciding where ${number.format(items.length)} messages go takes ${aboutTime(items.length)}…`);
+  }
+  if ($("spam-rules").open) $("spam-rules").close();
+  if ($("subs-box").open) $("subs-box").close();
+  sortItems(items, where === "lists", where === "lists");
+}
+
+// how long deciding takes: about 330 messages a second on half the processor
+function aboutTime(n) {
+  const minutes = Math.max(1, Math.round(n / 330 / 60));
+  return minutes >= 90 ? `about ${Math.round(minutes / 60)} hours` : minutes === 1 ? "about a minute" : `about ${minutes} minutes`;
+}
+
+async function sortItems(items, asked = false, lists = false) {
   if (!items.length) { status("Choose messages first."); return; }
   // a big run asks first, with how many, where and how long; about 330 messages a second on
   // half the processor
-  if (items.length > 10_000) {
+  if (items.length > 10_000 && !asked) {
     const folders = new Set(items.map((i) => i.from)).size;
-    const minutes = Math.max(1, Math.round(items.length / 330 / 60));
-    const took = minutes >= 90 ? `about ${Math.round(minutes / 60)} hours` : `about ${minutes} minutes`;
+    const took = aboutTime(items.length);
     const ok = await askYesNo(
       "Run the spam filter on all of these?",
       `Run the spam filter on ${number.format(items.length)} messages in ${number.format(folders)} mailbox${folders === 1 ? "" : "es"}? Deciding takes ${took}; nothing moves until you've looked at the result and chosen Move. You can stop it from the status bar.`,
@@ -9789,9 +12592,9 @@ async function sortSelected() {
   status(`Deciding where ${number.format(items.length)} messages go… (Stop is on the status bar)`);
   setTimeout(showBackgroundWork, 1000);
   try {
-    const [preview, rules] = await Promise.all([invoke("sort_preview", { items: items.map((i) => [i.id, i.from]) }), invoke("spam_rules")]);
+    const [preview, rules] = await Promise.all([invoke("sort_preview", { items: items.map((i) => [i.id, i.from]), lists }), invoke("spam_rules")]);
     sorting.rules = new Map(rules.map((r) => [r.key, r.name]));
-    showSortBox(preview);
+    showSortBox(preview, false, lists);
     status("");
   } catch (err) {
     if (String(err).startsWith("Stopped")) status(String(err));
@@ -9804,22 +12607,108 @@ function ruleLabel(key) {
   return sorting.rules.get(key) || key;
 }
 
-function showSortBox(preview, single = false) {
+function showSortBox(preview, single = false, lists = false) {
   sorting.proposals = preview.proposals;
   sorting.keep = new Set(preview.proposals.filter((p) => p.destination).map((p) => p.id));
   sorting.open = single ? preview.proposals[0]?.id : null;
   const counts = Object.entries(preview.counts).sort((a, b) => b[1] - a[1]).map(([c, n]) => `${number.format(n)} ${CATEGORY_NAMES[c] || c}`);
-  $("sort-title").textContent = single ? "Why the Spam Filter Decides This" : "Sort with the Spam Filter";
+  $("sort-title").textContent = single ? "Why the Spam Filter Decides This" : lists ? "Sort Mail Already in Lists Again" : "Sort with the Spam Filter";
   $("sort-summary").textContent = `${number.format(preview.looked_at)} messages: ${counts.join(", ")}.`;
+  // the list sort says what it will make: each list's folder, new or there already
+  document.querySelector("#sort-box .sort-lists-note")?.remove();
+  sorting.lists = lists;
+  sorting.group = null;
+  if (lists) {
+    // one row per folder the mail would go to, ticked as a whole: only the mailing lists ticked
+    // at first
+    const have = new Set((state.folders || []).map((f) => shownPath(f.path).toLowerCase()));
+    const groups = new Map();
+    for (const p of preview.proposals) {
+      if (!p.destination) continue;
+      if (!groups.has(p.destination)) {
+        groups.set(p.destination, { folder: p.destination, list: p.destination === "Lists" || p.destination.startsWith("Lists/"), kind: CATEGORY_NAMES[p.decision.category] || p.decision.category, ids: [], senders: new Map(), isNew: !have.has(p.destination.toLowerCase()) });
+      }
+      const g = groups.get(p.destination);
+      g.ids.push(p.id);
+      g.senders.set(p.from, (g.senders.get(p.from) || 0) + 1);
+    }
+    sorting.groups = [...groups.values()];
+    sorting.keep = new Set(sorting.groups.filter((g) => g.list).flatMap((g) => g.ids));
+    sorting.listsOnly = true;
+    sorting.groupSort = sorting.groupSort || { key: "n", down: true };
+    const box = el("div", "sort-lists-note");
+    box.append(el("p", "", "Only the mailing lists are ticked: untick any that isn't one, or tick other folders to move those too. Each mailing list's folder that's new is made inside Lists, with a rule of its own in Mail Filter Rules (unless one of your rules already handles that list). Click a column's heading to sort by it, and a row to see its messages below."));
+    const only = el("label", "p-row");
+    const onlyTick = el("input");
+    onlyTick.type = "checkbox";
+    onlyTick.checked = true;
+    onlyTick.addEventListener("change", () => { sorting.listsOnly = onlyTick.checked; renderSortGroups(); });
+    only.append(onlyTick, " Show mailing lists only");
+    box.append(only, el("div", "sort-groups"));
+    $("sort-summary").after(box);
+    renderSortGroups();
+  }
   options($("sort-show"), [["moving", "Messages that would move"], ["all", "All"], ...Object.keys(preview.counts).map((c) => [c, CATEGORY_NAMES[c] || c])], single ? "all" : "moving");
   for (const id of ["sort-check-all", "sort-check-none", "sort-go"]) $(id).hidden = single;
   renderSortList();
   if (!$("sort-box").open) $("sort-box").showModal();
 }
 
+/** The list sort's table: each folder the mail would go to, its kind, how many messages, the
+ *  senders it's from most, and whether it's new; a tick for all of its messages. */
+function renderSortGroups() {
+  const box = document.querySelector("#sort-box .sort-groups");
+  if (!box) return;
+  const { key, down } = sorting.groupSort;
+  const value = (g) => ({ folder: g.folder.toLowerCase(), kind: g.kind, n: g.ids.length, isNew: g.isNew ? 1 : 0 })[key];
+  const rows = sorting.groups
+    .filter((g) => !sorting.listsOnly || g.list)
+    .sort((a, b) => { const x = value(a), y = value(b); return (x < y ? -1 : x > y ? 1 : 0) * (down ? -1 : 1) || b.ids.length - a.ids.length; });
+  const table = el("table", "sort-group-table");
+  const head = el("tr");
+  head.append(el("th", "", ""));
+  for (const [k, label] of [["folder", "Folder"], ["kind", "Kind"], ["n", "Messages"], ["isNew", "New folder"]]) {
+    const th = el("th", "sortable", `${label}${key === k ? (down ? " ▼" : " ▲") : ""}`);
+    th.tabIndex = 0;
+    th.setAttribute("aria-sort", key === k ? (down ? "descending" : "ascending") : "none");
+    const pick = () => { sorting.groupSort = { key: k, down: key === k ? !down : k === "n" || k === "isNew" }; renderSortGroups(); };
+    th.addEventListener("click", pick);
+    th.addEventListener("keydown", (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); pick(); } });
+    head.append(th);
+  }
+  head.append(el("th", "", "Mostly from"));
+  table.append(head);
+  for (const g of rows) {
+    const tr = el("tr", sorting.group === g.folder ? "open" : "");
+    const tick = el("input");
+    tick.type = "checkbox";
+    tick.checked = g.ids.every((id) => sorting.keep.has(id));
+    tick.indeterminate = !tick.checked && g.ids.some((id) => sorting.keep.has(id));
+    tick.setAttribute("aria-label", `Move the ${g.ids.length} messages to ${g.folder}`);
+    tick.addEventListener("click", (e) => e.stopPropagation());
+    tick.addEventListener("change", () => { for (const id of g.ids) tick.checked ? sorting.keep.add(id) : sorting.keep.delete(id); renderSortList(); });
+    const td = el("td");
+    td.append(tick);
+    const senders = [...g.senders].sort((a, b) => b[1] - a[1]).slice(0, 2).map(([s]) => s).join("; ");
+    tr.append(td, el("td", "", g.folder), el("td", "", g.kind), el("td", "num", number.format(g.ids.length)), el("td", "", g.isNew ? "new" : ""), el("td", "sort-senders", senders));
+    tr.addEventListener("click", () => { sorting.group = sorting.group === g.folder ? null : g.folder; renderSortGroups(); renderSortList(); });
+    table.append(tr);
+  }
+  if (!rows.length) {
+    const tr = el("tr");
+    const td = el("td", "", sorting.listsOnly ? "No mailing lists found here." : "Nothing would move.");
+    td.colSpan = 6;
+    tr.append(td);
+    table.append(tr);
+  }
+  box.replaceChildren(table);
+}
+
 function renderSortList() {
   const show = $("sort-show").value;
-  const rows = sorting.proposals.filter((p) => show === "all" || (show === "moving" ? p.destination : p.decision.category === show));
+  const rows = sorting.proposals.filter((p) => (!sorting.lists || !sorting.group || p.destination === sorting.group) && (show === "all" || (show === "moving" ? p.destination : p.decision.category === show)));
+  // (the table's ticks follow the messages' own)
+  if (sorting.lists) requestAnimationFrame(renderSortGroups);
   const shown = rows.slice(0, 2000);
   $("sort-list").replaceChildren(...shown.map((p) => {
     const row = el("div", `sort-row${sorting.open === p.id ? " open" : ""}`);
@@ -9944,6 +12833,7 @@ async function renderSpamState() {
   $("sr-spamhaus-state").textContent = s.spamhaus ? "A key is kept on this computer: new mail is checked." : "No key: Spamhaus isn't asked.";
 }
 
+$("sr-resort").addEventListener("click", () => resortExisting());
 $("sr-arrival").addEventListener("change", async () => {
   const on = $("sr-arrival").checked;
   if (on && !(await askYesNo("Sort arriving mail", "Sort mail arriving from now on with the spam filter, in the mailboxes ticked below? (Old mail isn't touched.)", "Sort it"))) { $("sr-arrival").checked = false; return; }
@@ -10146,7 +13036,7 @@ $("sr-add-like").addEventListener("click", async () => {
     spamRules.adding.keys = keys;
     $("sr-like-preview").replaceChildren(
       el("div", "", `Looks at ${what}. It catches ${number.format(count)} messages from the last year; the newest:`),
-      ...sample.map(([, date, from, subject]) => el("div", "sr-sample", `${new Date(date * 1000).toLocaleDateString()} · ${from} · ${subject}`)),
+      ...sample.map(([, date, from, subject]) => el("div", "sr-sample", `${dateText(date * 1000)} · ${from} · ${subject}`)),
     );
     $("sr-new-name").value = `Like “${sample[0]?.[3]?.slice(0, 40) || what}”`;
   } catch (err) {
@@ -10211,12 +13101,33 @@ $("list").addEventListener("contextmenu", (e) => {
   rowMenu.style.left = `${Math.min(e.clientX, innerWidth - rowMenu.offsetWidth - 8)}px`;
   rowMenu.style.top = `${Math.min(e.clientY, innerHeight - rowMenu.offsetHeight - 8)}px`;
 });
+let lastLabelAnchor = null;
 rowMenu.addEventListener("click", (e) => {
   const b = e.target.closest("[data-act]");
   rowMenu.hidden = true;
+  // (the right-click menu's label item opens the label menu where the right-click was)
+  if (b?.dataset.act === "label-menu") { openLabelMenu(parseFloat(rowMenu.style.left) || 200, parseFloat(rowMenu.style.top) || 200); return; }
   if (b) ACTIONS[b.dataset.act]?.();
 });
 document.addEventListener("click", (e) => { if (!rowMenu.contains(e.target)) rowMenu.hidden = true; });
+// Resting on Transfer To… or Copy To… for a second opens the mailbox chooser, as a submenu
+// would.
+{
+  let wait = null;
+  for (const act of ["transfer", "copy-to"]) {
+    const b = rowMenu.querySelector(`[data-act="${act}"]`);
+    if (!b) continue;
+    b.addEventListener("mouseenter", () => {
+      clearTimeout(wait);
+      wait = setTimeout(() => {
+        if (rowMenu.hidden || !b.matches(":hover")) return;
+        rowMenu.hidden = true;
+        ACTIONS[act]?.();
+      }, 1000);
+    });
+    b.addEventListener("mouseleave", () => clearTimeout(wait));
+  }
+}
 
 $("list").addEventListener("keydown", (e) => {
   if (e.key === "Delete") { e.preventDefault(); deleteSelected(); }
@@ -10226,7 +13137,23 @@ $("list").addEventListener("keydown", (e) => {
 // menu bar commands meant for this window (a message inside it gets its own: Send, Save
 // Draft, Attach File, Close)
 let lastMenu = { id: "", at: 0 };
-window.__TAURI__.webviewWindow.getCurrentWebviewWindow().listen("menu", (e) => {
+window.__TAURI__.webviewWindow.getCurrentWebviewWindow().listen("menu", (e) => runMenu(e.payload));
+/** Ctrl+1's command in this look (as each look's menu bar gives it). */
+function ctrlOneCommand() {
+  if (state.uiMode.classic) return "mailbox-in";
+  const menus = state.uiMode.menus;
+  if (menus === "mac-mail") return "mailbox-in";
+  return ["outlook", "thunderbird", "gmail", "yahoo"].includes(menus) ? "go-mail" : "all-mail";
+}
+// Ctrl+1 taken by the page too; a message or a window being written passes it on, as Ctrl+F6. The
+// menu bar's own, when it comes too, is the same command within half a second and counts once.
+document.addEventListener("keydown", (e) => {
+  if (READER || e.code !== "Digit1" && e.code !== "Numpad1" || !(e.ctrlKey || e.metaKey) || e.altKey || e.shiftKey) return;
+  e.preventDefault();
+  runMenu(ctrlOneCommand());
+});
+function runMenu(payload) {
+  const e = { payload };
   // the same command twice within half a second is one click
   const now = Date.now();
   if (e.payload === lastMenu.id && now - lastMenu.at < 500) return;
@@ -10239,11 +13166,15 @@ window.__TAURI__.webviewWindow.getCurrentWebviewWindow().listen("menu", (e) => {
   // a message window: one of its own takes its menu commands; one inside Eleonora gets them from
   // the main page (it hears the main window's too, and mustn't act on them twice)
   if (READER) { if (!READER_FRAME) window.readerAction(e.payload); return; }
+  // Ctrl+1 (In, All Mail, Mail, Go to Inbox: each look's) with messages open over the list
+  // brings back the list and preview as they were; again, it opens its mailbox
+  if (["mailbox-in", "all-mail", "go-mail"].includes(e.payload) && !state.uiMode.ctrl1_opens_always && showMailbox()) return;
   const reading = activeReader();
   if (reading) { reading.contentWindow.readerAction?.(e.payload); return; }
   if (e.payload === "close") return; // (Close never closes the main window)
+  if (labelCommand(e.payload)) return;
   ACTIONS[e.payload]?.();
-});
+}
 
 // ------------------------------------------------------------------ start
 
@@ -10263,6 +13194,7 @@ async function start() {
     d.prepend(x);
   }
   document.body.classList.toggle("no-mailboxes", store.get("hideMailboxes", false) === true);
+  syncMenuChecks();
   applySkin();
   applyCompactHeaders();
   // what was on screen last time, at once; the library catches up behind it
@@ -10273,6 +13205,7 @@ async function start() {
     const info = await invoke("info");
     mark("info");
     state.libraryPath = info.path || "";
+    if ($("p-libdir-path")) $("p-libdir-path").textContent = state.libraryPath || "(none)";
     if (info.replaced && !READER) {
       // a restored library took the old one's place: what was cached from the old one goes
       for (const key of [CACHE_KEY, "lastMessage", "lastView", "viewCache", "abCache"]) {
@@ -10282,6 +13215,10 @@ async function start() {
       location.reload();
       return;
     }
+    if (info.moved && !READER) tell("Library moved", info.moved);
+    if (info.move_failed && !READER) tell("The library wasn't moved", `${info.move_failed}
+
+Your library opens where it was, as it was.`);
     if (info.replace_failed) tell("The restored library wasn't put in place", `${info.replace_failed}
 
 The library you had opens as it was.`);
@@ -10301,11 +13238,29 @@ The library you had opens as it was.`);
       await loadPictureSettings();
       await loadLabels();
       try { state.uiMode = await invoke("ui_mode_get"); } catch { /* defaults */ } // (read only: the menu bar is the main window's)
+      toolbarForLook();
+      // the look changed in the main window: this window's toolbar follows
+      const followLook = (key) => {
+        if (!key || key === state.skin) return;
+        state.skin = key;
+        applySkin();
+        toolbarForLook();
+        if (current) showMessage(current.id);
+      };
+      window.__TAURI__.event.listen("skin", (e) => followLook(e.payload));
+      // (a message open inside the main window: told directly, its frame doesn't get the event)
+      window.readerFollowLook = followLook;
       await showMessage(READER);
       document.title = current?.subject || "Message";
+      // (a message in a window of its own: Ctrl+F4 closes that window)
+      if (!READER_FRAME) document.addEventListener("keydown", (e) => { if (e.key === "F4" && e.ctrlKey && !e.altKey) { e.preventDefault(); closeThisReader(); } });
       if (READER_FRAME) {
         document.addEventListener("keydown", (e) => {
           if (e.key === "Escape" && $("m-find").hidden && !document.querySelector("dialog[open]")) window.parent.closeReader?.(READER_FRAME);
+          // (Ctrl+F4: this message closes, as a window's own in classic Eudora)
+          if (e.key === "F4" && e.ctrlKey && !e.altKey) { e.preventDefault(); closeThisReader(); return; }
+          // (Ctrl+F6, Ctrl+Tab: the main window's next window tab)
+          if ((e.key === "F6" || e.key === "Tab" || e.code === "Digit1" || e.code === "Numpad1") && e.ctrlKey && !e.altKey) { e.preventDefault(); window.parent.document.dispatchEvent(new KeyboardEvent("keydown", { key: e.key, code: e.code, ctrlKey: true, shiftKey: e.shiftKey })); }
         });
       }
       return;
@@ -10371,6 +13326,7 @@ The library you had opens as it was.`);
     // the exact totals in the background, quietly
     loadAccounts().then(renderSidebar).catch((err) => console.warn("counting", err)).finally(() => recountLazily(false));
     setInterval(refresh, REFRESH_EVERY);
+    setInterval(syncShownFlags, 3000);
     setInterval(async () => { if (await pullChoices()) applyChoices(); }, 60_000);
     showDownload();
     invoke("get_pause").then((m) => { pauseMode = m; showPause(); }).catch(() => {});
@@ -10385,10 +13341,10 @@ The library you had opens as it was.`);
 
 start();
 
-// classic's shortcut options (Settings ▸ General): the menu bar is rebuilt with them
-for (const id of ["p-ctrl-r-all", "p-ctrl-j-junk"]) {
+// classic's shortcut options (Settings ▸ Advanced ▸ Classic Eudora features): the menu bar is rebuilt with them
+for (const id of ["p-ctrl-r-all", "p-ctrl-j-junk", "p-ctrl1-always"]) {
   $(id).addEventListener("change", () => {
-    state.uiMode = { ...state.uiMode, ctrl_r_all: $("p-ctrl-r-all").checked, ctrl_j_junk: $("p-ctrl-j-junk").checked };
+    state.uiMode = { ...state.uiMode, ctrl_r_all: $("p-ctrl-r-all").checked, ctrl_j_junk: $("p-ctrl-j-junk").checked, ctrl1_opens_always: $("p-ctrl1-always").checked };
     applyMode();
   });
 }
@@ -10413,7 +13369,7 @@ async function offerClassic() {
   const classic = await ask({
     title: "Classic Eudora found",
     text: `Eleonora found ${found}.\n\nClassic mode looks and works like the Eudora you know: its menus, shortcuts and icons. Modern mode is Eleonora updated for today.`,
-    detail: "You can switch any time in the look list or Settings ▸ General.",
+    detail: "You can switch any time in the look list or Settings ▸ Appearance.",
     buttons: [
       { label: "No: use Modern Eleonora mode", value: false },
       { label: "Yes: use Classic Eudora mode", value: true, primary: true },
@@ -10423,6 +13379,138 @@ async function offerClassic() {
 }
 if (!READER) setTimeout(offerClassic, 4000);
 
+// ---- Arranging the toolbar. Each look keeps its own order ("toolbar:<look>", synced with the
+// other choices); "|" is a gap. A button a later version adds goes at the end.
+
+/** The toolbar showing now: Classic Eudora's own, or the one every other look shares. */
+function toolbarBar() {
+  return skin().classic ? $("classic-actions") : document.querySelector("#toolbar .actions:not(.classic-actions)");
+}
+
+/** The order a look starts with: Eleonora's in classic Eudora's (Delete first, then Check Mail,
+ *  then the writing buttons), Classic Eudora's 7.1's own, the others as they're laid out. */
+function factoryToolbar() {
+  if (skin().classic) return CLASSIC_TOOLBAR.map((b) => (b === "|" ? "|" : b[0]));
+  applyToolbarOrder.html ??= [...document.querySelectorAll("#toolbar .actions:not(.classic-actions) [data-act]")].map((b) => b.dataset.act);
+  if (state.skin === "eudora") {
+    return ["delete", "|", "check", "|", "new", "reply", "reply-all", "forward", "send-again", "|", "transfer", "label-menu", "flag-todo", "mark-spam", "|", "address-book", "go-calendar"];
+  }
+  return applyToolbarOrder.html;
+}
+
+function toolbarGap(classic) {
+  const gap = el("span", classic ? "classic-gap" : "toolbar-gap");
+  gap.setAttribute("aria-hidden", "true");
+  return gap;
+}
+
+/** Puts the toolbar's buttons in the look's order (the user's, else the look's own). */
+function applyToolbarOrder() {
+  const bar = toolbarBar();
+  if (!bar) return;
+  const factory = factoryToolbar();
+  const order = store.get(`toolbar:${state.skin}`, null) || factory;
+  const buttons = new Map([...bar.querySelectorAll("[data-act]")].map((b) => [b.dataset.act, b]));
+  const classic = !!skin().classic;
+  const items = [];
+  for (const act of order) {
+    if (act === "|") items.push(toolbarGap(classic));
+    else if (buttons.has(act)) { items.push(buttons.get(act)); buttons.delete(act); }
+  }
+  items.push(...buttons.values()); // (added since the order was saved)
+  bar.replaceChildren(...items);
+  requestAnimationFrame(fitToolbar);
+}
+
+function saveToolbarOrder() {
+  const bar = toolbarBar();
+  if (bar) store.set(`toolbar:${state.skin}`, [...bar.children].map((c) => c.dataset.act || "|"));
+}
+
+/** Arranging on / off: while on, the buttons don't act, they move. */
+function arrangeToolbar(on) {
+  document.body.classList.toggle("toolbar-arranging", on);
+  const button = $("toolbar-arrange");
+  button?.setAttribute("aria-pressed", String(on));
+  if (button) button.title = on ? "Done arranging: the buttons work again (Esc)" : "Arrange the toolbar: drag the buttons where you want them";
+  $("toolbar-reset").hidden = !on;
+  for (const item of toolbarBar()?.children || []) {
+    if (on) item.setAttribute("aria-roledescription", "movable button");
+    else item.removeAttribute("aria-roledescription");
+  }
+  announce(on ? "Arranging the toolbar: drag a button to a new place, or press Ctrl+Left or Ctrl+Right on it. The buttons don't act until you're done; Esc or the Arrange button again ends it."
+    : "Done arranging the toolbar.");
+  requestAnimationFrame(fitToolbar);
+}
+
+{
+  const toolbar = $("toolbar");
+  const arranging = () => document.body.classList.contains("toolbar-arranging");
+  const inBar = (target) => {
+    const bar = toolbarBar();
+    const item = target.closest?.(".tool, .classic-gap, .toolbar-gap");
+    return bar && item && item.parentElement === bar ? item : null;
+  };
+  $("toolbar-arrange")?.addEventListener("click", () => arrangeToolbar(!arranging()));
+  $("toolbar-reset")?.addEventListener("click", async () => {
+    const look = $("skin").selectedOptions[0]?.textContent || "this look";
+    if (!(await askYesNo("Reset the toolbar?", `Put the ${look} look's toolbar buttons back in their original order?`, "Reset", "Keep My Order"))) return;
+    store.set(`toolbar:${state.skin}`, null);
+    applyToolbarOrder();
+    announce("The toolbar is back in its original order.");
+  });
+  // (while arranging, a click on a button doesn't reach it: caught on the way down)
+  toolbar.addEventListener("click", (e) => {
+    if (arranging() && inBar(e.target)) { e.preventDefault(); e.stopPropagation(); }
+  }, true);
+  // dragging: the button moves into the nearest place between the others as the pointer goes
+  let drag = null;
+  toolbar.addEventListener("pointerdown", (e) => {
+    if (!arranging() || e.button !== 0) return;
+    const item = inBar(e.target);
+    if (!item) return;
+    e.preventDefault();
+    drag = { item, x: e.clientX, moved: false };
+    item.setPointerCapture(e.pointerId);
+  });
+  toolbar.addEventListener("pointermove", (e) => {
+    if (!drag) return;
+    if (!drag.moved && Math.abs(e.clientX - drag.x) < 4) return;
+    drag.moved = true;
+    drag.item.classList.add("toolbar-dragging");
+    const bar = drag.item.parentElement;
+    const others = [...bar.children].filter((c) => c !== drag.item);
+    const before = others.find((c) => { const r = c.getBoundingClientRect(); return e.clientX < r.left + r.width / 2; }) || null;
+    if (drag.item.nextElementSibling !== before) bar.insertBefore(drag.item, before);
+  });
+  const drop = () => {
+    if (!drag) return;
+    drag.item.classList.remove("toolbar-dragging");
+    if (drag.moved) saveToolbarOrder();
+    drag = null;
+  };
+  toolbar.addEventListener("pointerup", drop);
+  toolbar.addEventListener("pointercancel", drop);
+  // the keyboard: Ctrl+Left / Ctrl+Right moves the focused button a place; Esc ends arranging
+  toolbar.addEventListener("keydown", (e) => {
+    if (!arranging()) return;
+    if (e.key === "Escape") { e.preventDefault(); arrangeToolbar(false); $("toolbar-arrange")?.focus(); return; }
+    const item = inBar(e.target);
+    if (!item) return;
+    // (Enter or Space on a button does nothing while arranging, as a click doesn't)
+    if (e.key === "Enter" || e.key === " ") { e.preventDefault(); return; }
+    if (!e.ctrlKey || (e.key !== "ArrowLeft" && e.key !== "ArrowRight")) return;
+    e.preventDefault();
+    const bar = item.parentElement;
+    if (e.key === "ArrowLeft" && item.previousElementSibling) bar.insertBefore(item, item.previousElementSibling);
+    else if (e.key === "ArrowRight" && item.nextElementSibling) bar.insertBefore(item.nextElementSibling, item);
+    item.focus();
+    saveToolbarOrder();
+    const buttons = [...bar.querySelectorAll("[data-act]")];
+    announce(`${item.title.split(/[(:]/)[0].trim()}: place ${buttons.indexOf(item) + 1} of ${buttons.length}`);
+  });
+}
+
 /** The toolbar's button labels fold away (the icons stay, with their tooltips) when the buttons
  *  don't fit, so nothing at its end, such as the look menu, is ever cut off. */
 function fitToolbar() {
@@ -10431,7 +13519,7 @@ function fitToolbar() {
   document.body.classList.remove("toolbar-tight");
   if (bar.scrollWidth > bar.clientWidth + 1) document.body.classList.add("toolbar-tight");
 }
-if (!READER) {
+{
   new ResizeObserver(() => requestAnimationFrame(fitToolbar)).observe($("toolbar"));
   window.addEventListener("load", fitToolbar);
 }
@@ -10440,18 +13528,107 @@ if (!READER) {
 // without asking.
 if (!READER) {
   const mainWindow = window.__TAURI__.webviewWindow.getCurrentWebviewWindow();
+  const events = window.__TAURI__.event;
+  /** Messages being written with changes not saved as drafts: those inside this window, and with `everywhere`, those in windows of their own
+   *  (they answer "drafts-check" within a moment). */
+  const unsavedDrafts = async (everywhere) => {
+    const inside = [...composers.values()].filter((c) => { try { return !!c.frame.contentWindow?.composeDirty?.(); } catch { return false; } });
+    const own = new Set();
+    if (everywhere) {
+      const stop = await events.listen("drafts-dirty", (e) => { if (e.payload?.dirty) own.add(e.payload.label); });
+      await events.emit("drafts-check").catch(() => {});
+      await new Promise((r) => setTimeout(r, 600));
+      stop();
+    }
+    return { inside, own: [...own] };
+  };
+  /** Saves them as drafts (each window of its own says when it's done; 10 s at most). */
+  const saveDrafts = async ({ inside, own }) => {
+    for (const c of inside) { try { await c.frame.contentWindow?.composeAction?.("save"); } catch { /* (said there) */ } }
+    if (!own.length) return;
+    const left = new Set(own);
+    let done;
+    const all = new Promise((r) => { done = r; });
+    const stop = await events.listen("drafts-saved", (e) => { left.delete(e.payload?.label); if (!left.size) done(); });
+    await events.emit("drafts-save").catch(() => {});
+    await Promise.race([all, new Promise((r) => setTimeout(r, 10000))]);
+    stop();
+  };
+  /** Asks about unsaved messages; false = keep Eleonora open. */
+  const draftsAllowClosing = async (everywhere) => {
+    const found = await unsavedDrafts(everywhere);
+    const n = found.inside.length + found.own.length;
+    if (!n) return null;
+    const answer = await ask({
+      title: n === 1 ? "A message you're writing isn't saved" : `${n} messages you're writing aren't saved`,
+      text: n === 1 ? "It has changes that aren't saved as a draft. Save it before Eleonora closes?" : "They have changes that aren't saved as drafts. Save them before Eleonora closes?",
+      buttons: [{ label: "Keep Eleonora Open", value: null }, { label: "Close Without Saving", value: "lose" }, { label: n === 1 ? "Save Draft and Close" : "Save Drafts and Close", value: "save", primary: true }],
+    });
+    if (answer === null) return false;
+    if (answer === "save") { status("Saving drafts…"); await saveDrafts(found); }
+    return true;
+  };
+  /** Saves every message being written, without asking, and notes them to open again at the
+   *  next start: Eleonora is about to close for an upgrade. */
+  window.keepDraftsForRestart = async () => {
+    const ids = [];
+    for (const c of composers.values()) {
+      try { const id = await c.frame.contentWindow?.composeKeep?.(); if (id != null) ids.push(id); } catch { /* (said there) */ }
+    }
+    let own = [];
+    try { own = (await window.__TAURI__.webviewWindow.getAllWebviewWindows()).filter((w) => w.label.startsWith("compose-")).map((w) => w.label); } catch { /* (none) */ }
+    if (own.length) {
+      const left = new Set(own);
+      let done;
+      const all = new Promise((r) => { done = r; });
+      const stop = await events.listen("drafts-kept", (e) => {
+        if (e.payload?.id != null) ids.push(e.payload.id);
+        left.delete(e.payload?.label);
+        if (!left.size) done();
+      });
+      await events.emit("drafts-keep").catch(() => {});
+      await Promise.race([all, new Promise((r) => setTimeout(r, 10000))]);
+      stop();
+    }
+    await invoke("drafts_reopen_set", { ids: [...new Set(ids)] }).catch((err) => console.warn("keeping drafts", err));
+    return ids.length;
+  };
+  events.listen("keep-drafts-now", async () => {
+    const n = await window.keepDraftsForRestart();
+    if (n) status(`Eleonora is closing for an upgrade: ${n === 1 ? "the message you're writing is" : `the ${n} messages you're writing are`} saved as drafts and open again when it starts.`);
+  });
+  // drafts open when Eleonora last closed for an upgrade: open again where they were
+  setTimeout(async () => {
+    let ids = [];
+    try { ids = await invoke("drafts_reopen_take"); } catch { return; }
+    for (const id of ids) { try { await openComposer("draft", id); } catch (err) { showError("Opening a draft again", err); } }
+    if (ids.length) status(`${ids.length === 1 ? "The message you were writing is" : `The ${ids.length} messages you were writing are`} open again, as Eleonora closed for an upgrade.`);
+  }, 1500);
   let closing = false;
   mainWindow.onCloseRequested(async (e) => {
     e.preventDefault();
     if (closing) return;
     closing = true;
-    const answer = await ask({
+    // (messages being written inside this window close with it; ones in windows of their own stay)
+    const drafts = await draftsAllowClosing(false);
+    if (drafts === false) { closing = false; return; }
+    const answer = drafts ? "close" : await ask({
       title: "Close Eleonora?",
       text: "This closes Eleonora itself. To close a message, use the × on the message (or Ctrl+W).",
       buttons: [{ label: "Close Eleonora", value: "close" }, { label: "Keep it open", value: null, primary: true }],
     });
     closing = false;
     if (answer === "close") await mainWindow.destroy();
+  });
+  // File ▸ Exit (Ctrl+Q): every window goes, so every message being written is asked about first
+  let quitting = false;
+  events.listen("quit-asked", async () => {
+    if (quitting) return;
+    quitting = true;
+    const drafts = await draftsAllowClosing(true);
+    quitting = false;
+    if (drafts === false) return;
+    invoke("quit_now").catch(() => {});
   });
 }
 
@@ -10460,7 +13637,7 @@ if (!READER) {
 document.addEventListener("dragover", (e) => { if ([...(e.dataTransfer?.types || [])].includes("Files")) { e.preventDefault(); e.dataTransfer.dropEffect = "none"; } });
 document.addEventListener("drop", (e) => { if (e.dataTransfer?.files?.length) e.preventDefault(); });
 
-// Settings ▸ Mail ▸ Replies (setting reply-quoting: "modern" or "classic")
+// Settings ▸ Writing ▸ Replies and quoting (setting reply-quoting: "modern" or "classic")
 for (const r of document.querySelectorAll('input[name="p-quoting"]')) {
   r.addEventListener("change", () => {
     if (!r.checked) return;
@@ -10478,7 +13655,7 @@ document.addEventListener("click", (e) => {
   invoke("open_help", { topic: link.dataset.help }).catch((err) => showError("Opening the manual", err));
 });
 
-// Settings ▸ Library ▸ Keep original messages exactly (setting keep-exchange-exports; this
+// Settings ▸ Data Files ▸ Keep original messages exactly (setting keep-exchange-exports; this
 // computer only): off = maintenance removes Microsoft's copies of Online Archive items
 $("p-keep-originals").addEventListener("change", async (e) => {
   const box = e.target;
@@ -10502,9 +13679,128 @@ $("p-keep-originals").addEventListener("change", async (e) => {
   } catch (err) { box.checked = !box.checked; showError("Saving Keep original messages", err); }
 });
 
-// Settings ▸ Library ▸ Mail kept on this computer: the download period (download-period), chosen
-// with a slider or typed; nothing changes until Keep Only This Period… is confirmed. Older mail
-// then leaves this computer only once its server confirms it still has it (trim.rs,
+// Settings ▸ Data Files ▸ Compress messages (setting compress-messages; this computer only).
+// Applies to mail stored from the download's next pass on; mail already stored stays as it is.
+$("p-compress").addEventListener("change", async (e) => {
+  const box = e.target;
+  try {
+    await invoke("set_setting", { key: "compress-messages", value: box.checked ? "on" : "off" });
+    status(box.checked
+      ? "New messages will be compressed again."
+      : "New messages will be stored uncompressed from now on.");
+  } catch (err) { box.checked = !box.checked; showError("Saving Compress messages", err); return; }
+  // and the mail already stored?
+  const again = await ask({
+    title: box.checked ? "Compress the stored messages too?" : "Rewrite the stored messages uncompressed too?",
+    text: box.checked
+      ? "New mail is compressed from now on. The messages already stored can be compressed again as well, to take about half the room."
+      : "New mail is stored uncompressed from now on. The messages already stored can be rewritten uncompressed as well; they then take about as much room again.",
+    buttons: [{ label: "Only New Mail", value: false }, { label: "Rewrite Them Too…", value: true, primary: true }],
+  });
+  if (again) openRecompress();
+});
+
+// Settings ▸ Data Files ▸ Rewrite Stored Messages…: the mail already stored rewritten compressed
+// or uncompressed, as Compress messages says (recompress.rs; a job like Optimize, with Stop)
+async function openRecompress() {
+  const box = $("recompress-box");
+  $("rc-progress").hidden = true;
+  $("rc-go").disabled = true;
+  $("rc-what").textContent = "Measuring the message files (a minute on a big library)…";
+  box.showModal();
+  const running = await invoke("job_state").catch(() => null);
+  if (running?.running && running.kind === "recompress") { followJob("rc"); return; }
+  let p;
+  try { p = await invoke("recompress_plan"); } catch (err) { $("rc-what").textContent = `Couldn't measure them: ${err}`; return; }
+  const gb = (b) => `${(b / 1e9).toLocaleString(undefined, { maximumFractionDigits: 1 })} GB`;
+  const way = p.compress ? "compressed" : "uncompressed";
+  if (!p.records) {
+    $("rc-what").textContent = `Every stored message is already ${way}, as Compress messages says. Nothing to do.`;
+    return;
+  }
+  const free = p.free == null ? "" : ` The disk has ${gb(p.free)} free.`;
+  $("rc-what").textContent = `${number.format(p.records)} stored messages aren't ${way} yet, in ${number.format(p.packs)} message files that take ${gb(p.bytes_now)}. Rewritten ${way}, those files will take about ${gb(p.bytes_after)}.${free}`
+    + (p.fits ? "" : ` That isn't enough room (2 GB is kept free): free some space first, or rewrite only part now (it stops before a file that wouldn't fit, and Rewrite Them carries on later).`);
+  $("rc-go").disabled = false;
+}
+$("p-recompress").addEventListener("click", () => openRecompress());
+$("rc-cancel").addEventListener("click", () => $("recompress-box").close());
+$("rc-stop").addEventListener("click", () => invoke("job_cancel"));
+$("rc-go").addEventListener("click", async () => {
+  try {
+    await invoke("recompress_messages");
+    followJob("rc");
+  } catch (err) { showError("Rewriting the stored messages", err); }
+});
+
+// Settings ▸ Data Files ▸ Move the Library…: checked first (room, an empty folder, no sync
+// folder), then the same drive is renamed as Eleonora starts again, another drive copied and
+// checked here first; once the job says so, Eleonora starts again on it.
+let libMoveReady = "";
+async function openLibraryMove(dest) {
+  const box = $("libmove-box");
+  $("lm-progress").hidden = true;
+  $("lm-go").disabled = true;
+  $("lm-what").textContent = "";
+  libMoveReady = "";
+  if (dest) $("lm-dest").value = dest;
+  box.showModal();
+  const running = await invoke("job_state").catch(() => null);
+  if (running?.running && running.kind === "move") { followLibraryMove(); return; }
+  if ($("lm-dest").value.trim()) checkLibraryMove();
+}
+async function checkLibraryMove() {
+  const dest = $("lm-dest").value.trim();
+  $("lm-go").disabled = true;
+  libMoveReady = "";
+  if (!dest) { $("lm-what").textContent = "Choose a folder: a new one, or an empty one."; return; }
+  const done = working($("lm-what"), "Looking at the folder and measuring the library…");
+  let c;
+  try { c = await invoke("library_move_check", { dest }); } catch (err) { done(); $("lm-what").textContent = String(err); return; }
+  done();
+  const free = c.free == null ? "" : ` ${gbText(c.free)} free there.`;
+  $("lm-what").textContent = `The library has ${number.format(c.files)} files (${gbText(c.bytes)}).${free} `
+    + (c.same_drive
+      ? `${c.to} is on the same drive, so nothing is copied: Eleonora starts again and moves the folder as it starts (a few seconds).`
+      : `${c.to} is on another drive, so the library is copied there first (downloading paused; on a big library this takes a while), then checked. Eleonora then starts again there and deletes the old folder.`);
+  libMoveReady = dest;
+  $("lm-go").disabled = false;
+}
+function followLibraryMove() {
+  followJob("lm", async (j) => {
+    if (j.failed) return;
+    $("lm-line").textContent = `${j.result}
+
+Starting Eleonora again…`;
+    setTimeout(() => invoke("restart_eudora").catch((err) => showError("Starting Eleonora again", err)), 2500);
+  });
+}
+$("p-libdir-move").addEventListener("click", () => openLibraryMove());
+$("lm-browse").addEventListener("click", async () => {
+  let chosen;
+  try { chosen = await invoke("pick_paths", { what: "folder", title: "Move the library into this folder (new or empty)", kind: null }); } catch (err) { showError("Choosing a folder", err); return; }
+  if (chosen?.length) { $("lm-dest").value = chosen[0]; checkLibraryMove(); }
+});
+$("lm-check").addEventListener("click", () => checkLibraryMove());
+$("lm-dest").addEventListener("input", () => { $("lm-go").disabled = true; libMoveReady = ""; });
+$("lm-cancel").addEventListener("click", () => $("libmove-box").close());
+$("lm-stop").addEventListener("click", () => invoke("job_cancel"));
+$("lm-go").addEventListener("click", async () => {
+  const dest = libMoveReady;
+  if (!dest) return;
+  const sure = await askYesNo("Move the library?", `Eleonora's library moves to ${dest}, and Eleonora starts again there. Your library stays where it is until the move is done and checked.`, "Move It");
+  if (!sure) return;
+  try {
+    await invoke("library_move_start", { dest });
+    followLibraryMove();
+  } catch (err) { showError("Moving the library", err); }
+});
+// (a program moving the library through the API: the window asks, as for anything this large)
+window.__TAURI__.event.listen("library-move", (e) => openLibraryMove(e.payload)).catch(() => {});
+
+// Settings ▸ Data Files ▸ Mail kept on this computer: the download period (download-period),
+// chosen with a slider or typed; nothing changes until Keep Only This Period… is confirmed. Older
+// mail then leaves this computer only once its server confirms it still has it (trim.rs,
 // keep_check.rs); a longer period brings older mail back from the servers.
 const keepState = { current: null, chosen: false, token: 0, timer: 0 };
 
@@ -10610,7 +13906,7 @@ function previewKeep() {
       const k = keepFromCounts(days);
       if (token !== keepState.token) return;
       keepState.preview = k;
-      const since = new Date(k.before * 1000).toLocaleDateString(undefined, { year: "numeric", month: "long", day: "numeric" });
+      const since = dateText(k.before * 1000, { year: "numeric", month: "long", day: "numeric" });
       if (!k.older) {
         $("p-keep-preview").textContent = `Nothing here is older than ${since}: nothing would be removed.`;
         return;
@@ -10670,7 +13966,7 @@ $("p-keep-apply").addEventListener("click", async () => {
   const done = working(button, "Checking what would be removed…");
   try { k = { days, ...(await invoke("keep_preview", { days })) }; } catch (err) { showError("Working out what would be removed", err); return; }
   finally { done(); button.disabled = false; button.textContent = "Keep Only This Period…"; }
-  const since = new Date(k.before * 1000).toLocaleDateString(undefined, { year: "numeric", month: "long", day: "numeric" });
+  const since = dateText(k.before * 1000, { year: "numeric", month: "long", day: "numeric" });
   const sure = await askYesNo(
     `Keep only ${keepPeriodText(days)} on this computer?`,
     `Up to ${number.format(k.removable)} messages older than ${since} (${bigSize(k.removable_bytes)}) will be removed from THIS COMPUTER ONLY. ` +
@@ -10694,7 +13990,7 @@ $("p-keep-apply").addEventListener("click", async () => {
   setKeep(days, `This computer now keeps ${keepPeriodText(days)}. Older mail leaves it within minutes, once each message's server confirms it still has it; the status bar shows each step.`);
 });
 
-// Settings ▸ Downloading and sync: how often Gmail is checked while nobody uses Eleonora here
+// Settings ▸ Accounts ▸ Checking for mail: how often Gmail is checked while nobody uses Eleonora here
 // (graph_sync::gmail_resting; this computer only)
 $("p-gmail-idle").addEventListener("change", async (e) => {
   try {
@@ -10709,7 +14005,7 @@ $("p-gmail-idle").addEventListener("change", async (e) => {
 /** The sound each look plays: Eleonora's own in the Eleonora looks; the system's new-mail sound where
  *  the program it copies plays the system's (Outlook, Thunderbird); sounds of Eleonora's own making
  *  for the web-mail looks (scripts/make_sounds.py). */
-const LOOK_SOUNDS = { "eudora-classic": "eudora", eudora: "eudora", thunderbird: "system", "lookout-classic": "system", "lookout-new": "system", gmail: "chime", yahoo: "marimba" };
+const LOOK_SOUNDS = { "mac-mail": "system", "eudora-classic": "eudora", eudora: "eudora", thunderbird: "system", "lookout-classic": "system", "lookout-new": "system", gmail: "chime", yahoo: "marimba" };
 const soundPlayer = { audio: null, url: null, last: 0 };
 
 async function playNewMailSound(force = false) {
@@ -10904,7 +14200,7 @@ function readAloud() {
 
 const mb = (n) => `${number.format(Math.round(n / 1048576))} MB`;
 
-/** Settings ▸ General ▸ Speech: the engine, its voices, the speed, Try it; the natural voices'
+/** Settings ▸ Accessibility and sound ▸ Read aloud and voices: the engine, its voices, the speed, Try it; the natural voices'
  *  download. */
 async function showSpeechChoice(listNatural = true) {
   const engine = speech.engine();
@@ -11037,7 +14333,7 @@ showSpeechChoice(false);
 // downloaded natural voices kept up to date: a minute after Eleonora starts, quietly
 if (!READER) setTimeout(() => invoke("voices_refresh").catch(() => {}), 60_000);
 
-// Settings ▸ General: its hours on most days and on Mondays (the weekend's mail)
+// Settings ▸ Appearance ▸ Message list: its hours on most days and on Mondays (the weekend's mail)
 for (const id of ["p-recent-hours", "p-recent-monday"]) {
   $(id).addEventListener("change", async () => {
     const hours = Math.min(720, Math.max(1, Math.round(Number($("p-recent-hours").value) || 48)));

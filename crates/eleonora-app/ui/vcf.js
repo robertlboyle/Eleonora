@@ -78,18 +78,18 @@ function showAll() {
   const known = waiting.filter(([c]) => c.matches.length === 1);
   bar.replaceChildren();
   if (fresh.length) {
-    const b = el("button", "primary", `Add all ${fresh.length.toLocaleString()} new`);
+    const b = el("button", "primary", `Add all ${numberFormat().format(fresh.length)} new`);
     b.addEventListener("click", async () => {
       const where = $("v-account").options[$("v-account").selectedIndex]?.textContent || "your contacts";
-      if (!(await askYesNo(`Add ${fresh.length.toLocaleString()} contacts?`, `The contacts in this file that aren't in your address book yet go to ${where}.`, "Add them"))) return;
+      if (!(await askYesNo(`Add ${numberFormat().format(fresh.length)} contacts?`, `The contacts in this file that aren't in your address book yet go to ${where}.`, "Add them"))) return;
       await runAll(fresh, (i) => ({ account: Number($("v-account").value), update: null }), "added");
     });
     bar.append(b);
   }
   if (known.length) {
-    const b = el("button", "", `Update all ${known.length.toLocaleString()} already there`);
+    const b = el("button", "", `Update all ${numberFormat().format(known.length)} already there`);
     b.addEventListener("click", async () => {
-      if (!(await askYesNo(`Update ${known.length.toLocaleString()} contacts?`, "Each contact already in your address book takes this file's values where they differ, and keeps every email address, phone number, and address it had.", "Update them"))) return;
+      if (!(await askYesNo(`Update ${numberFormat().format(known.length)} contacts?`, "Each contact already in your address book takes this file's values where they differ, and keeps every email address, phone number, and address it had.", "Update them"))) return;
       await runAll(known, (i) => ({ account: null, update: file.contacts[i].matches[0].id }), "updated");
     });
     bar.append(b);
@@ -109,7 +109,7 @@ async function runAll(items, how, state) {
     } catch { failed++; }
     $("v-about").textContent = `${state === "added" ? "Adding" : "Updating"} contacts: ${ok + failed} of ${items.length}…`;
   }
-  $("v-about").textContent = `${ok.toLocaleString()} ${state}${failed ? `; ${failed.toLocaleString()} couldn't be` : ""}.`;
+  $("v-about").textContent = `${numberFormat().format(ok)} ${state}${failed ? `; ${numberFormat().format(failed)} couldn't be` : ""}.`;
   showAll();
 }
 
@@ -124,8 +124,8 @@ async function show() {
   document.title = `${file.name} – Eleonora`;
   const n = file.contacts.length;
   const known = file.contacts.filter((c) => c.matches.length).length;
-  $("v-about").textContent = `${n === 1 ? "One contact" : `${n.toLocaleString()} contacts`} in it` +
-    (known ? `; ${known === n ? (n === 1 ? "it's" : "all are") : `${known.toLocaleString()} ${known === 1 ? "is" : "are"}`} already in your address book.` : ".");
+  $("v-about").textContent = `${n === 1 ? "One contact" : `${numberFormat().format(n)} contacts`} in it` +
+    (known ? `; ${known === n ? (n === 1 ? "it's" : "all are") : `${numberFormat().format(known)} ${known === 1 ? "is" : "are"}`} already in your address book.` : ".");
 
   // the address books a new contact can go to (the one used last first)
   const pick = $("v-account");

@@ -57,6 +57,8 @@ targets:
         NSCameraUsageDescription: Eleonora uses the camera only to read the code your computer shows in File ▸ Copy to a Phone.
         NSLocalNetworkUsageDescription: Eleonora connects to your computer on this Wi-Fi to copy your mail from it (File ▸ Copy to a Phone).
         UILaunchStoryboardName: LaunchScreen
+        # only the system's HTTPS / TLS: exempt, so App Store Connect never asks about encryption
+        ITSAppUsesNonExemptEncryption: false
         UIRequiredDeviceCapabilities: [arm64, metal]
         UISupportedInterfaceOrientations:
           - UIInterfaceOrientationPortrait
@@ -67,8 +69,8 @@ targets:
           - UIInterfaceOrientationPortraitUpsideDown
           - UIInterfaceOrientationLandscapeLeft
           - UIInterfaceOrientationLandscapeRight
-        CFBundleShortVersionString: 0.1.0
-        CFBundleVersion: "0.1.0"
+        CFBundleShortVersionString: 2.0.17
+        CFBundleVersion: "2.0.17"
     entitlements:
       path: eleonora-app_iOS/eleonora-app_iOS.entitlements
     scheme:

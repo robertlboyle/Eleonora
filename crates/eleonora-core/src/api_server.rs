@@ -30,6 +30,10 @@ const MAX_CONNECTIONS: usize = 16;
 
 /// Where clients connect (Windows: the pipe's name; elsewhere: the socket's path).
 pub fn address(root: &std::path::Path) -> String {
+    // (a test serves and connects on a name of its own, never the running Eleonora's)
+    if let Ok(a) = std::env::var("ELEONORA_API_ADDRESS") {
+        return a;
+    }
     #[cfg(windows)]
     {
         let _ = root;

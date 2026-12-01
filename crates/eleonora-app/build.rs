@@ -14,6 +14,7 @@ fn main() {
     copy_icons();
     app_icon();
     build_time();
+    languages();
     tauri_build::build();
 }
 
@@ -26,6 +27,30 @@ fn build_time() {
     }
     let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
     println!("cargo:rustc-env=ELEONORA_BUILT={now}");
+}
+
+/// The language files (`ui/languages/<code>.json`): each built into the program for the menus
+/// (`src/i18n.rs`), listed in `$OUT_DIR/languages.rs`. The window reads the same file.
+fn languages() {
+    let here = PathBuf::from(std::env::var("CARGO_MANIFEST_DIR").unwrap());
+    let dir = here.join("ui").join("languages");
+    println!("cargo:rerun-if-changed={}", dir.display());
+    let mut found: Vec<(String, PathBuf)> = std::fs::read_dir(&dir)
+        .map(|r| r.flatten().map(|e| e.path()).filter(|p| p.extension().is_some_and(|x| x == "json")).filter_map(|p| Some((p.file_stem()?.to_str()?.to_string(), p))).collect())
+        .unwrap_or_default();
+    found.sort();
+    let mut out = String::from("/// The language files built in: (code, the file's text).
+pub static FILES: &[(&str, &str)] = &[
+");
+    for (code, path) in found {
+        println!("cargo:rerun-if-changed={}", path.display());
+        out.push_str(&format!("    ({code:?}, include_str!({:?})),
+", path.display().to_string()));
+    }
+    out.push_str("];
+");
+    let to = PathBuf::from(std::env::var("OUT_DIR").unwrap()).join("languages.rs");
+    write_if_changed(&to, out.as_bytes());
 }
 
 /// The program's own icon (`icons/`, made by `scripts/make_icons.py`): Tauri bakes it into the

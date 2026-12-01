@@ -3,7 +3,7 @@
 // primary account), so every device shares it.
 
 const todoState = { on: false, list: null, count: null, lists: [] };
-const todoDay = new Intl.DateTimeFormat("en-US", { weekday: "short", month: "short", day: "numeric" });
+const todoDay = dateFormat({ weekday: "short", month: "short", day: "numeric" });
 
 /** Midnight UTC of a day picked here (tasks have dates, not times). */
 function todoDate(d) {
@@ -92,6 +92,8 @@ function todoClick(key, e) {
 }
 
 async function openTodo() {
+  // (in front of a message open over the list, as the Address Book)
+  window.showMailbox?.(false);
   window.closeCalendar?.();
   window.closeContacts?.();
   todoState.on = true;
@@ -298,7 +300,7 @@ $("todo-list").addEventListener("contextmenu", (e) => {
 });
 document.addEventListener("click", (e) => { if (todoMenuBox && !todoMenuBox.contains(e.target)) todoCloseMenu(); });
 
-// Settings ▸ To Do ▸ Twos: a user id and a token (kept in this computer's credential store)
+// Settings ▸ Calendar and To Do ▸ To Do: a user id and a token (kept in this computer's credential store)
 (async () => {
   if (READER) return;
   try {

@@ -67,3 +67,4 @@ rotate-left
 phone
 qrcode
 keyboard
+up-down-left-right

@@ -178,7 +178,7 @@ fn esc(text: &str) -> String {
 /// The Zoom room as a meeting's details.
 pub fn zoom_conference(room: &ZoomRoom) -> Result<Conference> {
     if !room.link.starts_with("https://") {
-        return Err(Error::Other("set your Zoom room's link in Settings ▸ Calendar first".into()));
+        return Err(Error::Other("set your Zoom room's link in Settings ▸ Calendar and To Do ▸ Meetings and places first".into()));
     }
     let mut html = format!("<p><b>Join Zoom meeting</b><br><a href=\"{0}\">{0}</a>", esc(&room.link));
     if !room.passcode.trim().is_empty() {

@@ -785,14 +785,20 @@ impl Library {
     }
 
     pub fn tag_views(&self, limit: usize) -> Result<u64> {
+        // the user's own search Views too (views_config); never stops the built-in ones
+        let _ = self.tag_own_views();
+        // the built-in Views' rules and the user's edits to them (views_config): changed = tagged again
+        let config = self.views_config()?;
+        let edits = config.edits_version();
+        let rules = if edits.is_empty() { RULES_VERSION.to_string() } else { format!("{RULES_VERSION}/{edits}") };
         // two marks: everything above `high` is new since; everything below `low` is still to do
-        if self.setting("views-rules")?.as_deref() != Some(RULES_VERSION) {
+        if self.setting("views-rules")?.as_deref() != Some(rules.as_str()) {
             // the rules changed: tagged again from scratch
             // (Maybe Spam is the spam filter's, not these rules': it stays)
-            self.conn.execute("DELETE FROM tags WHERE tag <> ?1", [crate::triage_decide::MAYBE_VIEW])?;
+            self.conn.execute("DELETE FROM tags WHERE tag <> ?1 AND tag NOT LIKE 'own:%'", [crate::triage_decide::MAYBE_VIEW])?;
             self.set_setting("views-high", "0")?;
             self.set_setting("views-low", &i64::MAX.to_string())?;
-            self.set_setting("views-rules", RULES_VERSION)?;
+            self.set_setting("views-rules", &rules)?;
         }
         let high: i64 = self.setting("views-high")?.and_then(|v| v.parse().ok()).unwrap_or(0);
         let low: i64 = self.setting("views-low")?.and_then(|v| v.parse().ok()).unwrap_or(i64::MAX);
@@ -857,10 +863,11 @@ impl Library {
         self.conn.execute_batch("BEGIN IMMEDIATE")?;
         let result = (|| -> Result<()> {
             for (id, date, subject, snippet, from) in &rows {
-                let views = match bodies.get(id) {
+                let mut views = match bodies.get(id) {
                     Some((text, proven)) => views_of_proven(subject, from, text, *proven),
                     None => views_of(subject, from, snippet),
                 };
+                config.adjust(&mut views, subject, from, bodies.get(id).map_or(snippet.as_str(), |(t, _)| t.as_str()));
                 let candidate = alert_candidate(subject, from);
                 if (views.is_empty() && !candidate) || spam.exists(params![id])? || own.contains(&from.to_lowercase()) {
                     continue;
@@ -942,7 +949,19 @@ impl Library {
 
     /// Every view with how many messages it holds in these accounts (empty: all).
     pub fn views(&self, accounts: &[i64]) -> Result<Vec<ViewInfo>> {
-        VIEWS.iter().map(|v| Ok(ViewInfo { key: v.key.into(), name: v.name.into(), messages: self.count_view(v.key, accounts)? })).collect()
+        // only those the user picked (views_config: from the gallery), under their names
+        let config = self.views_config()?;
+        let mut out = Vec::new();
+        for v in VIEWS {
+            let Some(edit) = config.builtin.get(v.key).filter(|e| e.shown) else { continue };
+            let name = if edit.name.is_empty() { v.name.to_string() } else { edit.name.clone() };
+            out.push(ViewInfo { key: v.key.into(), name, messages: self.count_view(v.key, accounts)? });
+        }
+        for o in config.own.iter().filter(|o| o.shown) {
+            let key = format!("own:{}", o.id);
+            out.push(ViewInfo { messages: self.count_view(&key, accounts)?, key, name: o.name.clone() });
+        }
+        Ok(out)
     }
 
     /// A view's groups by sender in these accounts (empty: all), the biggest first: (name, messages).

@@ -236,7 +236,11 @@ impl SyncStore for GmailStore {
         let ids = self.client.message_ids(&self.label, &|_| {})?;
         let mut out = Vec::new();
         for id in ids {
-            let (raw, _) = self.client.raw_message(&id)?;
+            let (raw, labels) = self.client.raw_message(&id)?;
+            // (an item replaced earlier waits in Gmail's Trash, still under the label: not one)
+            if labels.iter().any(|l| l == "TRASH") {
+                continue;
+            }
             if let Some((name, bytes)) = item_of(&raw) {
                 out.push((id, name, bytes));
             }
@@ -251,8 +255,11 @@ impl SyncStore for GmailStore {
         self.client.insert_message(&item_message(name, bytes), &[&self.label])
     }
 
+    /// An old item goes to Gmail's Trash (Gmail removes it after 30 days): deleting a message
+    /// for good needs Gmail's widest permission, which Eleonora doesn't ask for (gmail.modify,
+    /// 2026-11-27). It keeps its label, so nothing else takes it for mail.
     fn delete(&mut self, id: &str) -> Result<()> {
-        self.client.delete_message(id)
+        self.client.trash(id)
     }
 
     fn writable(&self) -> bool {

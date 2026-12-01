@@ -25,6 +25,8 @@ pub const SYNCED: &[&str] = &[
     "views-accounts",
     crate::marks::LABELS_KEY,
     crate::signatures::SIGNATURES_KEY,
+    // the font new messages start in (Settings ▸ Font for new messages, 2026-11-27)
+    "compose-font",
     SENDER_RULES,
 ];
 /// Settings whose keys start with these travel too: the window's ("ui:skin", "ui:columns:eudora"…).

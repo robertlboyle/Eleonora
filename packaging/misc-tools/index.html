@@ -1,0 +1,104 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<!-- an unlisted page: nothing on the site links here, and search engines are asked not to list it -->
+<meta name="robots" content="noindex, nofollow, noarchive">
+<title>Planet Networks: Miscellaneous Tools</title>
+<style>
+  :root { --bg: #f6f7fa; --card: #fff; --text: #1d2230; --muted: #5b6475; --line: #e2e6ee; --accent: #1a5fd6; --code: #eef1f6; }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg: #121418; --card: #1a1d23; --text: #e6e9ef; --muted: #9aa3b2; --line: #2b303a; --accent: #6ea2ff; --code: #232831; }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--text); font: 16px/1.55 "Segoe UI", system-ui, -apple-system, sans-serif; }
+  main { max-width: 860px; margin: 0 auto; padding: 32px 16px 64px; }
+  h1 { font-size: 1.7em; margin: 0 0 4px; }
+  .sub { color: var(--muted); margin: 0 0 28px; }
+  section { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 22px 24px; margin-bottom: 20px; }
+  h2 { font-size: 1.3em; margin: 0 0 6px; }
+  h3 { font-size: 1.02em; margin: 20px 0 6px; }
+  p, li { margin: 6px 0; }
+  a { color: var(--accent); }
+  .dl { display: flex; flex-wrap: wrap; gap: 12px; margin: 16px 0 6px; }
+  .dl a { display: inline-block; background: var(--accent); color: #fff; text-decoration: none; padding: 10px 18px; border-radius: 8px; font-weight: 600; }
+  .dl a small { display: block; font-weight: 400; opacity: .85; }
+  code, pre { background: var(--code); border-radius: 6px; font-family: Consolas, "Cascadia Mono", monospace; font-size: .92em; }
+  code { padding: 1px 5px; }
+  pre { padding: 12px 14px; overflow-x: auto; }
+  table { border-collapse: collapse; width: 100%; font-size: .95em; }
+  td { border-top: 1px solid var(--line); padding: 6px 8px 6px 0; vertical-align: top; }
+  td:first-child { white-space: nowrap; font-family: Consolas, monospace; }
+  .hash { font-family: Consolas, monospace; font-size: .8em; color: var(--muted); word-break: break-all; }
+  footer { color: var(--muted); font-size: .9em; text-align: center; }
+</style>
+</head>
+<body>
+<main>
+  <h1>Miscellaneous Tools</h1>
+  <p class="sub">Small one-off tools from Planet Networks. Free to use and change (MIT or Apache-2.0), no ads, nothing collected.</p>
+
+  <section id="eudora-spelling">
+    <h2>Classic Eudora Spelling Importer</h2>
+    <p>Classic Eudora (versions 6 and 7) kept the words you taught its spell checker, with Add to Dictionary and Ignore All, and your
+      "always change this word to that one" pairs, in files in its folder. This tool adds them to <b>Windows' own spelling dictionary</b>,
+      so Word, Outlook, Edge, Eleonora, and every other program using Windows' spell checker stops flagging them.</p>
+    <div class="dl">
+      <a href="eudora-spelling.exe">Download for Windows (64-bit)<small>eudora-spelling.exe · 302 KB</small></a>
+      <a href="eudora-spelling-win32.exe">Download for 32-bit Windows<small>eudora-spelling-win32.exe · 259 KB</small></a>
+    </div>
+    <p>Windows 10 or 11 (also 8 and 8.1). One program, nothing to install, signed by Planet Networks. Open source: <a href="https://github.com/robertlboyle/eudora-spelling">see the code on GitHub</a>. Not sure which? Take the 64-bit one; the 32-bit one is for 32-bit Windows (it also runs on 64-bit Windows).</p>
+
+    <h3>Using it</h3>
+    <ol>
+      <li>Double-click <code>eudora-spelling.exe</code>.</li>
+      <li>Click <b>Choose classic Eudora's folder</b> and pick the folder with <code>eudora.ini</code>, <code>In.mbx</code>, and the <code>.tlx</code> files
+        (often <code>C:\Program Files (x86)\Qualcomm\Eudora</code>, <code>%APPDATA%\Qualcomm\Eudora</code>, or wherever you restored an old backup).
+        You can also drag that folder onto the program.</li>
+      <li>It shows how many words and pairs it found and how many are new to Windows. <b>Show the words</b> lists them.
+        Pick the dictionary (it starts on the language the files were written in), and tick the box if you also want the typo corrections classic Eudora came with.</li>
+      <li>Click <b>Add them to Windows</b>. A program that was already open may need restarting to see them.</li>
+    </ol>
+
+    <h3>From the command line</h3>
+    <p>Run in a command window or PowerShell, it's a command; run without anything after it, it prints its full manual.</p>
+<pre>.\eudora-spelling.exe "C:\Program Files (x86)\Qualcomm\Eudora" --dry-run
+.\eudora-spelling.exe D:\OldMail\Eudora --language en-GB
+.\eudora-spelling.exe C:\Eudora --typos --json</pre>
+    <table>
+      <tr><td>--language TAG</td><td>the dictionary to add to (en-US, en-GB, it-IT…); <code>--list-languages</code> lists those on this computer</td></tr>
+      <tr><td>--typos</td><td>also add classic Eudora's own typo list (AUTOCORR.TLX: "teh" to "the")</td></tr>
+      <tr><td>--dry-run</td><td>show what would be added and change nothing</td></tr>
+      <tr><td>--json</td><td>the result as JSON, for scripts</td></tr>
+      <tr><td>--quiet</td><td>only the summary line</td></tr>
+      <tr><td>--gui</td><td>the window, from a command window</td></tr>
+    </table>
+    <p>Exit codes: 0 done, 1 no classic Eudora spelling files in the folder, 2 the command line wasn't understood, 3 the folder can't be read,
+      4 Windows has no spell checker for that language, 5 Windows refused a word.</p>
+
+    <h3>What it reads and writes</h3>
+    <ul>
+      <li><b>Reads</b> <code>uignore.tlx</code> (your words), <code>UCHANGE.TLX</code> and <code>usuggest.tlx</code> (your pairs), and with <code>--typos</code>
+        <code>AUTOCORR.TLX</code>, in the folder you name and the folders right inside it. It never changes anything there, and never reads classic's own
+        <code>american.tlx</code> or <code>british.tlx</code>.</li>
+      <li><b>Writes</b> through Windows' Spell Checking API: the words into your user dictionary for that language, the pairs into its autocorrect list.
+        A word Windows already knows is skipped, and running it again adds nothing twice. It goes into the dictionary of the Windows user who runs it.</li>
+      <li>It doesn't go online and sends nothing anywhere.</li>
+    </ul>
+
+    <h3>Taking words out again</h3>
+    <p>Windows keeps what was added in plain text files you can open in Notepad: <code>%APPDATA%\Microsoft\Spelling\&lt;language&gt;\default.dic</code>
+      (the words) and <code>default.acl</code> (the pairs). Delete a line to take one out, or the file to clear the list.
+      Windows 11 can also clear the whole user dictionary in Settings ▸ Privacy &amp; security ▸ Inking &amp; typing personalization.</p>
+
+    <h3>Checksums (SHA-256)</h3>
+    <p class="hash">eudora-spelling.exe 1777b7e9d949361085bafd7609fc8d18b6d45f452d61815186f95008f18a1072<br>
+      eudora-spelling-win32.exe ee04816b1b5e65f36b261822fbde3fde4118c78b1d4539573bb7658b0f12bcd7</p>
+    <p>Version 1.0.0, November 30, 2026. Source code: <a href="https://github.com/robertlboyle/eudora-spelling">github.com/robertlboyle/eudora-spelling</a>.</p>
+  </section>
+
+  <footer>Questions and bug reports: <a href="mailto:software@planet.net">software@planet.net</a>. No warranty and no support, but reported bugs are fixed quickly where we can.</footer>
+</main>
+</body>
+</html>

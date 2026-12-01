@@ -16,10 +16,16 @@ mod api_host;
 mod background;
 #[cfg(desktop)]
 mod msgview;
+mod i18n;
+mod keep_drafts;
 mod opening;
 #[cfg(desktop)]
 mod tray;
 mod voice;
+#[cfg(desktop)]
+mod window_place;
+#[cfg(desktop)]
+mod main_watch;
 use eleonora_core::firewall;
 
 /// Changes when the icon files do (build.rs), so a new icon is compiled into the program.
@@ -266,10 +272,16 @@ struct Info {
     replaced: Option<String>,
     /// … or couldn't (the old library opens, untouched).
     replace_failed: Option<String>,
+    /// Said once after a start that moved the library (Move the Library…) …
+    moved: Option<String>,
+    /// … or couldn't (it stays where it was, in use).
+    move_failed: Option<String>,
 }
 
 /// What this start did with a restore waiting to replace the library (`finish_replacement`).
 static REPLACEMENT: Mutex<Option<Result<String, String>>> = Mutex::new(None);
+/// What this start did with a move of the library waiting (`library_move::finish_move`).
+static MOVED: Mutex<Option<Result<String, String>>> = Mutex::new(None);
 
 #[tauri::command]
 async fn info(app: tauri::State<'_, App>) -> Reply<Info> {
@@ -282,7 +294,12 @@ async fn info(app: tauri::State<'_, App>) -> Reply<Info> {
         Some(Err(why)) => (None, Some(why)),
         None => (None, None),
     };
-    Ok(Info { path: app.path.as_ref().map(|p| p.display().to_string()), problem: app.problem(), oldest, newest, replaced, replace_failed })
+    let (moved, move_failed) = match MOVED.lock().ok().and_then(|mut m| m.take()) {
+        Some(Ok(done)) => (Some(done), None),
+        Some(Err(why)) => (None, Some(why)),
+        None => (None, None),
+    };
+    Ok(Info { path: app.path.as_ref().map(|p| p.display().to_string()), problem: app.problem(), oldest, newest, replaced, replace_failed, moved, move_failed })
 }
 
 #[derive(Serialize)]
@@ -654,6 +671,70 @@ async fn sorted_page(
     app.with_free(|l| rows_with_labels(l, l.rows(&slice)?))
 }
 
+/// Classic Eudora's Alt-click: the open list (as shown: newest first, or sorted by `sort`)
+/// gathered around message `anchor` by the value of column `key` (eleonora_core::gather), kept
+/// for its pages under the key returned (`gathered_page`); `select_only`: nothing kept, only where
+/// the matches are now (Shift+Alt-click).
+#[tauri::command]
+#[allow(clippy::too_many_arguments)]
+async fn gather_list(
+    app: tauri::State<'_, App>,
+    folders: Vec<i64>,
+    hide_sent: Option<bool>,
+    view: Option<String>,
+    accounts: Option<Vec<i64>>,
+    filtered: Option<bool>,
+    recent: Option<i64>,
+    sort: Option<String>,
+    ascending: Option<bool>,
+    total: u64,
+    anchor: i64,
+    key: String,
+    utc_offset: i64,
+    select_only: Option<bool>,
+) -> Reply<serde_json::Value> {
+    let _timed = eleonora_core::speed::Timer::new("Gathering a list (Alt-click)");
+    let sort = sort.unwrap_or_else(|| "date".into());
+    let ascending = ascending.unwrap_or(false);
+    // the list's order as shown: a sorted one kept for its pages, else worked out now
+    let sorted_key = format!("{folders:?}|{hide_sent:?}|{view:?}|{accounts:?}|{filtered:?}|{recent:?}|{sort}|{ascending}");
+    let kept = app.sorted.lock().map_err(text)?.iter().find(|s| s.key == sorted_key).map(|s| s.ids.clone());
+    let order = match kept {
+        Some(ids) => ids,
+        None => {
+            let _one_at_a_time = app.sorting.lock().await;
+            sort_whole(&app, folders, hide_sent, view, accounts, filtered, recent, &sort, ascending).await?
+        }
+    };
+    let g = app.with_free(|l| l.gather(&order, &key, anchor, utc_offset))?;
+    let gathered_key = if select_only.unwrap_or(false) {
+        None
+    } else {
+        let k = format!("gather|{sorted_key}|{key}|{anchor}");
+        keep_sorted(&app, k.clone(), total, std::sync::Arc::new(g.ids.clone()))?;
+        Some(k)
+    };
+    Ok(serde_json::json!({ "key": gathered_key, "first": g.first, "count": g.count, "anchor": g.anchor, "matched": g.matched, "total": g.ids.len() }))
+}
+
+/// A page of a list gathered by `gather_list` (an error when it's no longer kept: the window
+/// goes back to the list's own order).
+#[tauri::command]
+async fn gathered_page(app: tauri::State<'_, App>, key: String, page: u64, size: usize) -> Reply<Vec<Row>> {
+    let size = size.clamp(1, 1000);
+    let ids = app.sorted.lock().map_err(text)?.iter().find(|s| s.key == key).map(|s| s.ids.clone()).ok_or_else(|| "the gathered order is no longer kept".to_string())?;
+    let start = (page as usize).saturating_mul(size).min(ids.len());
+    let slice = ids[start..(start + size).min(ids.len())].to_vec();
+    app.with_free(|l| rows_with_labels(l, l.rows(&slice)?))
+}
+
+/// The status, priority, and flag of the messages on screen, read again every few seconds so a
+/// Replied / Forwarded mark or a read state changed elsewhere shows at once.
+#[tauri::command]
+async fn flags_of_ids(app: tauri::State<'_, App>, ids: Vec<i64>) -> Reply<Vec<(i64, i64)>> {
+    app.with(|l| l.flags_of_many(&ids))
+}
+
 /// The values of these headers for these messages (the list's header columns: asked for the
 /// rows on screen only, since each message is read for them).
 #[tauri::command]
@@ -906,6 +987,55 @@ async fn imap_test(config: eleonora_core::imap_sync::ImapConfig, password: Strin
         .map_err(text)
 }
 
+/// Troubleshoot Sending for a saved IMAP / POP3 account (`smtp_doctor`): each step goes to the
+/// window as "smtp-trouble" while it runs; nothing is sent. `to`: the recipient to check.
+#[tauri::command]
+async fn smtp_troubleshoot(handle: tauri::AppHandle, app: tauri::State<'_, App>, address: String, to: Option<String>) -> Reply<eleonora_core::smtp_doctor::Report> {
+    use tauri::Emitter;
+    let config = app
+        .with(|l| l.imap_accounts())?
+        .into_iter()
+        .find(|c| c.address.eq_ignore_ascii_case(&address))
+        .ok_or_else(|| format!("{address} isn't an IMAP or POP3 account here"))?;
+    let mut report = tauri::async_runtime::spawn_blocking(move || {
+        eleonora_core::smtp_doctor::troubleshoot(&config, to.as_deref(), &mut |step| {
+            let _ = handle.emit("smtp-trouble", step);
+        })
+    })
+    .await
+    .map_err(|e| e.to_string())?
+    .map_err(text)?;
+    // what works is kept and used at once, and waiting mail goes again
+    app.with(|l| l.keep_smtp_found(&mut report))?;
+    if report.released > 0 {
+        send_now();
+    }
+    Ok(report)
+}
+
+/// Troubleshoot Receiving for a saved IMAP / POP3 account (`incoming_doctor`): each step goes to
+/// the window as "smtp-trouble" (the same window as sending's); nothing on the server changes.
+/// What works is kept at once and mail is checked with it.
+#[tauri::command]
+async fn incoming_troubleshoot(handle: tauri::AppHandle, app: tauri::State<'_, App>, address: String) -> Reply<eleonora_core::incoming_doctor::Report> {
+    use tauri::Emitter;
+    let config = app
+        .with(|l| l.imap_accounts())?
+        .into_iter()
+        .find(|c| c.address.eq_ignore_ascii_case(&address))
+        .ok_or_else(|| format!("{address} isn't an IMAP or POP3 account here"))?;
+    let mut report = tauri::async_runtime::spawn_blocking(move || {
+        eleonora_core::incoming_doctor::troubleshoot(&config, &mut |step| {
+            let _ = handle.emit("smtp-trouble", step);
+        })
+    })
+    .await
+    .map_err(|e| e.to_string())?
+    .map_err(text)?;
+    app.with(|l| l.keep_incoming_found(&mut report))?;
+    Ok(report)
+}
+
 /// Adds or updates an IMAP / POP3 account (passwords, when typed, go to Credential Manager).
 #[tauri::command]
 async fn imap_save(app: tauri::State<'_, App>, config: eleonora_core::imap_sync::ImapConfig, password: Option<String>, smtp_password: Option<String>) -> Reply<i64> {
@@ -953,7 +1083,7 @@ async fn compose_seed(handle: tauri::AppHandle, mode: String, id: Option<i64>, i
     use tauri::Manager;
     // (the reading connection: free nearly always, never behind a refresh, a count or a sort)
     tauri::async_runtime::spawn_blocking(move || {
-        // (Shift or Ctrl on Reply: the other way of quoting than Settings ▸ Mail's)
+        // (Shift or Ctrl on Reply: the other way of quoting than Settings ▸ Writing ▸ Replies and quoting's)
         handle.state::<App>().with_reader(|l| l.compose_start_quoting(&mode, id, &ids.unwrap_or_default(), quoting.as_deref().filter(|q| !q.is_empty())))
     })
     .await
@@ -963,7 +1093,7 @@ async fn compose_seed(handle: tauri::AppHandle, mode: String, id: Option<i64>, i
 /// Sends a message through the account that owns its From address (`Outgoing::send`); the
 /// library is let go of while it goes out.
 #[tauri::command]
-async fn send_message(handle: tauri::AppHandle, _app: tauri::State<'_, App>, draft: eleonora_core::compose::Draft, draft_id: Option<i64>) -> Reply<String> {
+async fn send_message(handle: tauri::AppHandle, _app: tauri::State<'_, App>, draft: eleonora_core::compose::Draft, draft_id: Option<i64>, ai: Option<serde_json::Value>) -> Reply<String> {
     let _timed = eleonora_core::speed::Timer::new("Send (into Out)");
     // Send = into the Out mailbox, due now, and the window that wrote it closes at once; the Out
     // mailbox's sender goes at once (`SEND_NOW`), says how it went in the main window's status
@@ -982,8 +1112,11 @@ async fn send_message(handle: tauri::AppHandle, _app: tauri::State<'_, App>, dra
     std::thread::spawn(move || {
         use tauri::{Emitter, Manager};
         let app = handle.state::<App>();
+        // (the AI mark goes with it: docs/AI.md; never stops a send)
+        let _ = app.with(|l| ai_mark_before_queue(l, draft_id, &draft, ai.as_ref()));
         match app.with(|l| l.queue_message(&draft, eleonora_core::library::now())) {
-            Ok(_) => {
+            Ok(op) => {
+                let _ = app.with(|l| ai_mark_after_queue(l, draft_id, op, ai.as_ref()));
                 send_now();
                 // the autosaved copy goes only once the message is safely in Out, and its copy in
                 // Drafts on the server with it
@@ -1016,9 +1149,17 @@ fn send_now() {
 /// Saves a draft here; with `server` (Save Draft, not autosave) also in its account's Drafts
 /// folder on the server, behind the window (`put_draft_copy`).
 #[tauri::command]
-async fn save_draft(handle: tauri::AppHandle, app: tauri::State<'_, App>, id: Option<i64>, draft: eleonora_core::compose::Draft, server: Option<bool>) -> Reply<i64> {
+async fn save_draft(handle: tauri::AppHandle, app: tauri::State<'_, App>, id: Option<i64>, draft: eleonora_core::compose::Draft, server: Option<bool>, ai: Option<serde_json::Value>) -> Reply<i64> {
     let json = serde_json::to_string(&draft).map_err(text)?;
+    // (an AI-written draft the user changed: its mark says so, before the new words replace the
+    // old; one written with Draft with AI here gets its mark: docs/AI.md)
+    if let Some(id) = id {
+        let _ = app.with(|l| l.ai_mark_note_edit(id, &draft));
+    }
     let id = app.with(|l| l.save_draft(id, &json))?;
+    if let Some(ai) = &ai {
+        let _ = app.with(|l| l.ai_mark_window(id, ai));
+    }
     if server == Some(true) {
         put_draft_copy(handle, id);
     }
@@ -1240,11 +1381,39 @@ fn show_help(handle: &tauri::AppHandle, topic: Option<&str>) -> tauri::Result<()
         return w.set_focus();
     }
     let page = if topic.is_empty() { "help/index.html".to_string() } else { format!("help/index.html#{topic}") };
-    tauri::WebviewWindowBuilder::new(handle, "help", tauri::WebviewUrl::App(page.into()))
+    // a web or mail link in the manual (the online copy, Google Translate, software@planet.net)
+    // opens in the computer's browser or mail program, never inside the manual's window
+    let away = |url: &tauri::Url| {
+        let own = matches!(url.host_str(), Some("tauri.localhost" | "ipc.localhost" | "localhost"));
+        (matches!(url.scheme(), "http" | "https") && !own) || url.scheme() == "mailto"
+    };
+    let window = tauri::WebviewWindowBuilder::new(handle, "help", tauri::WebviewUrl::App(page.into()))
+        .on_navigation(move |url| {
+            if away(url) {
+                let _ = eleonora_core::graph::open_browser(url.as_str());
+                return false;
+            }
+            true
+        })
+        .on_new_window(move |url, _| {
+            if away(&url) {
+                let _ = eleonora_core::graph::open_browser(url.as_str());
+            }
+            tauri::webview::NewWindowResponse::Deny
+        })
         .title("Eleonora Help")
         .inner_size(1100.0, 780.0)
         .min_inner_size(420.0, 300.0)
         .build()?;
+    // Eleonora's falcon in every look (the Classic Eudora look puts classic's icon on its windows)
+    #[cfg(desktop)]
+    let _ = window.set_icon(tray::eleonora_icon());
+    // (the manual has no menu bar: Windows had given it the program's, a copy of the main
+    // window's, after the menus were made again for a new language)
+    #[cfg(desktop)]
+    let _ = window.remove_menu();
+    #[cfg(not(desktop))]
+    let _ = window;
     Ok(())
 }
 
@@ -1325,6 +1494,15 @@ fn tel_link(number: &str) -> Option<String> {
     Some(if ext.is_empty() { format!("tel:{shown}") } else { format!("tel:{shown};ext={ext}") })
 }
 
+/// An attachment on the system's clipboard as a file, so
+/// Paste in a folder or another program pastes the file itself.
+#[tauri::command]
+async fn attachment_copy(handle: tauri::AppHandle, id: i64, part: String) -> Reply<()> {
+    use tauri::Manager;
+    let path = tauri::async_runtime::spawn_blocking(move || handle.state::<App>().with_free(|l| l.attachment_to_open(id, &part))).await.map_err(text)??;
+    eleonora_core::clipboard_files::copy_files(&[path]).map_err(text)
+}
+
 /// Drags an attachment out of Eleonora as a file: written into the library's Attachments folder as
 /// opening one does (marked as downloaded from the Internet; a fraud's or a program never), then the
 /// system's own drag, started on the window's thread. Dropped in a message being written, it's attached
@@ -1339,6 +1517,7 @@ async fn attachment_drag(window: tauri::WebviewWindow, handle: tauri::AppHandle,
         let w = window.clone();
         window
             .run_on_main_thread(move || {
+                let _doing = main_watch::doing("dragging an attachment out");
                 // (Linux: the drag starts from the GTK window under Tauri's)
                 #[cfg(target_os = "linux")]
                 let Ok(w) = w.gtk_window() else { return };
@@ -1455,6 +1634,7 @@ async fn files_drag(window: tauri::WebviewWindow, paths: Vec<String>) -> Reply<(
         let w = window.clone();
         window
             .run_on_main_thread(move || {
+                let _doing = main_watch::doing("dragging messages out as files");
                 #[cfg(target_os = "linux")]
                 let Ok(w) = w.gtk_window() else { return };
                 let _ = drag::start_drag(&w, drag::DragItem::Files(paths), drag::Image::Raw(icon), |_, _| {}, drag::Options::default());
@@ -1621,12 +1801,18 @@ async fn set_label(app: tauri::State<'_, App>, ids: Vec<i64>, label: Option<Stri
     })
 }
 
+/// Each message's labels (the label menus, wherever a message is).
+#[tauri::command]
+async fn labels_on(app: tauri::State<'_, App>, ids: Vec<i64>) -> Reply<Vec<(i64, Vec<String>)>> {
+    app.with_free(|l| l.labels_of_many(&ids))
+}
+
 #[tauri::command]
 async fn label_list(app: tauri::State<'_, App>) -> Reply<Vec<eleonora_core::marks::LabelDef>> {
     app.with(|l| l.label_list())
 }
 
-/// Settings ▸ Mail: the list, and labels renamed (old, new) on the messages that have them.
+/// Settings ▸ Organizing ▸ Labels: the list, and labels renamed (old, new) on the messages that have them.
 #[tauri::command]
 async fn label_list_set(app: tauri::State<'_, App>, list: Vec<eleonora_core::marks::LabelDef>, renamed: Vec<(String, String)>) -> Reply<()> {
     app.with(|l| l.set_label_list(&list, &renamed))
@@ -1645,14 +1831,46 @@ async fn signatures_set(app: tauri::State<'_, App>, signatures: eleonora_core::s
 /// Check Spelling: the misspellings in each piece of text (the system's spell checker), in the
 /// language chosen (one installed; none = the system's default).
 #[tauri::command]
-async fn spell_check(texts: Vec<String>, language: Option<String>) -> Reply<Vec<Vec<eleonora_core::spell::Misspelling>>> {
-    tauri::async_runtime::spawn_blocking(move || eleonora_core::spell::check_in(&texts, language.as_deref()))
+async fn spell_check(app: tauri::State<'_, App>, texts: Vec<String>, language: Option<String>) -> Reply<Vec<Vec<eleonora_core::spell::Misspelling>>> {
+    let found = tauri::async_runtime::spawn_blocking(move || eleonora_core::spell::check_in(&texts, language.as_deref()))
         .await
         .map_err(|e| e.to_string())?
-        .map_err(text)
+        .map_err(text)?;
+    // (without the words in your own dictionary: added, or ignored always)
+    app.with(|l| l.without_own_words(found))
 }
 
-/// The spell checker's default language and the installed ones (Settings ▸ Mail, the
+/// Your own dictionary: the words added, and those always ignored (Settings ▸ Writing ▸ Spelling).
+#[tauri::command]
+async fn spell_words(app: tauri::State<'_, App>) -> Reply<eleonora_core::spell_words::SpellWords> {
+    app.with(|l| l.spell_words())
+}
+
+/// Keeps your own dictionary as edited; returns it tidied.
+#[tauri::command]
+async fn spell_words_set(app: tauri::State<'_, App>, words: eleonora_core::spell_words::SpellWords) -> Reply<eleonora_core::spell_words::SpellWords> {
+    app.with(|l| l.set_spell_words(words))
+}
+
+/// Change Always: `from` is changed to `to` from now on.
+#[tauri::command]
+async fn spell_change_add(app: tauri::State<'_, App>, from: String, to: String) -> Reply<()> {
+    app.with(|l| l.add_spell_change(&from, &to)).map(|_| ())
+}
+
+/// Classic Eudora's own dictionary words and Always change pairs (its folder's u*.tlx; with
+/// `typos`, its AUTOCORR.TLX typo list too) added to yours: how many were new, and what was found.
+#[tauri::command]
+async fn spell_import_classic(app: tauri::State<'_, App>, folder: String, typos: Option<bool>) -> Reply<serde_json::Value> {
+    let dir = std::path::PathBuf::from(&folder);
+    let dir = if dir.is_file() { dir.parent().map(|p| p.to_path_buf()).unwrap_or(dir) } else { dir };
+    let (added, pairs, found) = app.with(|l| l.import_classic_spelling(&dir, typos.unwrap_or(false)))?;
+    let words = found.words.clone();
+    let _ = tauri::async_runtime::spawn_blocking(move || words.iter().for_each(|w| { let _ = eleonora_core::spell::add_word(w); })).await;
+    Ok(serde_json::json!({ "added": added, "added_pairs": pairs, "found": found.words.len(), "pairs": found.pairs.len(), "typos": found.typos.len(), "files": found.files }))
+}
+
+/// The spell checker's default language and the installed ones (Settings ▸ Writing ▸ Spelling, the
 /// Check Spelling window).
 #[tauri::command]
 async fn spell_languages() -> Reply<eleonora_core::spell::Languages> {
@@ -1666,8 +1884,15 @@ async fn dictate() -> Reply<()> {
 }
 
 #[tauri::command]
-async fn spell_add(word: String) -> Reply<()> {
-    tauri::async_runtime::spawn_blocking(move || eleonora_core::spell::add_word(&word)).await.map_err(|e| e.to_string())?.map_err(text)
+async fn spell_add(app: tauri::State<'_, App>, word: String, ignore: Option<bool>) -> Reply<()> {
+    // (into your own dictionary, kept in the library: synced, backed up, and editable; an added
+    // word also into the system's, whose red underline the message shows)
+    let ignore = ignore.unwrap_or(false);
+    app.with(|l| l.add_spell_word(&word, ignore))?;
+    if !ignore {
+        let _ = tauri::async_runtime::spawn_blocking(move || eleonora_core::spell::add_word(&word)).await;
+    }
+    Ok(())
 }
 
 /// The rules' notices (the "notify" action) waiting for the window; the taskbar button
@@ -1866,7 +2091,7 @@ async fn reservations_list(handle: tauri::AppHandle) -> Reply<Vec<eleonora_core:
 /// Light or dark for every window and the menu bar, whatever Windows / macOS is set to ("light",
 /// "dark"; anything else: follow the system). The looks' dark versions are written for the
 /// system's dark mode; this sets what the windows report as that.
-#[tauri::command]
+#[tauri::command(async)]
 fn theme_set(handle: tauri::AppHandle, theme: Option<String>) {
     handle.set_theme(match theme.as_deref() {
         Some("light") => Some(tauri::Theme::Light),
@@ -1883,13 +2108,13 @@ async fn places_suggest(text: String) -> Reply<Vec<eleonora_core::meetings::Plac
 }
 
 /// Whether a Google Maps key is set (the key itself never leaves the credential store).
-#[tauri::command]
+#[tauri::command(async)]
 fn maps_key_present() -> bool {
     eleonora_core::meetings::maps_key().is_some()
 }
 
 /// Sets (or removes, with none) the Google Maps key, typed by the user in Settings.
-#[tauri::command]
+#[tauri::command(async)]
 fn maps_key_set(key: Option<String>) -> Reply<()> {
     eleonora_core::meetings::set_maps_key(key.as_deref()).map_err(text)
 }
@@ -1933,14 +2158,14 @@ async fn appointment_ics(app: tauri::State<'_, App>, id: i64) -> Reply<String> {
 }
 
 /// The Zoom app (its Client ID; whether a secret is kept) and whether Zoom is signed in.
-#[tauri::command]
+#[tauri::command(async)]
 fn zoom_get() -> serde_json::Value {
     let app = eleonora_core::zoom::app();
     serde_json::json!({ "id": app.as_ref().map(|a| a.id.clone()).unwrap_or_default(), "has_app": app.is_some(), "signed_in": eleonora_core::zoom::signed_in(), "redirect": eleonora_core::zoom::REDIRECT })
 }
 
 /// Keeps the Zoom app's Client ID and Client Secret (typed by the user), or forgets them.
-#[tauri::command]
+#[tauri::command(async)]
 fn zoom_set(id: Option<String>, secret: Option<String>) -> Reply<()> {
     match (id, secret) {
         (Some(id), Some(secret)) => eleonora_core::zoom::set_app(Some(&eleonora_core::zoom::ZoomApp { id, secret })).map_err(text),
@@ -1955,7 +2180,7 @@ async fn zoom_sign_in() -> Reply<()> {
 }
 
 /// Signs out of Zoom on this computer.
-#[tauri::command]
+#[tauri::command(async)]
 fn zoom_sign_out() {
     eleonora_core::zoom::sign_out();
 }
@@ -2153,8 +2378,42 @@ async fn rules_import_classic(path: String, account: String) -> Reply<Vec<eleono
 
 /// A classic Eudora folder's settings (personalities, filters, nicknames), without its mail.
 #[tauri::command]
-async fn classic_settings_read(app: tauri::State<'_, App>, path: String) -> Reply<eleonora_core::classic_settings::ClassicSettings> {
-    app.with(|l| l.classic_settings(std::path::Path::new(&path)))
+async fn classic_settings_read(handle: tauri::AppHandle, app: tauri::State<'_, App>, path: String) -> Reply<eleonora_core::classic_settings::ClassicSettings> {
+    // the folder read on a thread of its own, each step said to the window as "classic-read";
+    // then the one library question (which personalities are accounts already) on the reading
+    // connection: it had waited behind the window's main connection, saying nothing for minutes
+    struct Say {
+        handle: tauri::AppHandle,
+        last: std::sync::Mutex<std::time::Instant>,
+    }
+    impl eleonora_core::Progress for Say {
+        fn report(&self, _done: u64, _total: u64, stage: &str) {
+            use tauri::Emitter;
+            if let Ok(mut last) = self.last.lock() {
+                if last.elapsed() >= std::time::Duration::from_millis(100) {
+                    *last = std::time::Instant::now();
+                    let _ = self.handle.emit("classic-read", stage);
+                }
+            }
+        }
+    }
+    let say = Say { handle: handle.clone(), last: std::sync::Mutex::new(std::time::Instant::now() - std::time::Duration::from_secs(1)) };
+    let folder = PathBuf::from(path.trim());
+    let mut settings = tauri::async_runtime::spawn_blocking(move || eleonora_core::classic_settings::read_with(&folder, &say))
+        .await
+        .map_err(text)?
+        .map_err(text)?;
+    {
+        use tauri::Emitter;
+        let _ = handle.emit("classic-read", "Checking which personalities are accounts here already");
+    }
+    app.with_reader(|l| {
+        for p in &mut settings.personalities {
+            p.exists = l.imap_account_id(&p.address)?.is_some();
+        }
+        Ok(())
+    })?;
+    Ok(settings)
 }
 
 /// Brings in what's chosen of a classic Eudora folder's settings.
@@ -2190,13 +2449,23 @@ async fn classic_import(
                 other => break other,
             }
         };
+        let log = LoggedProgress::new(root.join("logs").join("import.log"), &format!("Import from classic Eudora: {}", path.display()));
+        // the library's size before, for the space the import took
+        let size = |root: &std::path::Path| eleonora_core::backup::sizes(root).map(|s| s.messages + s.database + s.indexes + s.other).unwrap_or(0);
+        let before = size(&root);
         let result = opened.and_then(|mut l| {
-            let r = eleonora_core::classic_settings::import_all(&mut l, &path, &choice, &JobProgress);
+            let r = eleonora_core::classic_settings::import_all(&mut l, &path, &choice, &log);
             l.close(&JobProgress)?;
             r
         });
         held.hold(false);
-        let r = result.map_err(text)?;
+        let r = match result {
+            Ok(r) => r,
+            Err(e) => {
+                log.finish(format!("Stopped: {e}"));
+                return Err(text(e));
+            }
+        };
         let a = &r.settings;
         let mut said = Vec::new();
         if !a.accounts.is_empty() {
@@ -2226,14 +2495,72 @@ async fn classic_import(
         if a.labels > 0 {
             said.push(format!("{} labels", a.labels));
         }
-        let notes = if a.notes.is_empty() { String::new() } else { format!(" {}", a.notes.join(" ")) };
+        // the report, a line each: the window shows it under Done, and the import's log keeps it
+        let secs = log.started.elapsed().as_secs();
+        let took = if secs < 60 { format!("{secs} s") } else { format!("{} min {} s", secs / 60, secs % 60) };
+        let mut lines = vec![format!("Imported from classic Eudora in {took}.")];
+        if choice.mail && r.mailboxes > 0 {
+            let grew = size(&root).saturating_sub(before);
+            lines.push(format!(
+                "{} new messages from {} mailboxes{}: {} of mail as classic Eudora kept it, taking {} more on this computer's disk.",
+                r.messages,
+                r.mailboxes,
+                r.mail_into.as_deref().map(|a| format!(" into {a}")).unwrap_or_default(),
+                size_text(r.mail_bytes),
+                size_text(grew)
+            ));
+        }
+        if said.is_empty() {
+            lines.push("• Nothing was chosen.".into());
+        }
+        lines.extend(said.iter().map(|s| {
+            let mut c = s.chars();
+            format!("• {}", c.next().map(|f| f.to_uppercase().collect::<String>() + c.as_str()).unwrap_or_default())
+        }));
+        if !a.notes.is_empty() {
+            lines.push("Needs a look:".into());
+            lines.extend(a.notes.iter().map(|n| format!("• {n}")));
+        }
         // (the window sees "already has an account" and asks, then imports only the mail)
-        let waiting = match &r.account_exists {
-            Some(why) => format!(" The mail waits for your answer: {why}"),
-            None => String::new(),
-        };
-        Ok(format!("From classic Eudora: {}.{notes}{waiting}", if said.is_empty() { "nothing chosen".to_string() } else { said.join("; ") }))
+        if let Some(why) = &r.account_exists {
+            lines.push(format!("The mail waits for your answer: {why}"));
+        }
+        let report = lines.join("
+");
+        log.finish(format!("Finished.
+{report}"));
+        Ok(report)
     })
+}
+
+/// A size in words: "3.4 GB", "120 MB", "12 KB".
+fn size_text(bytes: u64) -> String {
+    let b = bytes as f64;
+    if b >= 1e9 {
+        format!("{:.1} GB", b / 1e9)
+    } else if b >= 1e6 {
+        format!("{:.0} MB", b / 1e6)
+    } else {
+        format!("{:.0} KB", b / 1e3)
+    }
+}
+
+/// Saves a copy of the classic import's log (logs/import.log in the library) into a folder the
+/// user chose; returns the file written.
+#[tauri::command]
+async fn import_log_save(app: tauri::State<'_, App>, folder: String) -> Reply<String> {
+    let root = app.path.clone().ok_or("no library")?;
+    let from = root.join("logs").join("import.log");
+    if !from.exists() {
+        return Err("There's no import log yet: it's written when an import runs.".into());
+    }
+    let folder = PathBuf::from(folder.trim());
+    if !folder.is_dir() {
+        return Err(format!("{} isn't a folder.", folder.display()));
+    }
+    let to = folder.join(format!("Eleonora import log {}.txt", chrono::Local::now().format("%Y-%m-%d %H%M")));
+    std::fs::copy(&from, &to).map_err(|e| format!("Couldn't write {}: {e}", to.display()))?;
+    Ok(to.display().to_string())
 }
 
 /// Whether the rules make a mailbox they name that isn't there.
@@ -2278,7 +2605,7 @@ fn run_items(l: &Library, items: &[(i64, i64)], dry_run: bool) -> Reply<eleonora
 
 /// Where the spam filter would put these messages (message, folder) and why; moves nothing.
 #[tauri::command]
-async fn sort_preview(app: tauri::State<'_, App>, items: Vec<(i64, i64)>) -> Reply<eleonora_core::triage_decide::Preview> {
+async fn sort_preview(app: tauri::State<'_, App>, items: Vec<(i64, i64)>, lists: Option<bool>) -> Reply<eleonora_core::triage_decide::Preview> {
     // its own connection, half the processor's cores (the window stays quick), counted and
     // stoppable
     let path = app.path.clone().ok_or("no library")?;
@@ -2297,35 +2624,54 @@ async fn sort_preview(app: tauri::State<'_, App>, items: Vec<(i64, i64)>) -> Rep
     if current.as_ref().is_some_and(|j| std::sync::Arc::ptr_eq(j, &job)) {
         *current = None;
     }
+    // Sort Mailing Lists Again makes folders only for mailing lists: marketing and notifications
+    // go to Bulk/Marketing or Notifications itself
+    let result = match (result, lists.unwrap_or(false)) {
+        (Ok(mut preview), true) => {
+            app.with(|l| {
+                l.lists_only(&mut preview);
+                Ok(())
+            })?;
+            Ok(preview)
+        }
+        (other, _) => other,
+    };
     match result {
         Err(eleonora_core::Error::Canceled) => Err("Stopped: nothing was moved.".into()),
+        // a big run hands the window only the messages that would move (the counts still cover
+        // every one): two million proposals with their reasons are gigabytes of text, and the
+        // window went black taking them in
+        Ok(mut preview) if preview.proposals.len() > 5_000 => {
+            preview.proposals.retain(|p| p.destination.is_some());
+            Ok(preview)
+        }
         other => other.map_err(text),
     }
 }
 
 /// What a background job did to each message (Activity ▸ Details): its latest run, or the runs
 /// before `before` (More).
-#[tauri::command]
+#[tauri::command(async)]
 fn job_details(app: tauri::State<'_, App>, job: String, before: Option<i64>, runs: Option<usize>) -> Reply<eleonora_core::job_log::Page> {
     app.with_reader(|l| l.job_log(&job, before, runs.unwrap_or(1).clamp(1, 50)))
 }
 
 /// Pauses or resumes one background job (Activity's per-job buttons).
-#[tauri::command]
+#[tauri::command(async)]
 fn job_pause(app: tauri::State<'_, App>, key: String, paused: bool) -> Reply<()> {
     let path = app.path.as_ref().ok_or("no library")?;
     eleonora_core::activity::set_job_paused(path, &key, paused).map_err(text)
 }
 
 /// The spam filter's deciding now: (done, total), or nothing when none runs.
-#[tauri::command]
+#[tauri::command(async)]
 fn sort_progress(app: tauri::State<'_, App>) -> Reply<Option<(u64, u64)>> {
     use std::sync::atomic::Ordering;
     Ok(app.sort_job.lock().map_err(text)?.as_ref().map(|j| (j.done.load(Ordering::Relaxed), j.total.load(Ordering::Relaxed))))
 }
 
 /// Stops the spam filter's deciding (nothing has moved yet: the review comes after).
-#[tauri::command]
+#[tauri::command(async)]
 fn sort_stop(app: tauri::State<'_, App>) -> Reply<()> {
     if let Some(job) = app.sort_job.lock().map_err(text)?.as_ref() {
         job.stop();
@@ -2503,10 +2849,24 @@ async fn folder_create(app: tauri::State<'_, App>, account: i64, path: String) -
     app.with(|l| l.create_folder(account, &path))
 }
 
-/// Renames a mailbox (the folders inside go with it), here and on the server: its new path.
+/// Renames a mailbox (the folders inside go with it), here and on the server: its new path and
+/// the rules now pointing there.
 #[tauri::command]
-async fn folder_rename(app: tauri::State<'_, App>, folder: i64, name: String) -> Reply<String> {
-    app.with(|l| l.rename_folder(folder, &name))
+async fn folder_rename(app: tauri::State<'_, App>, folder: i64, name: String) -> Reply<serde_json::Value> {
+    app.with(|l| {
+        let (path, rules) = l.rename_folder_and_rules(folder, &name)?;
+        Ok(serde_json::json!({ "path": path, "rules": rules }))
+    })
+}
+
+/// Moves a mailbox (the folders inside go with it) into another folder of its account, or to its
+/// top level (`parent` None), here and on the server: its new path and the rules now pointing there.
+#[tauri::command]
+async fn folder_move(app: tauri::State<'_, App>, folder: i64, parent: Option<i64>) -> Reply<serde_json::Value> {
+    app.with(|l| {
+        let (path, rules) = l.move_folder(folder, parent)?;
+        Ok(serde_json::json!({ "path": path, "rules": rules }))
+    })
 }
 
 /// Deletes a mailbox as Outlook does (into Deleted Items, here and on the server): its new
@@ -2735,11 +3095,91 @@ async fn view_why(handle: tauri::AppHandle, id: i64) -> Reply<Vec<eleonora_core:
     tauri::async_runtime::spawn_blocking(move || handle.state::<App>().with_slow(|l| l.view_scores_of(id))).await.map_err(text)?
 }
 
+/// Says a List-Id is or isn't a mailing list (None: its behavior decides): Mailing Lists and
+/// Subscriptions' Kind choice; the spam filter follows it from then on.
+#[tauri::command]
+async fn list_kind_set(app: tauri::State<'_, App>, list_id: String, is_list: Option<bool>) -> Reply<()> {
+    app.with(|l| l.set_list_kind(&list_id, is_list))
+}
+
 /// Mailing lists, notifications and marketing (proven senders only), with how often each writes.
 #[tauri::command]
 async fn subscriptions(handle: tauri::AppHandle) -> Reply<Vec<eleonora_core::subscriptions::Subscription>> {
     use tauri::Manager;
     tauri::async_runtime::spawn_blocking(move || handle.state::<App>().with_slow(|l| l.subscriptions())).await.map_err(text)?
+}
+
+/// Blocks a subscription: its sender to Spam from now on, its last year's mail moved there.
+#[tauri::command]
+async fn subscription_block(handle: tauri::AppHandle, key: String, address: String, newest: i64, accounts: Vec<String>, list_address: Option<String>) -> Reply<(Vec<String>, u64)> {
+    use tauri::Manager;
+    tauri::async_runtime::spawn_blocking(move || handle.state::<App>().with(|l| l.block_subscription(&key, &address, newest, &accounts, list_address.as_deref())))
+        .await
+        .map_err(text)?
+}
+
+/// Counts the mailing lists again on a connection of its own, in the background (when the kept
+/// counts are a day old, or `force`), saying how far it is ("list-count" events). Returns
+/// whether it counted. One count at a time.
+#[tauri::command]
+async fn list_count(handle: tauri::AppHandle, force: bool) -> Reply<bool> {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use tauri::{Emitter, Manager};
+    static COUNTING: AtomicBool = AtomicBool::new(false);
+    if COUNTING.swap(true, Ordering::SeqCst) {
+        return Ok(false);
+    }
+    let result = tauri::async_runtime::spawn_blocking(move || {
+        let events = handle.clone();
+        handle.state::<App>().with_own(|l| {
+            if !force && !l.list_verdicts_due().map_err(text)? {
+                return Ok(false);
+            }
+            l.recount_lists(&|t| {
+                let _ = events.emit("list-count", t);
+            })
+            .map_err(text)?;
+            Ok(true)
+        })
+    })
+    .await
+    .map_err(text);
+    COUNTING.store(false, Ordering::SeqCst);
+    result?
+}
+
+/// Auto-Sort a sender ("notifications" or "marketing") into that kind's top folder/<name>, by a
+/// rule of yours, and its mail moved there now: (the folder, how many moved, whether the rule is new).
+#[tauri::command]
+async fn sender_auto_sort(handle: tauri::AppHandle, key: String, name: String, kind: String, accounts: Vec<String>) -> Reply<(String, u64, bool)> {
+    use tauri::Manager;
+    tauri::async_runtime::spawn_blocking(move || handle.state::<App>().with(|l| l.auto_sort_sender(&key, &name, &kind, &accounts))).await.map_err(text)?
+}
+
+/// The top folders Auto-Sort files into.
+#[tauri::command]
+async fn auto_sort_folders(app: tauri::State<'_, App>) -> Reply<eleonora_core::subscriptions::AutoSortFolders> {
+    app.with_free(|l| l.auto_sort_folders())
+}
+
+/// Sets them (empty = the usual name); returns them as kept.
+#[tauri::command]
+async fn auto_sort_folders_set(app: tauri::State<'_, App>, folders: eleonora_core::subscriptions::AutoSortFolders) -> Reply<eleonora_core::subscriptions::AutoSortFolders> {
+    app.with(|l| l.set_auto_sort_folders(&folders))
+}
+
+/// Auto-Sort: a mailing list (its address or List-Id) into Lists/<name>, by a rule of yours, and
+/// its mail moved there now: (the folder, how many moved, whether the rule is new).
+#[tauri::command]
+async fn list_auto_sort(handle: tauri::AppHandle, list: String, name: String, accounts: Vec<String>, kind: Option<String>) -> Reply<(String, u64, bool)> {
+    use tauri::Manager;
+    tauri::async_runtime::spawn_blocking(move || handle.state::<App>().with(|l| l.auto_sort_list(&list, &name, &accounts, kind.as_deref()))).await.map_err(text)?
+}
+
+/// Says what a subscription is ("list", "notifications", "marketing"), or None: by its mail.
+#[tauri::command]
+async fn subscription_kind_set(app: tauri::State<'_, App>, key: String, list_id: Option<String>, kind: Option<String>) -> Reply<()> {
+    app.with(|l| l.set_subscription_kind(&key, list_id.as_deref(), kind.as_deref()))
 }
 
 /// Unsubscribes from one: one-click done here, else the page to open or the address to write.
@@ -2806,7 +3246,7 @@ async fn cards_copy(app: tauri::State<'_, App>, ids: Vec<i64>, account: i64, mov
 /// Plays the system's own new-mail sound (Windows: the "New Mail Notification" sound the user
 /// chose in Sound settings, which Outlook and Thunderbird play too). False where there's none to
 /// ask for (the Mac, Linux, or Windows set to no sound): the window plays a bell of its own then.
-#[tauri::command]
+#[tauri::command(async)]
 fn play_system_sound() -> bool {
     eleonora_core::sounds::play_new_mail()
 }
@@ -2814,13 +3254,13 @@ fn play_system_sound() -> bool {
 /// Text size: this window drawn at `scale` (1.0 = usual; 0.5 to 3.0), as classic Eudora's font
 /// sizes and "Humongous" did. Everything scales together, so the
 /// lists' rows grow with their text.
-#[tauri::command]
+#[tauri::command(async)]
 fn zoom_this(window: tauri::WebviewWindow, scale: f64) -> Reply<()> {
     window.set_zoom(scale.clamp(0.5, 3.0)).map_err(|e| e.to_string())
 }
 
 /// Text size for every Eleonora window at once (Settings, Ctrl+plus / minus / 0).
-#[tauri::command]
+#[tauri::command(async)]
 fn zoom_all(handle: tauri::AppHandle, scale: f64) -> Reply<()> {
     use tauri::Manager;
     for (_, w) in handle.webview_windows() {
@@ -2919,7 +3359,7 @@ async fn voices_refresh(handle: tauri::AppHandle) -> Reply<u64> {
 }
 
 /// Stops the voices' download (what's come in so far is kept: it continues next time).
-#[tauri::command]
+#[tauri::command(async)]
 fn voices_download_stop() {
     VOICES_STOP.store(true, std::sync::atomic::Ordering::SeqCst);
 }
@@ -2944,19 +3384,19 @@ async fn voice_say(handle: tauri::AppHandle, id: u64, text: String, voice: Optio
 }
 
 /// What the window found when a natural voice stayed silent, into the voices' log.
-#[tauri::command]
+#[tauri::command(async)]
 fn voice_note(text: String) {
     voice::note(&text.chars().take(500).collect::<String>());
 }
 
 /// Stops the natural voices speaking.
-#[tauri::command]
+#[tauri::command(async)]
 fn voice_stop() {
     voice::stop();
 }
 
 /// A sound file the user chose for new mail, to play (at most 5 MB; sounds only).
-#[tauri::command]
+#[tauri::command(async)]
 fn sound_file(path: String) -> Reply<Vec<u8>> {
     let path = std::path::PathBuf::from(path);
     let ext = path.extension().and_then(|e| e.to_str()).unwrap_or("").to_ascii_lowercase();
@@ -3068,8 +3508,175 @@ fn send_queued(app: &App, all: bool) -> Vec<String> {
 
 /// Queues the message to be sent at `send_at` (unix seconds; 0 = with Send Queued Messages).
 #[tauri::command]
-async fn queue_message(app: tauri::State<'_, App>, draft: eleonora_core::compose::Draft, send_at: i64) -> Reply<i64> {
-    app.with(|l| l.queue_message(&draft, send_at))
+async fn queue_message(app: tauri::State<'_, App>, draft: eleonora_core::compose::Draft, send_at: i64, draft_id: Option<i64>, ai: Option<serde_json::Value>) -> Reply<i64> {
+    let _ = app.with(|l| ai_mark_before_queue(l, draft_id, &draft, ai.as_ref()));
+    let op = app.with(|l| l.queue_message(&draft, send_at))?;
+    let _ = app.with(|l| ai_mark_after_queue(l, draft_id, op, ai.as_ref()));
+    Ok(op)
+}
+
+/// Before a draft goes into Out: its AI mark notes an edit, and Draft with AI's words mark it.
+fn ai_mark_before_queue(l: &eleonora_core::Library, draft_id: Option<i64>, draft: &eleonora_core::compose::Draft, ai: Option<&serde_json::Value>) -> eleonora_core::Result<()> {
+    if let Some(id) = draft_id {
+        l.ai_mark_note_edit(id, draft)?;
+        if let Some(ai) = ai {
+            l.ai_mark_window(id, ai)?;
+        }
+    }
+    Ok(())
+}
+
+/// After: the mark follows it into Out (or a message never saved as a draft gets it there).
+fn ai_mark_after_queue(l: &eleonora_core::Library, draft_id: Option<i64>, op: i64, ai: Option<&serde_json::Value>) -> eleonora_core::Result<()> {
+    match draft_id {
+        Some(id) => l.ai_mark_moved(id, op),
+        None => match ai {
+            Some(ai) => l.ai_mark_window(op, ai),
+            None => Ok(()),
+        },
+    }
+}
+
+// ---- AI models (docs/AI.md): Settings ▸ AI models and agents, and Draft with AI
+
+#[tauri::command]
+async fn ai_providers(app: tauri::State<'_, App>) -> Reply<serde_json::Value> {
+    let list = app.with_reader(|l| l.ai_providers())?;
+    Ok(serde_json::json!({ "providers": list, "presets": eleonora_core::ai_models::presets() }))
+}
+
+#[tauri::command]
+async fn ai_provider_save(app: tauri::State<'_, App>, provider: eleonora_core::ai_models::Provider, key: Option<String>, first: Option<bool>) -> Reply<Vec<eleonora_core::ai_models::Provider>> {
+    app.with(|l| l.ai_provider_set(&provider, key.as_deref(), first.unwrap_or(false)))
+}
+
+#[tauri::command]
+async fn ai_provider_remove(app: tauri::State<'_, App>, id: String) -> Reply<Vec<eleonora_core::ai_models::Provider>> {
+    app.with(|l| l.ai_provider_remove(&id))
+}
+
+/// Asks a model to say hello (the network, with nothing of the library held).
+#[tauri::command]
+async fn ai_provider_test(app: tauri::State<'_, App>, id: String) -> Reply<String> {
+    let p = app.with_reader(|l| l.ai_providers())?.into_iter().find(|x| x.id == id).ok_or_else(|| "no such model".to_string())?;
+    tauri::async_runtime::spawn_blocking(move || eleonora_core::ai_models::test_provider(&p).map_err(text)).await.map_err(text)?
+}
+
+#[tauri::command]
+async fn ai_consent_set(app: tauri::State<'_, App>, id: String, allowed: bool) -> Reply<()> {
+    app.with(|l| l.ai_consent_set(&id, allowed))
+}
+
+/// Draft with AI: the words of a reply to message `id` (read, then the model asked with nothing
+/// of the library held: it may take a minute, then logged).
+#[tauri::command]
+async fn ai_draft_reply(handle: tauri::AppHandle, id: i64, instruction: Option<String>, provider: Option<String>) -> Reply<eleonora_core::ai_models::Written> {
+    tauri::async_runtime::spawn_blocking(move || {
+        use tauri::Manager;
+        let app = handle.state::<App>();
+        let request = app.with_reader(|l| l.ai_reply_request(id, instruction.as_deref().unwrap_or_default(), provider.as_deref()))?;
+        let words = request.run().map_err(text)?;
+        app.with(|l| l.ai_reply_logged(&request, &words))
+    })
+    .await
+    .map_err(text)?
+}
+
+#[tauri::command]
+async fn ai_mark_message(app: tauri::State<'_, App>, id: i64) -> Reply<Option<eleonora_core::ai_marks::AiMark>> {
+    app.with_reader(|l| l.ai_mark_of_message(id))
+}
+
+#[tauri::command]
+async fn ai_marked(app: tauri::State<'_, App>, ids: Vec<i64>) -> Reply<Vec<(i64, eleonora_core::ai_marks::AiMark)>> {
+    app.with_free(|l| l.ai_marked(&ids))
+}
+
+#[tauri::command]
+async fn ai_mark_log(app: tauri::State<'_, App>, mark: i64) -> Reply<Vec<eleonora_core::api::LogLine>> {
+    app.with_reader(|l| l.ai_mark_log(mark))
+}
+
+// ---- Views the user picks and shapes (`core/views_config.rs`)
+
+#[tauri::command]
+async fn views_config(app: tauri::State<'_, App>) -> Reply<serde_json::Value> {
+    app.with_reader(|l| Ok(serde_json::json!({ "config": l.views_config()?, "gallery": eleonora_core::views_config::gallery() })))
+}
+
+#[tauri::command]
+async fn views_config_set(app: tauri::State<'_, App>, config: eleonora_core::views_config::ViewsConfig) -> Reply<eleonora_core::views_config::ViewsConfig> {
+    let saved = app.with(|l| l.set_views_config(config))?;
+    // (the user's own search Views are tagged at once; the rest in the background)
+    let _ = app.with(|l| l.tag_own_views());
+    Ok(saved)
+}
+
+#[tauri::command]
+async fn views_try(app: tauri::State<'_, App>, search: String) -> Reply<u64> {
+    app.with_reader(|l| l.views_try(&search))
+}
+
+/// One round of the AI Views: the next batch of new mail read, the model asked with nothing of
+/// the library held, its choices tagged (None: nothing to do).
+#[tauri::command]
+async fn ai_views_round(handle: tauri::AppHandle) -> Reply<Option<u64>> {
+    tauri::async_runtime::spawn_blocking(move || {
+        use tauri::Manager;
+        let app = handle.state::<App>();
+        let Some(request) = app.with(|l| l.ai_view_request())? else { return Ok(None) };
+        let answer = request.run().map_err(text)?;
+        app.with(|l| l.ai_view_tagged(&request, &answer)).map(Some)
+    })
+    .await
+    .map_err(text)?
+}
+
+// ---- Mailboxes mode (`core/mailboxes.rs`): one set of mailboxes for every account
+
+#[tauri::command]
+async fn mailboxes_mode(app: tauri::State<'_, App>) -> Reply<serde_json::Value> {
+    app.with_reader(|l| Ok(serde_json::json!({ "mode": l.mailboxes_mode()?, "accounts": l.mailboxes_server_copies()?, "account": l.conn_mailboxes_account()? })))
+}
+
+#[tauri::command]
+async fn mailboxes_mode_set(app: tauri::State<'_, App>, on: bool) -> Reply<eleonora_core::mailboxes::Mode> {
+    app.with(|l| l.set_mailboxes_mode(on))
+}
+
+#[tauri::command]
+async fn mailboxes_server_copy_set(app: tauri::State<'_, App>, address: String, remove: bool) -> Reply<()> {
+    app.with(|l| l.set_mailboxes_server_copy(&address, remove))
+}
+
+/// This computer's mailbox at a path (made when missing): where Transfer and New Mailbox file in
+/// Mailboxes mode.
+#[tauri::command]
+async fn mailbox_folder(app: tauri::State<'_, App>, path: String) -> Reply<Option<i64>> {
+    app.with(|l| l.mailbox_folder(&path, true))
+}
+
+/// Where the command line is (beside the window's program): what an AI app's MCP settings start.
+#[tauri::command(async)]
+fn cli_path() -> Reply<String> {
+    let exe = std::env::current_exe().map_err(text)?;
+    let cli = exe.with_file_name(format!("eleonora-cli{}", std::env::consts::EXE_SUFFIX));
+    Ok(cli.display().to_string())
+}
+
+#[derive(Serialize)]
+struct ReviewRow {
+    id: i64,
+    saved: i64,
+    draft: eleonora_core::compose::Draft,
+    ai: eleonora_core::ai_marks::AiMark,
+}
+
+/// Replies to review: drafts AI agents wrote.
+#[tauri::command]
+async fn ai_review(app: tauri::State<'_, App>) -> Reply<Vec<ReviewRow>> {
+    let rows = app.with_reader(|l| l.ai_drafts())?;
+    Ok(rows.into_iter().filter_map(|(id, saved, json, ai)| serde_json::from_str(&json).ok().map(|draft| ReviewRow { id, saved, draft, ai })).collect())
 }
 
 #[tauri::command]
@@ -3129,6 +3736,61 @@ impl eleonora_core::Progress for JobProgress {
     }
     fn canceled(&self) -> bool {
         JOB_CANCEL.load(std::sync::atomic::Ordering::Relaxed)
+    }
+}
+
+/// A job's progress, also written to a log with the time of each step: a line whenever the step
+/// changes (its words, numbers aside), and the counts once a minute within a step, each with the
+/// seconds since the job began, so the log shows which step takes the time.
+struct LoggedProgress {
+    path: PathBuf,
+    pub started: std::time::Instant,
+    last: std::sync::Mutex<(String, std::time::Instant)>,
+}
+
+impl LoggedProgress {
+    fn new(path: PathBuf, title: &str) -> Self {
+        let me = Self { path, started: std::time::Instant::now(), last: std::sync::Mutex::new((String::new(), std::time::Instant::now())) };
+        me.write(&format!("---- {} ----", title));
+        me
+    }
+    fn write(&self, line: &str) {
+        use std::io::Write;
+        if let Some(dir) = self.path.parent() {
+            let _ = std::fs::create_dir_all(dir);
+        }
+        let when = chrono::Local::now().format("%Y-%m-%d %H:%M:%S");
+        if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(&self.path) {
+            let _ = writeln!(f, "{when} (+{:>6.1} s) {line}", self.started.elapsed().as_secs_f64());
+        }
+    }
+    fn finish(&self, said: String) {
+        self.write(&said);
+    }
+}
+
+impl eleonora_core::Progress for LoggedProgress {
+    fn report(&self, done: u64, total: u64, stage: &str) {
+        JobProgress.report(done, total, stage);
+        let words: String = stage.chars().filter(|c| !c.is_ascii_digit() && *c != ',').collect();
+        let line = if total > 0 { format!("{stage} [{done} of {total}]") } else { stage.to_string() };
+        let write = match self.last.lock() {
+            Ok(mut last) => {
+                if last.0 != words || last.1.elapsed().as_secs() >= 60 {
+                    *last = (words, std::time::Instant::now());
+                    true
+                } else {
+                    false
+                }
+            }
+            Err(_) => false,
+        };
+        if write {
+            self.write(&line);
+        }
+    }
+    fn canceled(&self) -> bool {
+        JobProgress.canceled()
     }
 }
 
@@ -3250,7 +3912,7 @@ struct ApiOverview {
     sends: Vec<eleonora_core::api::PendingSend>,
 }
 
-/// Everything Settings ▸ Programs and plugins shows, and what waits for the user.
+/// Everything Settings ▸ Privacy and security ▸ Programs and plugins shows, and what waits for the user.
 #[tauri::command]
 async fn api_overview(app: tauri::State<'_, App>, host: tauri::State<'_, api_host::ApiHost>) -> Reply<ApiOverview> {
     let state = host.state.lock().map(|s| s.clone()).unwrap_or_default();
@@ -3524,7 +4186,7 @@ struct ClassicMirrorView {
     suggested: String,
 }
 
-/// Settings ▸ Library ▸ Keep a classic Eudora copy current: how it's set.
+/// Settings ▸ Data Files ▸ Import and export: how it's set.
 #[tauri::command]
 async fn classic_mirror(app: tauri::State<'_, App>) -> Reply<ClassicMirrorView> {
     let settings = app.with(|l| l.classic_mirror_saved())?;
@@ -3553,7 +4215,7 @@ async fn change_subject(app: tauri::State<'_, App>, id: i64, subject: Option<Str
     app.with(|l| l.change_subject(id, subject.as_deref()))
 }
 
-/// Settings ▸ Library ▸ Keep attachments as files: the options and the job's progress.
+/// Settings ▸ Data Files ▸ Attachments as files: the options and the job's progress.
 #[tauri::command]
 async fn attachment_files(app: tauri::State<'_, App>) -> Reply<eleonora_core::detach::Status> {
     app.with(|l| l.attachment_files_status())
@@ -3625,7 +4287,7 @@ async fn mark_folders_read(handle: tauri::AppHandle, folders: Vec<i64>) -> Reply
 
 /// What the download is doing in the background, job by job (the status bar asks every few
 /// seconds: only the file the download writes is read).
-#[tauri::command]
+#[tauri::command(async)]
 fn background_jobs(app: tauri::State<'_, App>) -> Option<eleonora_core::activity::Activity> {
     app.path.as_deref().and_then(eleonora_core::activity::read)
 }
@@ -3656,6 +4318,59 @@ async fn activity(app: tauri::State<'_, App>) -> Reply<Activity> {
         job: job_state().await?,
         log,
         background: eleonora_core::activity::read(&root),
+    })
+}
+
+/// What rewriting the stored messages to match "Compress messages" would do (read only).
+#[tauri::command]
+async fn recompress_plan(app: tauri::State<'_, App>) -> Reply<eleonora_core::recompress::RecompressPlan> {
+    app.with_free(|l| l.recompress_plan(&eleonora_core::Silent))
+}
+
+/// Settings ▸ Data Files: the stored messages rewritten compressed or uncompressed, as "Compress
+/// messages" says. A job like Optimize: the window's download is held meanwhile.
+#[tauri::command]
+async fn recompress_messages(app: tauri::State<'_, App>, bg: tauri::State<'_, background::Background>) -> Reply<()> {
+    let root = app.path.clone().ok_or("no library")?;
+    bg.hold(true);
+    let held = bg.inner().clone();
+    start_job("recompress", move || {
+        let mut tries = 0;
+        let opened = loop {
+            match eleonora_core::Library::open(&root, Access::Write, &JobProgress) {
+                Err(eleonora_core::Error::Locked(_)) if tries < 60 => {
+                    tries += 1;
+                    std::thread::sleep(std::time::Duration::from_millis(500));
+                }
+                other => break other,
+            }
+        };
+        let result = opened.and_then(|l| {
+            let r = l.recompress(&JobProgress);
+            l.close(&JobProgress)?;
+            r
+        });
+        held.hold(false);
+        let r = result.map_err(text)?;
+        let gb = |b: u64| b as f64 / 1e9;
+        let way = if r.compress { "compressed" } else { "uncompressed" };
+        Ok(match r.stopped {
+            _ if r.packs_rewritten == 0 && r.stopped.is_none() => format!("Every stored message is already {way}."),
+            Some(why) => format!(
+                "{} messages rewritten {way} in {} message files ({:.1} GB → {:.1} GB), then it {why}",
+                r.records_recoded,
+                r.packs_rewritten,
+                gb(r.bytes_before),
+                gb(r.bytes_after)
+            ),
+            None => format!(
+                "Done: {} messages rewritten {way} in {} message files ({:.1} GB → {:.1} GB). Every message reads the same.",
+                r.records_recoded,
+                r.packs_rewritten,
+                gb(r.bytes_before),
+                gb(r.bytes_after)
+            ),
+        })
     })
 }
 
@@ -3705,14 +4420,14 @@ async fn missing_sign_ins(app: tauri::State<'_, App>) -> Reply<Vec<eleonora_core
     app.with(|l| l.missing_sign_ins())
 }
 
-/// Settings ▸ Mail ▸ Senders whose pictures always show ▸ Import: the addresses and @domains in a
+/// Settings ▸ Reading ▸ Pictures from the web ▸ Senders whose pictures always show ▸ Import: the addresses and @domains in a
 /// list file added to it. Returns (added, on the list now).
 #[tauri::command]
 async fn picture_senders_import(app: tauri::State<'_, App>, file: String) -> Reply<(usize, usize)> {
     app.with(|l| l.import_picture_senders(std::path::Path::new(&file)))
 }
 
-/// Settings ▸ Mail ▸ Senders whose pictures always show ▸ Export: the list as a text file in the
+/// Settings ▸ Reading ▸ Pictures from the web ▸ Senders whose pictures always show ▸ Export: the list as a text file in the
 /// folder chosen. Returns the file written.
 #[tauri::command]
 async fn picture_senders_export(app: tauri::State<'_, App>, dir: String) -> Reply<String> {
@@ -3725,8 +4440,27 @@ async fn sign_ins(app: tauri::State<'_, App>, forget: bool) -> Reply<Vec<String>
     app.with(|l| if forget { l.forget_sign_ins() } else { Ok(l.sign_ins()?.into_iter().map(|s| s.what).collect()) })
 }
 
-/// File ▸ Work Offline: whether it's on; `on` Some changes it (going online sends what waits
-/// in Out and checks for mail).
+/// File ▸ Work Offline: whether it's on; `on` Some changes it (going online sends what waits in
+/// Out and checks for mail). Each account's last check (`account_health`), the accounts the
+/// user ignores until they work, and Work Offline: the window says each failed check.
+#[tauri::command]
+async fn account_health(app: tauri::State<'_, App>) -> Reply<serde_json::Value> {
+    let root = app.path.clone().ok_or("no library")?;
+    Ok(serde_json::json!({
+        "accounts": eleonora_core::account_health::read(&root),
+        "ignored": eleonora_core::account_health::ignored(&root),
+        "offline": eleonora_core::graph_sync::is_offline(&root),
+    }))
+}
+
+/// Ignore Until It Works for an account's failed checks, or say them again.
+#[tauri::command]
+async fn account_health_ignore(app: tauri::State<'_, App>, address: String, on: bool) -> Reply<()> {
+    let root = app.path.clone().ok_or("no library")?;
+    eleonora_core::account_health::set_ignored(&root, &address, on);
+    Ok(())
+}
+
 #[tauri::command]
 async fn offline(app: tauri::State<'_, App>, handle: tauri::AppHandle, on: Option<bool>) -> Reply<bool> {
     use tauri::Manager;
@@ -4379,7 +5113,7 @@ async fn source(app: tauri::State<'_, App>, id: i64) -> Reply<String> {
     Ok(out)
 }
 
-/// What the background download is doing (Settings ▸ Downloading and sync), and its options.
+/// What the background download is doing (Settings ▸ Accounts ▸ Checking for mail), and its options.
 #[tauri::command]
 async fn background_state(app: tauri::State<'_, App>, bg: tauri::State<'_, background::Background>) -> Reply<(background::State, background::Options)> {
     let opts = background::Options::read(app.with(|l| l.setting(background::SETTING)).ok().flatten());
@@ -4407,7 +5141,9 @@ async fn memory_get(app: tauri::State<'_, App>) -> Reply<serde_json::Value> {
             (c.to_string(), serde_json::json!({ "cache": cache, "mapped": mapped }))
         })
         .collect();
-    Ok(serde_json::json!({ "choice": choice, "total": eleonora_core::db::total_memory(), "sizes": sizes }))
+    // (the database's size: a cache never holds more than the file, so neither does the memory)
+    let database = app.path.as_ref().and_then(|p| std::fs::metadata(eleonora_core::library::database_file(p)).ok()).map(|m| m.len());
+    Ok(serde_json::json!({ "choice": choice, "total": eleonora_core::db::total_memory(), "sizes": sizes, "database": database, "connections": 6 }))
 }
 
 /// Changes the memory choice: the window's connections at once, the download restarted with it.
@@ -4425,7 +5161,7 @@ async fn memory_set(app: tauri::State<'_, App>, bg: tauri::State<'_, background:
     Ok(())
 }
 
-/// Maintenance (Settings ▸ Speed and maintenance): its schedule, its last run, whether one is asked for.
+/// Maintenance (Settings ▸ Advanced ▸ Speed and maintenance): its schedule, its last run, whether one is asked for.
 #[tauri::command]
 async fn maintenance_get(app: tauri::State<'_, App>) -> Reply<serde_json::Value> {
     let root = app.path.clone().ok_or_else(|| "No library is open.".to_string())?;
@@ -4519,7 +5255,7 @@ async fn download_period_set(app: tauri::State<'_, App>, days: Option<u32>, mb: 
     Ok(())
 }
 
-/// Settings ▸ Library ▸ Mail kept on this computer: what keeping only the last `days` would
+/// Settings ▸ Data Files ▸ Mail kept on this computer: what keeping only the last `days` would
 /// remove and keep (trim.rs), changing nothing.
 #[tauri::command]
 async fn keep_preview(app: tauri::State<'_, App>, days: u32) -> Reply<eleonora_core::trim::KeepPreview> {
@@ -4540,7 +5276,7 @@ fn app_version() -> serde_json::Value {
     serde_json::json!({ "version": env!("CARGO_PKG_VERSION"), "built": env!("ELEONORA_BUILT").parse::<i64>().unwrap_or(0) })
 }
 
-/// Updates (eudora-core/src/update.rs; Settings ▸ Updates, Help ▸ Check for Updates…).
+/// Updates (eudora-core/src/update.rs; Settings ▸ Advanced ▸ Updates, Help ▸ Check for Updates…).
 #[tauri::command]
 async fn update_get() -> Reply<serde_json::Value> {
     let mut status = eleonora_core::update::status();
@@ -4587,7 +5323,7 @@ async fn update_install(app: tauri::AppHandle, when: String) -> Reply<String> {
 
 /// Why Eleonora's folder couldn't move from an older name ("Eudora", "Eudora 27") this run, and the programs in the way
 /// (the window asks the user to close them, then restarts Eleonora).
-#[tauri::command]
+#[tauri::command(async)]
 fn folder_move_blocked() -> Option<eleonora_core::library::MoveBlocked> {
     #[cfg(desktop)]
     return eleonora_core::library::folder_move_blocked();
@@ -4596,7 +5332,7 @@ fn folder_move_blocked() -> Option<eleonora_core::library::MoveBlocked> {
 }
 
 /// Starts Eleonora again: a new copy, which waits for this one to close (`ELEONORA_RESTARTED`).
-#[tauri::command]
+#[tauri::command(async)]
 fn restart_eudora(app: tauri::AppHandle) -> Reply<()> {
     #[cfg(desktop)]
     {
@@ -4618,6 +5354,72 @@ async fn speed_stats(app: tauri::State<'_, App>) -> Reply<serde_json::Value> {
     Ok(serde_json::json!({ "window": eleonora_core::speed::summary(), "download": download }))
 }
 
+/// What moving the library this window has open to `dest` would do (Settings ▸ Data Files ▸
+/// Move the Library…): refused folders said, else the sizes, free space, and whether it's the
+/// same drive (renamed at the next start) or another (copied first).
+#[tauri::command]
+async fn library_move_check(app: tauri::State<'_, App>, dest: String) -> Reply<eleonora_core::library_move::MoveCheck> {
+    let root = app.path.clone().ok_or("No library is open.")?;
+    let dest = PathBuf::from(dest.trim());
+    if dest.as_os_str().is_empty() {
+        return Err("Choose a folder.".into());
+    }
+    tauri::async_runtime::spawn_blocking(move || eleonora_core::library_move::check(&root, &dest)).await.map_err(text)?.map_err(text)
+}
+
+/// Moves the library this window has open to `dest`. Same drive: noted for the next start,
+/// which renames the folder. Another drive: copied and checked now (the download held, the
+/// library's lock taken), then noted; the next start opens the copy and deletes the old folder.
+/// Either way the window starts Eleonora again once the job says so; a failure or Stop leaves
+/// the old library in use.
+#[tauri::command]
+async fn library_move_start(app: tauri::State<'_, App>, bg: tauri::State<'_, background::Background>, dest: String) -> Reply<()> {
+    let root = app.path.clone().ok_or("No library is open.")?;
+    let dest = PathBuf::from(dest.trim());
+    let check = {
+        let (root, dest) = (root.clone(), dest.clone());
+        tauri::async_runtime::spawn_blocking(move || eleonora_core::library_move::check(&root, &dest)).await.map_err(text)?.map_err(text)?
+    };
+    if check.same_drive {
+        return start_job("move", move || {
+            eleonora_core::library_move::move_at_next_start(&check.from, &check.to, false).map_err(text)?;
+            Ok(format!("Eleonora starts again now and moves the library to {} as it starts (on the same drive, so nothing is copied).", check.to.display()))
+        });
+    }
+    bg.hold(true);
+    let held = bg.inner().clone();
+    start_job("move", move || {
+        eleonora_core::Progress::report(&JobProgress, 0, 0, "Pausing the download…");
+        let started = std::time::Instant::now();
+        let result = loop {
+            match eleonora_core::library_move::copy_library(&check.from, &check.to, &JobProgress) {
+                Err(eleonora_core::Error::Other(e)) if e.contains("being written") && started.elapsed() < std::time::Duration::from_secs(300) && !eleonora_core::Progress::canceled(&JobProgress) => {
+                    eleonora_core::Progress::report(&JobProgress, 0, 0, &format!("Pausing the download ({} s)…", started.elapsed().as_secs()));
+                    std::thread::sleep(std::time::Duration::from_millis(500));
+                }
+                other => break other,
+            }
+        }
+        .and_then(|r| eleonora_core::library_move::move_at_next_start(&check.from, &check.to, true).map(|_| r));
+        match result {
+            Ok(r) => Ok(format!(
+                "Copied and checked {} files ({:.1} GB) into {}. Eleonora starts again now on it, and deletes the old library in {} then.",
+                r.files,
+                r.bytes as f64 / 1e9,
+                check.to.display(),
+                check.from.display()
+            )),
+            Err(e) => {
+                held.hold(false);
+                Err(match e {
+                    eleonora_core::Error::Canceled => "The move was stopped. Your library is where it was, as it was; the unfinished copy was deleted.".to_string(),
+                    e => format!("The library wasn't moved: {e}. It's where it was, as it was."),
+                })
+            }
+        }
+    })
+}
+
 fn open_library(named: Option<PathBuf>) -> App {
     // the folder given (eudora <folder>, or ELEONORA_LIBRARY), remembered for next time; else
     // the one last given (the installer's shortcut names none), else the usual place (made on
@@ -4633,6 +5435,20 @@ fn open_library(named: Option<PathBuf>) -> App {
     if let Ok(mut r) = REPLACEMENT.lock() {
         *r = replacement;
     }
+    // a move of the library (Settings ▸ Data Files ▸ Move the Library…): carried out now, and a
+    // folder named on the command line that held it opens it where it went
+    #[cfg(desktop)]
+    {
+        let moved = match eleonora_core::library_move::finish_move() {
+            Ok(Some(m)) => Some(Ok(format!("Eleonora's library is now in {} (it was in {}).", m.to.display(), m.from.display()))),
+            Ok(None) => None,
+            Err(e) => Some(Err(e.to_string())),
+        };
+        if let Ok(mut m) = MOVED.lock() {
+            *m = moved;
+        }
+    }
+    let named = named.map(|p| eleonora_core::library_move::moved_to(&p).unwrap_or(p));
     if let Some(p) = &named {
         eleonora_core::library::remember_library(p);
     }
@@ -4666,7 +5482,7 @@ fn open_library(named: Option<PathBuf>) -> App {
     }
 }
 
-/// Classic or Modern (Settings ▸ General; setting "ui:mode", synced), and classic's two
+/// Classic or Modern (Settings ▸ Appearance; setting "ui:mode", synced), and classic's two
 /// shortcut options. Default Modern.
 #[derive(Clone, Debug, Default, Serialize, serde::Deserialize)]
 #[serde(default)]
@@ -4677,8 +5493,11 @@ struct UiMode {
     ctrl_r_all: bool,
     /// Classic's "Ctrl+J for Junk" (Filter Messages loses Ctrl+J). Classic mode only.
     ctrl_j_junk: bool,
-    /// Whose menus the menu bar has: "outlook", "thunderbird", "gmail", "yahoo"; anything else =
-    /// Eleonora's own (Classic or Modern). Follows the look.
+    /// Ctrl+1 always opens its mailbox (In, All Mail…), even with messages open over the list;
+    /// off (at first) = it first brings back the list and preview as they were.
+    ctrl1_opens_always: bool,
+    /// Whose menus the menu bar has: "outlook", "thunderbird", "gmail", "yahoo", "mac-mail"; anything else
+    /// = Eleonora's own (Classic or Modern). Follows the look.
     menus: String,
 }
 
@@ -4703,8 +5522,13 @@ fn apply_ui_mode(handle: &tauri::AppHandle, mode: UiMode) {
     {
         let h = handle.clone();
         let _ = handle.run_on_main_thread(move || {
+            let _doing = main_watch::doing("the menu bar made again");
             if let Ok(menu) = menu_bar(&h) {
                 let _ = h.set_menu(menu);
+            }
+            // (a new menu bar goes on every open window; the manual keeps none)
+            if let Some(help) = tauri::Manager::get_webview_window(&h, "help") {
+                let _ = help.remove_menu();
             }
             // (classic Eudora's icons in the tray and on the windows only in the Classic look)
             tray::set_classic(&h, classic);
@@ -4775,6 +5599,142 @@ async fn ui_mode_set(app: tauri::State<'_, App>, handle: tauri::AppHandle, mode:
     Ok(())
 }
 
+/// The languages Eleonora can show (a file each in `ui/languages`), the one chosen ("" = as the
+/// computer's), the one in use now, the one the window's pages started with, and the computer's own.
+#[derive(Serialize)]
+struct LanguageChoice {
+    languages: Vec<i18n::Language>,
+    chosen: String,
+    active: String,
+    started: String,
+    system: Vec<String>,
+    /// The clock chosen ("" as the computer is set, "12", "24") and the computer's own.
+    clock: String,
+    system_hour12: bool,
+    /// The date format chosen ("" = the computer's own) and the computer's own pattern.
+    date_format: String,
+    system_date: String,
+}
+
+#[tauri::command(async)]
+fn languages_list() -> Reply<LanguageChoice> {
+    Ok(LanguageChoice { languages: i18n::languages(), chosen: i18n::chosen(), active: i18n::active(), started: i18n::started(), system: eleonora_core::locale::ui_languages(), clock: i18n::clock(), system_hour12: eleonora_core::locale::system_hour12(), date_format: i18n::date_format(), system_date: eleonora_core::locale::system_short_date() })
+}
+
+/// Settings ▸ General ▸ Language: kept for this computer; the menus change at once, the rest of
+/// the window when Eleonora starts again. Answers the language now in use.
+#[tauri::command(async)]
+fn language_set(handle: tauri::AppHandle, code: String) -> Reply<String> {
+    let now = i18n::choose(&code).map_err(|e| e.to_string())?;
+    apply_ui_mode(&handle, UI_MODE.lock().ok().and_then(|m| m.clone()).unwrap_or_default());
+    l10n_changed(&handle);
+    Ok(now)
+}
+
+/// Settings ▸ Language ▸ Date format: the computer's own ("") or one of the formats offered; the
+/// style now in effect.
+#[tauri::command(async)]
+fn date_format_set(handle: tauri::AppHandle, pattern: String) -> Reply<eleonora_core::locale::DateStyle> {
+    i18n::choose_date_format(&pattern).map_err(|e| e.to_string())?;
+    l10n_changed(&handle);
+    Ok(eleonora_core::locale::date_style())
+}
+
+/// Every open page (windows of their own and the messages open inside the main window, each a
+/// page of its own) takes the new language, clock, or date format at once ("l10n-changed"), with
+/// no restart.
+fn l10n_changed(handle: &tauri::AppHandle) {
+    use tauri::Emitter;
+    let _ = handle.emit("l10n-changed", ());
+}
+
+/// The language in use now and the date style, for a page that wasn't given them as it started
+/// or whose language was just changed (`ui/l10n.js`).
+#[tauri::command(async)]
+fn l10n_data() -> serde_json::Value {
+    i18n::data(&i18n::active())
+}
+
+/// This computer's date style (`locale.rs`), for pages that want it again.
+#[tauri::command(async)]
+fn date_style() -> eleonora_core::locale::DateStyle {
+    eleonora_core::locale::date_style()
+}
+
+/// Settings ▸ Language and clock: the clock as the computer is set ("") or 12- or 24-hour; the
+/// style now in effect.
+#[tauri::command(async)]
+fn clock_set(handle: tauri::AppHandle, clock: String) -> Reply<eleonora_core::locale::DateStyle> {
+    i18n::choose_clock(&clock).map_err(|e| e.to_string())?;
+    l10n_changed(&handle);
+    Ok(eleonora_core::locale::date_style())
+}
+
+/// What the menus' check marks show (Mailboxes, Preview…), kept so a menu bar made again for
+/// another look starts right; the window says when one changes (`menu_checks`).
+#[cfg(desktop)]
+static MENU_CHECKS: std::sync::Mutex<Vec<(String, bool)>> = std::sync::Mutex::new(Vec::new());
+
+#[cfg(desktop)]
+fn menu_checked(id: &str) -> bool {
+    MENU_CHECKS.lock().ok().and_then(|c| c.iter().find(|(k, _)| k == id).map(|(_, v)| *v)).unwrap_or(true)
+}
+
+/// The window's state for the menus' check marks ({"mailboxes": true, "preview": false}): every
+/// check item with that id, wherever it is in the menu bar, is set to it.
+#[tauri::command(async)]
+fn menu_checks(handle: tauri::AppHandle, checks: std::collections::HashMap<String, bool>) -> Reply<()> {
+    #[cfg(desktop)]
+    {
+        use tauri::menu::MenuItemKind;
+        if let Ok(mut kept) = MENU_CHECKS.lock() {
+            for (id, on) in &checks {
+                kept.retain(|(k, _)| k != id);
+                kept.push((id.clone(), *on));
+            }
+        }
+        fn walk(items: Vec<MenuItemKind<tauri::Wry>>, checks: &std::collections::HashMap<String, bool>) {
+            for item in items {
+                match item {
+                    MenuItemKind::Check(c) => {
+                        if let Some(on) = checks.get(c.id().as_ref()) {
+                            let _ = c.set_checked(*on);
+                        }
+                    }
+                    MenuItemKind::Submenu(sub) => walk(sub.items().unwrap_or_default(), checks),
+                    _ => {}
+                }
+            }
+        }
+        if let Some(menu) = handle.menu() {
+            walk(menu.items().map_err(text)?, &checks);
+        }
+    }
+    #[cfg(not(desktop))]
+    let _ = (handle, checks);
+    Ok(())
+}
+
+/// The labels' names, in order, for the Label submenu (the window says when they change).
+#[cfg(desktop)]
+static MENU_LABELS: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
+
+/// The window's label list for the menu bar's Label submenu; the menu bar is made again when it
+/// changed.
+#[tauri::command(async)]
+fn menu_labels(handle: tauri::AppHandle, names: Vec<String>) -> Reply<()> {
+    #[cfg(desktop)]
+    {
+        let changed = MENU_LABELS.lock().map(|mut kept| if *kept != names { *kept = names; true } else { false }).unwrap_or(false);
+        if changed {
+            apply_ui_mode(&handle, ui_mode());
+        }
+    }
+    #[cfg(not(desktop))]
+    let _ = (handle, names);
+    Ok(())
+}
+
 /// The menu bar, in classic Eudora's order: File · Edit · Mailbox · Message · Transfer · Special ·
 /// Tools · Window · Help (docs/CLASSIC-UI.md). **Classic mode** uses classic Eudora 7.1's names,
 /// submenus and shortcuts (Edit ▸ Find ▸ Find Text… Ctrl+Shift+F, Mailbox ▸ In Ctrl+1, Message ▸
@@ -4785,6 +5745,212 @@ async fn ui_mode_set(app: tauri::State<'_, App>, handle: tauri::AppHandle, mode:
 /// event), which does it. Commands not built yet are grayed out.
 #[cfg(desktop)]
 fn menu_bar(app: &tauri::AppHandle) -> tauri::Result<tauri::menu::Menu<tauri::Wry>> {
+    let menu = menu_bar_plain(app)?;
+    // (a new menu bar: its list is made whatever was there before)
+    if let Ok(mut last) = WINDOW_LIST_SHOWN.lock() {
+        *last = None;
+    }
+    fill_window_list(app, &menu, None);
+    Ok(menu)
+}
+
+/// The messages open inside the main window, as it last said (`menu_windows`): (key, title,
+/// being written, in front).
+#[cfg(desktop)]
+static OPEN_INSIDE: std::sync::Mutex<Vec<(String, String, bool, bool)>> = std::sync::Mutex::new(Vec::new());
+/// The line put above the open-window list (its id), so the list can be taken out again.
+#[cfg(desktop)]
+static WINDOW_LIST_LINE: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(None);
+
+/// One line of the open-window list: its menu id, its title, whether it's a message being
+/// written, whether it's in front.
+#[derive(Serialize, Clone, Debug, PartialEq)]
+struct OpenWindow {
+    id: String,
+    title: String,
+    writing: bool,
+    front: bool,
+}
+
+/// Every window open: the mailbox, the messages open inside the main window, and the message
+/// windows of their own (popped out, being written). `leaving`: a window closing now, left out.
+#[cfg(desktop)]
+fn open_windows_now(app: &tauri::AppHandle, leaving: Option<&str>) -> Vec<OpenWindow> {
+    use tauri::Manager;
+    let mut own: Vec<(String, tauri::WebviewWindow)> = app
+        .webview_windows()
+        .into_iter()
+        .filter(|(label, _)| (label.starts_with("reader-") || label.starts_with("compose-")) && Some(label.as_str()) != leaving)
+        .collect();
+    // (in the order they were opened: the number after the dash)
+    own.sort_by_key(|(label, _)| label.rsplit('-').next().and_then(|n| n.parse::<u64>().ok()).unwrap_or(0));
+    let focused_own = own.iter().find(|(_, w)| w.is_focused().unwrap_or(false)).map(|(l, _)| l.clone());
+    let inside = OPEN_INSIDE.lock().map(|v| v.clone()).unwrap_or_default();
+    let inside_front = focused_own.is_none() && inside.iter().any(|w| w.3);
+    let mut out = vec![OpenWindow { id: "win:mailbox".into(), title: i18n::tr("Mailbox"), writing: false, front: focused_own.is_none() && !inside_front }];
+    for (key, title, writing, front) in inside {
+        out.push(OpenWindow { id: format!("win:i:{key}"), title, writing, front: focused_own.is_none() && front });
+    }
+    for (label, w) in own {
+        let writing = label.starts_with("compose-");
+        let title = w.title().ok().filter(|t| !t.trim().is_empty()).unwrap_or_else(|| if writing { "New Message".into() } else { "Message".into() });
+        out.push(OpenWindow { id: format!("win:n:{label}"), front: focused_own.as_deref() == Some(label.as_str()), title, writing });
+    }
+    out
+}
+
+/// The window list the menu shows now: it's made again only when it changed (it was made again at
+/// every change of the window in front, a menu bar's worth of Windows calls on the main thread
+/// each time; the window froze now and then).
+#[cfg(desktop)]
+static WINDOW_LIST_SHOWN: std::sync::Mutex<Option<Vec<OpenWindow>>> = std::sync::Mutex::new(None);
+
+/// The open-window list at the end of the Window menu (the look's View menu, or Apps in the
+/// Gmail and Yahoo looks, which have no Window menu), as classic Eudora's Window menu listed its
+/// windows: the mailbox, then each window numbered 1 to 9 with a check mark on the one in front,
+/// More Windows… after nine, and Close All Messages. Made again whenever a window opens, closes,
+/// or comes to the front.
+#[cfg(desktop)]
+fn fill_window_list(app: &tauri::AppHandle, menu: &tauri::menu::Menu<tauri::Wry>, leaving: Option<&str>) {
+    use tauri::menu::{CheckMenuItemBuilder, MenuItemBuilder, MenuItemKind, PredefinedMenuItem};
+    let wins = open_windows_now(app, leaving);
+    if let Ok(mut shown) = WINDOW_LIST_SHOWN.lock() {
+        if shown.as_ref() == Some(&wins) {
+            return;
+        }
+        *shown = Some(wins.clone());
+    }
+    let Ok(items) = menu.items() else { return };
+    let subs: Vec<tauri::menu::Submenu<tauri::Wry>> = items.into_iter().filter_map(|k| if let MenuItemKind::Submenu(s) = k { Some(s) } else { None }).collect();
+    let named = |n: &str| subs.iter().find(|s| s.text().map(|t| { let t = t.replace('&', ""); t == n || t == i18n::tr(n).replace('&', "") }).unwrap_or(false)).cloned();
+    let Some(sub) = named("Window").or_else(|| named("View")).or_else(|| named("Apps")) else { return };
+    let line = WINDOW_LIST_LINE.lock().ok().and_then(|l| l.clone());
+    for item in sub.items().unwrap_or_default() {
+        let id = item.id().as_ref().to_string();
+        if id.starts_with("win:") || Some(&id) == line.as_ref() {
+            let _ = sub.remove(&item);
+        }
+    }
+    let build = || -> tauri::Result<()> {
+        let sep = PredefinedMenuItem::separator(app)?;
+        if let Ok(mut l) = WINDOW_LIST_LINE.lock() {
+            *l = Some(sep.id().as_ref().to_string());
+        }
+        sub.append(&sep)?;
+        for (n, w) in wins.iter().enumerate().take(10) {
+            // (& in a title is shown, not taken as the key letter)
+            let title: String = w.title.replace('&', "&&").chars().take(60).collect();
+            let text = if n == 0 { title } else { format!("&{n} {}{title}", if w.writing { format!("{} ", i18n::tr("Writing:")) } else { String::new() }) };
+            sub.append(&CheckMenuItemBuilder::with_id(w.id.as_str(), text).checked(w.front).build(app)?)?;
+        }
+        if wins.len() > 10 {
+            sub.append(&MenuItemBuilder::with_id("win:more", i18n::tr("More Windows…")).build(app)?)?;
+        }
+        let readers = wins.iter().filter(|w| w.id != "win:mailbox" && !w.writing).count();
+        sub.append(&MenuItemBuilder::with_id("win:close-all", i18n::tr("Close All Messages")).enabled(readers > 0).build(app)?)?;
+        Ok(())
+    };
+    let _ = build();
+}
+
+/// The messages being written, saved as drafts before Eleonora closes for an upgrade: noted to
+/// open again at the next start (`keep_drafts`).
+#[tauri::command(async)]
+fn drafts_reopen_set(ids: Vec<i64>) -> Reply<()> {
+    keep_drafts::kept(&ids)
+}
+
+/// The drafts that were open when Eleonora last closed for an upgrade (forgotten once read).
+#[tauri::command(async)]
+fn drafts_reopen_take() -> Vec<i64> {
+    keep_drafts::take()
+}
+
+/// File ▸ Exit, once the main window has asked about messages being written.
+#[tauri::command(async)]
+fn quit_now(handle: tauri::AppHandle) -> Reply<()> {
+    handle.exit(0);
+    Ok(())
+}
+
+/// The main window says which messages are open inside it (key, title, being written, in front).
+#[tauri::command(async)]
+fn menu_windows(handle: tauri::AppHandle, wins: Vec<(String, String, bool, bool)>) -> Reply<()> {
+    #[cfg(desktop)]
+    {
+        let changed = OPEN_INSIDE.lock().map(|mut kept| if *kept != wins { *kept = wins; true } else { false }).unwrap_or(false);
+        if changed {
+            refresh_window_list(&handle, None);
+        }
+    }
+    #[cfg(not(desktop))]
+    let _ = (handle, wins);
+    Ok(())
+}
+
+#[cfg(desktop)]
+fn refresh_window_list(handle: &tauri::AppHandle, leaving: Option<String>) {
+    let h = handle.clone();
+    let _ = handle.run_on_main_thread(move || {
+        let _doing = main_watch::doing("the Window menu's list made again");
+        if let Some(menu) = h.menu() {
+            fill_window_list(&h, &menu, leaving.as_deref());
+        }
+    });
+}
+
+/// Every window open, for More Windows….
+#[tauri::command(async)]
+fn open_windows(handle: tauri::AppHandle) -> Reply<Vec<OpenWindow>> {
+    #[cfg(desktop)]
+    return Ok(open_windows_now(&handle, None));
+    #[cfg(not(desktop))]
+    {
+        let _ = handle;
+        Ok(Vec::new())
+    }
+}
+
+/// A window from the list to the front (or every message being read closed).
+#[tauri::command(async)]
+fn window_pick(handle: tauri::AppHandle, id: String) -> Reply<()> {
+    pick_window(&handle, &id);
+    Ok(())
+}
+
+/// A window of its own comes to the front here; the main window brings forward one open inside
+/// it, the mailbox, or More Windows… ("window-menu" event).
+fn pick_window(app: &tauri::AppHandle, id: &str) {
+    use tauri::{Emitter, Manager};
+    if let Some(label) = id.strip_prefix("win:n:") {
+        if let Some(w) = app.get_webview_window(label) {
+            #[cfg(desktop)]
+            let _ = w.unminimize();
+            let _ = w.show();
+            let _ = w.set_focus();
+        }
+        return;
+    }
+    if id == "win:close-all" {
+        for (label, w) in app.webview_windows() {
+            if label.starts_with("reader-") {
+                let _ = w.close();
+            }
+        }
+    }
+    if let Some(main) = app.get_webview_window("main") {
+        if id != "win:close-all" {
+            #[cfg(desktop)]
+            let _ = main.unminimize();
+            let _ = main.show();
+            let _ = main.set_focus();
+        }
+        let _ = main.emit_to("main", "window-menu", id.to_string());
+    }
+}
+
+#[cfg(desktop)]
+fn menu_bar_plain(app: &tauri::AppHandle) -> tauri::Result<tauri::menu::Menu<tauri::Wry>> {
     use tauri::menu::{MenuBuilder, MenuItemBuilder, PredefinedMenuItem, SubmenuBuilder};
     let mode = ui_mode();
     let classic = mode.classic;
@@ -4794,7 +5960,7 @@ fn menu_bar(app: &tauri::AppHandle) -> tauri::Result<tauri::menu::Menu<tauri::Wr
         }
     }
     let item = |id: &str, text: &str, keys: Option<&str>| {
-        let b = MenuItemBuilder::with_id(id, text);
+        let b = MenuItemBuilder::with_id(id, i18n::tr(text));
         match keys {
             Some(k) => b.accelerator(shortcut_here(k)).build(app),
             None => b.build(app),
@@ -4802,12 +5968,13 @@ fn menu_bar(app: &tauri::AppHandle) -> tauri::Result<tauri::menu::Menu<tauri::Wr
     };
     // the mode's own word for a thing (Classic, Modern)
     let say = |c: &'static str, m: &'static str| if classic { c } else { m };
-    let later = |text: &str| MenuItemBuilder::new(text).enabled(false).build(app);
+    let later = |text: &str| MenuItemBuilder::new(i18n::tr(text)).enabled(false).build(app);
+    let check = |id: &str, text: &str| tauri::menu::CheckMenuItemBuilder::with_id(id, i18n::tr(text)).checked(menu_checked(id)).build(app);
     // classic's options: Ctrl+R for Reply to All; Ctrl+J for Junk
     let (reply_key, reply_all_key) = if mode.ctrl_r_all { ("CmdOrCtrl+Shift+R", "CmdOrCtrl+R") } else { ("CmdOrCtrl+R", "CmdOrCtrl+Shift+R") };
     let junk_by_j = classic && mode.ctrl_j_junk;
 
-    let file = SubmenuBuilder::new(app, "&File")
+    let file = SubmenuBuilder::new(app, i18n::tr("&File"))
         .item(&item("open-file", "Open File…", Some("CmdOrCtrl+O"))?)
         .item(&item("close", "Close", Some("CmdOrCtrl+W"))?)
         .item(&item("save", say("Save", "Save Draft"), Some("CmdOrCtrl+S"))?)
@@ -4820,7 +5987,7 @@ fn menu_bar(app: &tauri::AppHandle) -> tauri::Result<tauri::menu::Menu<tauri::Wr
         .item(&item("print", "Print…", Some("CmdOrCtrl+P"))?)
         .item(&item("import", "Import…", None)?)
         .item(&item("import-classic", "Import from Classic Eudora…", None)?)
-        .item(&SubmenuBuilder::new(app, "E&xport").item(&item("save-files", "Messages as .eml or .msg Files…", None)?).item(&item("export-classic", "Classic Eudora…", None)?).build()?)
+        .item(&SubmenuBuilder::new(app, i18n::tr("E&xport")).item(&item("save-files", "Messages as .eml or .msg Files…", None)?).item(&item("export-classic", "Classic Eudora…", None)?).build()?)
         .item(&item("backup", "Back Up Eleonora…", None)?)
         .item(&item("restore", "Restore Eleonora…", None)?)
         .item(&item("phone-send", "Copy to a Phone…", None)?)
@@ -4830,19 +5997,19 @@ fn menu_bar(app: &tauri::AppHandle) -> tauri::Result<tauri::menu::Menu<tauri::Wr
     let file = if classic { file } else { file.item(&item("accounts", "Accounts…", None)?).item(&item("options", "Settings…", Some("CmdOrCtrl+,"))?).separator() };
     let file = file.item(&item("exit", "Exit", Some("CmdOrCtrl+Q"))?).build()?;
 
-    let mut edit = SubmenuBuilder::new(app, "&Edit")
+    let mut edit = SubmenuBuilder::new(app, i18n::tr("&Edit"))
         .item(&item("undo", "Undo", Some("CmdOrCtrl+Z"))?)
         .item(&item("redo", "Redo", Some("CmdOrCtrl+Y"))?)
         .separator()
-        .item(&PredefinedMenuItem::cut(app, None)?)
-        .item(&PredefinedMenuItem::copy(app, None)?)
-        .item(&PredefinedMenuItem::paste(app, None)?)
+        .item(&PredefinedMenuItem::cut(app, Some(i18n::tr("Cu&t").as_str()))?)
+        .item(&PredefinedMenuItem::copy(app, Some(i18n::tr("&Copy").as_str()))?)
+        .item(&PredefinedMenuItem::paste(app, Some(i18n::tr("&Paste").as_str()))?)
         .item(&item("select-all", "Select All", Some("CmdOrCtrl+A"))?)
         .separator();
     edit = if classic {
         // classic's Edit ▸ Find submenu
         edit.item(
-            &SubmenuBuilder::new(app, "&Find")
+            &SubmenuBuilder::new(app, i18n::tr("&Find"))
                 .item(&item("find-text", "Find Text…", Some("CmdOrCtrl+Shift+F"))?)
                 .item(&item("find-again", "Find Text Again", Some("F3"))?)
                 // (classic's Find Messages window: the advanced search, ui/advsearch.js)
@@ -4860,7 +6027,7 @@ fn menu_bar(app: &tauri::AppHandle) -> tauri::Result<tauri::menu::Menu<tauri::Wr
 
     let mailbox = if classic {
         // classic's Mailbox menu: In, Out, Junk, Trash, then the rest
-        SubmenuBuilder::new(app, "&Mailbox")
+        SubmenuBuilder::new(app, i18n::tr("&Mailbox"))
             .item(&item("mailbox-in", "In", Some("CmdOrCtrl+1"))?)
             .item(&item("outbox", "Out", Some("CmdOrCtrl+0"))?)
             .item(&item("mailbox-junk", "Junk", None)?)
@@ -4876,10 +6043,10 @@ fn menu_bar(app: &tauri::AppHandle) -> tauri::Result<tauri::menu::Menu<tauri::Wr
             .item(&item("hide-sent", "Hide Mail I Sent in All Mail", None)?)
             .item(&item("columns", "Columns…", None)?)
             .separator()
-            .item(&item("subscriptions", "Subscriptions (unsubscribe)…", None)?)
+            .item(&item("subscriptions", "Mailing Lists and Subscriptions…", None)?)
             .build()?
     } else {
-        SubmenuBuilder::new(app, "&Mailbox")
+        SubmenuBuilder::new(app, i18n::tr("&Mailbox"))
             .item(&item("all-mail", "All Mail", Some("CmdOrCtrl+1"))?)
             .item(&item("mailbox-in", "Inbox", Some("CmdOrCtrl+2"))?)
             .item(&item("open-mailbox", "Open Mailbox…", Some("CmdOrCtrl+Shift+M"))?)
@@ -4892,18 +6059,18 @@ fn menu_bar(app: &tauri::AppHandle) -> tauri::Result<tauri::menu::Menu<tauri::Wr
             .item(&item("hide-sent", "Hide Mail I Sent in All Mail (on / off)", None)?)
             .item(&item("columns", "Columns…", None)?)
             .separator()
-            .item(&item("subscriptions", "Subscriptions (unsubscribe)…", None)?)
+            .item(&item("subscriptions", "Mailing Lists and Subscriptions…", None)?)
             .build()?
     };
 
-    let status = SubmenuBuilder::new(app, if classic { "&Status" } else { "Change &Status" })
+    let status = SubmenuBuilder::new(app, i18n::tr(if classic { "&Status" } else { "Change &Status" }))
         .item(&item("status-unread", "Unread", None)?)
         .item(&item("status-read", "Read", None)?)
         .item(&item("status-replied", "Replied", None)?)
         .item(&item("status-forwarded", "Forwarded", None)?)
         .item(&item("status-redirected", "Redirected", None)?)
         .build()?;
-    let priority = SubmenuBuilder::new(app, if classic { "&Priority" } else { "Change &Priority" })
+    let priority = SubmenuBuilder::new(app, i18n::tr(if classic { "&Priority" } else { "Change &Priority" }))
         .item(&item("priority-1", "Highest", None)?)
         .item(&item("priority-2", "High", None)?)
         .item(&item("priority-3", "Normal", None)?)
@@ -4914,7 +6081,27 @@ fn menu_bar(app: &tauri::AppHandle) -> tauri::Result<tauri::menu::Menu<tauri::Wr
         .item(&item("priority-lower", "Lower Priority", None)?)
         .item(&item("priority-0", "As the Message Says", None)?)
         .build()?;
-    let mut message = SubmenuBuilder::new(app, "M&essage")
+    // classic Eudora's Label submenu: None, then each label by name with the key the message list
+    // takes for it, then the window that edits them; rebuilt when the labels change
+    // (`menu_labels`)
+    let label_menu = {
+        let mut b = SubmenuBuilder::new(app, i18n::tr("&Label")).item(&item("label-none", "None", None)?).separator();
+        let names = MENU_LABELS.lock().map(|l| l.clone()).unwrap_or_default();
+        const KEYS: [&str; 12] = ["1", "2", "3", "4", "5", "6", "7", "8", "9", "0", "-", "="];
+        for (i, name) in names.iter().enumerate().take(200) {
+            let text = match KEYS.get(i) {
+                Some(k) => format!("{name}	{k}"),
+                None => name.clone(),
+            };
+            // (the labels' own names, never translated)
+            b = b.item(&MenuItemBuilder::with_id(format!("label-{}", i + 1), &text).build(app)?);
+        }
+        if names.is_empty() {
+            b = b.item(&later("(no labels yet)")?);
+        }
+        b.separator().item(&item("change-label", "Change Several…", None)?).item(&item("settings-labels", "Edit Labels…", None)?).build()?
+    };
+    let mut message = SubmenuBuilder::new(app, i18n::tr("M&essage"))
         .item(&item("new", "New Message", Some("CmdOrCtrl+N"))?)
         .item(&item("reply", "Reply", Some(reply_key))?)
         .item(&item("reply-all", "Reply to All", Some(reply_all_key))?)
@@ -4927,11 +6114,11 @@ fn menu_bar(app: &tauri::AppHandle) -> tauri::Result<tauri::menu::Menu<tauri::Wr
     message = if classic {
         // classic's Message ▸ Change submenu (Queuing… = Send Later)
         message.separator().item(
-            &SubmenuBuilder::new(app, "&Change")
+            &SubmenuBuilder::new(app, i18n::tr("&Change"))
                 .item(&item("send-later", "Queuing…", None)?)
                 .item(&status)
                 .item(&priority)
-                .item(&item("change-label", "&Label…", None)?)
+                .item(&label_menu)
                 .item(&item("edit-subject", "&Subject…", None)?)
                 .build()?,
         )
@@ -4941,7 +6128,7 @@ fn menu_bar(app: &tauri::AppHandle) -> tauri::Result<tauri::menu::Menu<tauri::Wr
             .separator()
             .item(&status)
             .item(&priority)
-            .item(&item("change-label", "Change &Label…", None)?)
+            .item(&label_menu)
             .item(&item("edit-subject", "Edit &Subject…", None)?)
     };
     let message = message
@@ -4956,7 +6143,7 @@ fn menu_bar(app: &tauri::AppHandle) -> tauri::Result<tauri::menu::Menu<tauri::Wr
         .item(&item("delete", "Delete", Some("CmdOrCtrl+D"))?)
         .build()?;
 
-    let transfer = SubmenuBuilder::new(app, "&Transfer")
+    let transfer = SubmenuBuilder::new(app, i18n::tr("&Transfer"))
         .item(&item("transfer", "Transfer To…", Some("CmdOrCtrl+Shift+T"))?)
         .item(&item("copy-to", "Copy To…", None)?)
         .item(&item("transfer-new", if classic { "New…" } else { "To a New Mailbox…" }, None)?)
@@ -4964,7 +6151,7 @@ fn menu_bar(app: &tauri::AppHandle) -> tauri::Result<tauri::menu::Menu<tauri::Wr
         .item(&item("to-trash", "Trash", None)?)
         .build()?;
 
-    let special = SubmenuBuilder::new(app, "&Special")
+    let special = SubmenuBuilder::new(app, i18n::tr("&Special"))
         .item(&item("filter-messages", "Filter Messages", if junk_by_j { None } else { Some("CmdOrCtrl+J") })?)
         .item(&item("make-filter", "Make Filter…", None)?)
         .separator()
@@ -4979,16 +6166,18 @@ fn menu_bar(app: &tauri::AppHandle) -> tauri::Result<tauri::menu::Menu<tauri::Wr
         .item(&later("Make Address Book Entry…")?)
         .separator()
         .item(&item("empty-trash", "Empty Trash…", None)?)
-        .item(&item("optimize", say("Compact Mailboxes…", "Optimize Library…"), None)?)
+        .item(&item("optimize", say("Compact Mailboxes…", "Optimize Data Files…"), None)?)
         .item(&item("forget-sign-ins", say("Forget Passwords…", "Forget Sign-ins…"), None)?)
         .build()?;
 
-    let mut tools = SubmenuBuilder::new(app, "T&ools")
+    let mut tools = SubmenuBuilder::new(app, i18n::tr("T&ools"))
         .item(&item("filters", "Filters", None)?)
-        .item(&item("mailboxes", "Mailboxes", None)?)
+        .item(&check("mailboxes", "Mailboxes")?)
         .item(&item("signatures", "Signatures…", None)?)
         .item(&item("personalities", "Personalities…", None)?)
         .item(&item("address-book", "Address Book", Some("CmdOrCtrl+L"))?)
+        .item(&item("go-calendar", "Calendar", None)?)
+        .item(&item("go-todo", "To Do", None)?)
         .item(&item("activity", say("Task Status", "Activity"), None)?);
     if classic {
         tools = tools.item(&item("stats", "Statistics…", None)?);
@@ -5002,11 +6191,14 @@ fn menu_bar(app: &tauri::AppHandle) -> tauri::Result<tauri::menu::Menu<tauri::Wr
         .item(&item("options", say("Options…", "Settings…"), None)?)
         .build()?;
 
-    let window = SubmenuBuilder::new(app, "&Window")
-        .item(&PredefinedMenuItem::minimize(app, None)?)
-        .item(&PredefinedMenuItem::maximize(app, None)?)
+    let window = SubmenuBuilder::new(app, i18n::tr("&Window"))
+        .item(&check("mailboxes", "Mailboxes")?)
+        .item(&check("preview", say("Preview Pane", "Reading Pane"))?)
+        .separator()
+        .item(&PredefinedMenuItem::minimize(app, Some(i18n::tr("Mi&nimize").as_str()))?)
+        .item(&PredefinedMenuItem::maximize(app, Some(i18n::tr("Ma&ximize").as_str()))?)
         .build()?;
-    let mut help = SubmenuBuilder::new(app, "&Help").item(&item("manual", "Eleonora Help", Some("F1"))?);
+    let mut help = SubmenuBuilder::new(app, i18n::tr("&Help")).item(&item("manual", "Eleonora Help", Some("F1"))?);
     if !classic {
         help = help.item(&item("stats", "Statistics…", None)?);
     }
@@ -5032,8 +6224,10 @@ fn mac_menus(app: &tauri::AppHandle, menu: tauri::menu::Menu<tauri::Wry>) -> tau
         use tauri::menu::{MenuItemBuilder, MenuItemKind, PredefinedMenuItem, SubmenuBuilder};
         for kind in menu.items()? {
             let MenuItemKind::Submenu(sub) = kind else { continue };
-            match sub.text()?.replace('&', "").as_str() {
-                "Help" => {
+            let name = sub.text()?.replace('&', "");
+            let is = |english: &str| name == english || name == i18n::tr(english).replace('&', "");
+            match () {
+                _ if is("Help") => {
                     for item in sub.items()? {
                         if matches!(item.id().as_ref(), "about" | "check-updates") {
                             sub.remove(&item)?;
@@ -5047,22 +6241,22 @@ fn mac_menus(app: &tauri::AppHandle, menu: tauri::menu::Menu<tauri::Wry>) -> tau
                     }
                     sub.set_as_help_menu_for_nsapp()?;
                 }
-                "Window" => sub.set_as_windows_menu_for_nsapp()?,
+                _ if is("Window") => sub.set_as_windows_menu_for_nsapp()?,
                 _ => {}
             }
         }
-        let plain = |id: &str, text: &str| MenuItemBuilder::with_id(id, text).build(app);
-        let eudora = SubmenuBuilder::new(app, "Eleonora")
+        let plain = |id: &str, text: &str| MenuItemBuilder::with_id(id, i18n::tr(text)).build(app);
+        let eudora = SubmenuBuilder::new(app, i18n::tr("Eleonora"))
             .item(&plain("about", "About Eleonora")?)
             .item(&plain("check-updates", "Check for Updates…")?)
             .separator()
             .item(&plain("options", "Settings…")?)
             .separator()
-            .item(&PredefinedMenuItem::services(app, None)?)
+            .item(&PredefinedMenuItem::services(app, Some(i18n::tr("Services").as_str()))?)
             .separator()
-            .item(&PredefinedMenuItem::hide(app, Some("Hide Eleonora"))?)
-            .item(&PredefinedMenuItem::hide_others(app, None)?)
-            .item(&PredefinedMenuItem::show_all(app, None)?)
+            .item(&PredefinedMenuItem::hide(app, Some(i18n::tr("Hide Eleonora").as_str()))?)
+            .item(&PredefinedMenuItem::hide_others(app, Some(i18n::tr("Hide Others").as_str()))?)
+            .item(&PredefinedMenuItem::show_all(app, Some(i18n::tr("Show All").as_str()))?)
             .separator()
             .item(&plain("exit", "Quit Eleonora")?)
             .build()?;
@@ -5079,6 +6273,8 @@ fn mac_menus(app: &tauri::AppHandle, menu: tauri::menu::Menu<tauri::Wry>) -> tau
 #[derive(Clone, Debug)]
 enum Entry {
     Do(&'static str, &'static str, Option<&'static str>),
+    /// A command shown with a check mark while what it switches is on (`menu_checks`).
+    Check(&'static str, &'static str, Option<&'static str>),
     Line,
     Sub(&'static str, Vec<Entry>),
     Cut,
@@ -5214,8 +6410,8 @@ fn look_menus(look: &str) -> Option<Vec<(&'static str, Vec<Entry>)>> {
                     Do("mailbox-trash", "Deleted Items", None),
                     Line,
                     Do("empty-trash", "Empty Deleted Items…", None),
-                    Do("subscriptions", "Subscriptions (unsubscribe)…", None),
-                    Do("optimize", "Clean Up (Optimize Library)…", None),
+                    Do("subscriptions", "Mailing Lists and Subscriptions…", None),
+                    Do("optimize", "Clean Up (Optimize Data Files)…", None),
                 ],
             ),
             (
@@ -5226,7 +6422,8 @@ fn look_menus(look: &str) -> Option<Vec<(&'static str, Vec<Entry>)>> {
                     Do("go-people", "People", Some("CmdOrCtrl+3")),
                     Do("go-todo", "Tasks", Some("CmdOrCtrl+4")),
                     Line,
-                    Do("mailboxes", "Folder Pane", None),
+                    Check("mailboxes", "Folder Pane", None),
+                    Check("preview", "Reading Pane", None),
                     Do("columns", "Columns…", None),
                     Do("hide-sent", "Hide Mail I Sent in All Mail", None),
                     Line,
@@ -5273,7 +6470,8 @@ fn look_menus(look: &str) -> Option<Vec<(&'static str, Vec<Entry>)>> {
             (
                 "&View",
                 vec![
-                    Do("mailboxes", "Folder Pane", Some("F9")),
+                    Check("mailboxes", "Folder Pane", Some("F9")),
+                    Check("preview", "Message Pane", None),
                     Do("columns", "Columns…", None),
                     Do("hide-sent", "Hide Mail I Sent in All Mail", None),
                     Line,
@@ -5339,7 +6537,7 @@ fn look_menus(look: &str) -> Option<Vec<(&'static str, Vec<Entry>)>> {
                     Do("make-filter", "Create Filter From Message…", None),
                     Do("sort-selected", "Run Junk Mail Controls…", None),
                     Do("spam-rules", "Junk Mail Settings…", None),
-                    Do("subscriptions", "Subscriptions (unsubscribe)…", None),
+                    Do("subscriptions", "Mailing Lists and Subscriptions…", None),
                     Line,
                     Do("plugins", "Add-ons…", None),
                     Do("import", "Import…", None),
@@ -5455,6 +6653,135 @@ fn look_menus(look: &str) -> Option<Vec<(&'static str, Vec<Entry>)>> {
                 ("&Help", help("Help")),
             ]
         }
+        // Apple Mail's menu bar, with its shortcuts: ⌘⇧N Get
+        // All New Mail, ⌘⇧F Forward, ⌘⇧E Redirect, ⌘⇧D Send Again, ⌘⇧U Mark as Read, ⌘⇧J Junk,
+        // ⌘⇧L Flag, ⌘⌥L Apply Rules, ⌘⇧H All Headers, ⌘⌥U Raw Source, ⌘⇧M Mailbox List, ⌘⌥0
+        // Activity, ⌘1 Inbox, ⌘⌫ Delete (Ctrl on Windows and Linux)
+        "mac-mail" => {
+            // (on the Mac the program's own menu is Mail's first menu: About, Settings, Quit)
+            let mut menus = vec![
+            (
+                "&Mail",
+                vec![
+                    Do("options", "Settings…", Some("CmdOrCtrl+,")),
+                    Do("accounts", "Accounts…", None),
+                    Line,
+                    Do("exit", "Quit", Some("CmdOrCtrl+Q")),
+                ],
+            ),
+            (
+                "&File",
+                vec![
+                    Do("new", "New Message", Some("CmdOrCtrl+N")),
+                    Do("new-appointment", "New Event", None),
+                    Do("open-file", "Open…", Some("CmdOrCtrl+O")),
+                    Do("close", "Close", Some("CmdOrCtrl+W")),
+                    Do("save", "Save", Some("CmdOrCtrl+S")),
+                    Do("save-files", "Save As…", Some("CmdOrCtrl+Shift+S")),
+                    Line,
+                    Do("attach", "Attach Files…", Some("CmdOrCtrl+Shift+A")),
+                    Line,
+                    Do("import", "Import Mailboxes…", None),
+                    Do("export-classic", "Export to Classic Eudora…", None),
+                    Do("backup", "Back Up…", None),
+                    Do("restore", "Restore…", None),
+                    Line,
+                    Do("print", "Print…", Some("CmdOrCtrl+P")),
+                ],
+            ),
+            ("&Edit", {
+                let mut e = edit_entries(("Find…", "CmdOrCtrl+Alt+F"), ("Check Document Now", "CmdOrCtrl+6"), "CmdOrCtrl+Shift+Z");
+                e.insert(7, Do("find", "Mailbox Search", Some("CmdOrCtrl+F")));
+                e.push(Line);
+                e.push(Do("read-aloud", "Start Speaking", Some("CmdOrCtrl+Alt+Space")));
+                e
+            }),
+            (
+                "&View",
+                vec![
+                    Check("mailboxes", "Mailbox List", Some("CmdOrCtrl+Shift+M")),
+                    Check("preview", "Message Preview", None),
+                    Do("columns", "Columns…", None),
+                    Do("hide-sent", "Hide Mail I Sent in All Mail", None),
+                    Line,
+                    Do("show-headers", "All Headers", Some("CmdOrCtrl+Shift+H")),
+                    Do("source", "Raw Source", Some("CmdOrCtrl+Alt+U")),
+                ],
+            ),
+            (
+                "Mail&box",
+                vec![
+                    Do("check", "Get All New Mail", Some("CmdOrCtrl+Shift+N")),
+                    Do("send-queued", "Send All", None),
+                    Do("work-offline", "Take All Accounts Offline", None),
+                    Line,
+                    Do("new-mailbox", "New Mailbox…", None),
+                    Do("rename-mailbox", "Rename Mailbox…", None),
+                    Do("delete-mailbox", "Delete Mailbox…", None),
+                    Do("remove-account", "Remove Account…", None),
+                    Line,
+                    Do("mailbox-in", "Go to Inbox", Some("CmdOrCtrl+1")),
+                    Do("all-mail", "Go to All Mail", None),
+                    Do("open-mailbox", "Go to Mailbox…", None),
+                    Line,
+                    Do("empty-trash", "Erase Deleted Items…", None),
+                    Do("subscriptions", "Unsubscribe…", None),
+                    Do("optimize", "Rebuild (Optimize Data Files)…", None),
+                ],
+            ),
+            (
+                "&Message",
+                vec![
+                    Do("send-again", "Send Again", Some("CmdOrCtrl+Shift+D")),
+                    Line,
+                    Do("reply", "Reply", Some("CmdOrCtrl+R")),
+                    Do("reply-all", "Reply All", Some("CmdOrCtrl+Shift+R")),
+                    Do("forward", "Forward", Some("CmdOrCtrl+Shift+F")),
+                    Do("redirect", "Redirect", Some("CmdOrCtrl+Shift+E")),
+                    Line,
+                    Sub(
+                        "Mark",
+                        vec![
+                            Do("status-read", "As Read", Some("CmdOrCtrl+Shift+U")),
+                            Do("status-unread", "As Unread", None),
+                            Do("mark-spam", "As Junk Mail", Some("CmdOrCtrl+Shift+J")),
+                            Do("mark-not-spam", "As Not Junk Mail", None),
+                        ],
+                    ),
+                    Do("flag-todo", "Flag (To Do)", Some("CmdOrCtrl+Shift+L")),
+                    Do("change-label", "Label…", None),
+                    Do("edit-subject", "Edit Subject…", None),
+                    Line,
+                    Do("transfer", "Move to…", Some("CmdOrCtrl+Alt+T")),
+                    Do("copy-to", "Copy to…", None),
+                    Do("filter-messages", "Apply Rules", Some("CmdOrCtrl+Alt+L")),
+                    Do("make-filter", "New Rule from Message…", None),
+                    Do("filters", "Rules…", None),
+                    Line,
+                    Do("delete", "Delete", Some("CmdOrCtrl+Backspace")),
+                    Line,
+                    Do("send", "Send Message", Some("CmdOrCtrl+Shift+Enter")),
+                    Do("send-later", "Send Later…", None),
+                ],
+            ),
+            (
+                "&Window",
+                vec![
+                    Do("go-mail", "Message Viewer", Some("CmdOrCtrl+Alt+N")),
+                    Do("go-calendar", "Calendar", None),
+                    Do("go-people", "Contacts", None),
+                    Do("go-todo", "Reminders (To Do)", None),
+                    Line,
+                    Do("activity", "Activity", Some("CmdOrCtrl+Alt+0")),
+                ],
+            ),
+            ("&Help", help("Eleonora Help")),
+            ];
+            if cfg!(target_os = "macos") {
+                menus.remove(0);
+            }
+            menus
+        }
         _ => return None,
     };
     Some(menus)
@@ -5465,11 +6792,19 @@ fn look_menus(look: &str) -> Option<Vec<(&'static str, Vec<Entry>)>> {
 fn build_menus(app: &tauri::AppHandle, menus: &[(&'static str, Vec<Entry>)]) -> tauri::Result<tauri::menu::Menu<tauri::Wry>> {
     use tauri::menu::{IsMenuItem, MenuBuilder, MenuItemBuilder, PredefinedMenuItem, Submenu, SubmenuBuilder};
     fn sub(app: &tauri::AppHandle, title: &str, entries: &[Entry]) -> tauri::Result<Submenu<tauri::Wry>> {
-        let mut b = SubmenuBuilder::new(app, title);
+        let mut b = SubmenuBuilder::new(app, i18n::tr(title));
         for e in entries {
             b = match e {
                 Entry::Do(id, text, keys) => {
-                    let item = MenuItemBuilder::with_id(*id, *text);
+                    let item = MenuItemBuilder::with_id(*id, i18n::tr(text));
+                    let item = match keys {
+                        Some(k) => item.accelerator(shortcut_here(k)).build(app)?,
+                        None => item.build(app)?,
+                    };
+                    b.item(&item)
+                }
+                Entry::Check(id, text, keys) => {
+                    let item = tauri::menu::CheckMenuItemBuilder::with_id(*id, i18n::tr(text)).checked(menu_checked(id));
                     let item = match keys {
                         Some(k) => item.accelerator(shortcut_here(k)).build(app)?,
                         None => item.build(app)?,
@@ -5478,9 +6813,9 @@ fn build_menus(app: &tauri::AppHandle, menus: &[(&'static str, Vec<Entry>)]) -> 
                 }
                 Entry::Line => b.separator(),
                 Entry::Sub(t, inner) => b.item(&sub(app, t, inner)?),
-                Entry::Cut => b.item(&PredefinedMenuItem::cut(app, None)?),
-                Entry::Copy => b.item(&PredefinedMenuItem::copy(app, None)?),
-                Entry::Paste => b.item(&PredefinedMenuItem::paste(app, None)?),
+                Entry::Cut => b.item(&PredefinedMenuItem::cut(app, Some(i18n::tr("Cu&t").as_str()))?),
+                Entry::Copy => b.item(&PredefinedMenuItem::copy(app, Some(i18n::tr("&Copy").as_str()))?),
+                Entry::Paste => b.item(&PredefinedMenuItem::paste(app, Some(i18n::tr("&Paste").as_str()))?),
             };
         }
         b.build()
@@ -5505,6 +6840,45 @@ fn move_old_secrets() {
         eleonora_core::graph::move_secrets_from_old_name(library.connection());
         let _ = std::fs::write(done, "");
     }
+}
+
+/// Edge's own shortcuts in Eleonora's windows (WebView2's "browser accelerator keys": Shift+Esc
+/// its task manager, F12 its developer tools, Ctrl+R / F5 reload, Ctrl+P its print, its Find…):
+/// off unless Settings ▸ Advanced ▸ Diagnostics turns them on for troubleshooting. Eleonora's
+/// own keys still reach the page. Set from the window (setting `edge-keys`).
+static EDGE_KEYS: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Applies `EDGE_KEYS` to one window's web view (Windows only: the others have none).
+#[cfg(windows)]
+fn apply_edge_keys(view: tauri::webview::PlatformWebview) {
+    use webview2_com::Microsoft::Web::WebView2::Win32::ICoreWebView2Settings3;
+    use windows_core::Interface;
+    let on = EDGE_KEYS.load(std::sync::atomic::Ordering::Relaxed);
+    // SAFETY: WebView2's COM calls, made on the window's own thread by `with_webview`
+    unsafe {
+        if let Ok(core) = view.controller().CoreWebView2() {
+            if let Ok(settings) = core.Settings() {
+                if let Ok(s3) = settings.cast::<ICoreWebView2Settings3>() {
+                    let _ = s3.SetAreBrowserAcceleratorKeysEnabled(on);
+                }
+            }
+        }
+    }
+}
+
+/// Turns Edge's own shortcuts on or off in every Eleonora window (Diagnostics).
+#[tauri::command(async)]
+fn edge_keys_set(handle: tauri::AppHandle, on: bool) {
+    EDGE_KEYS.store(on, std::sync::atomic::Ordering::Relaxed);
+    #[cfg(windows)]
+    {
+        use tauri::Manager;
+        for w in handle.webview_windows().values() {
+            let _ = w.with_webview(apply_edge_keys);
+        }
+    }
+    #[cfg(not(windows))]
+    let _ = handle;
 }
 
 /// Eleonora: the desktop program's `main` and the phone apps' entry point (the attribute must sit
@@ -5555,11 +6929,18 @@ pub fn run() {
     if opening::hand_over(&files, named.is_some()) {
         return;
     }
-    let builder = tauri::Builder::default();
+    // the window's language and this computer's date style, before any page's own scripts (i18n.rs)
+    i18n::load();
+    let builder = tauri::Builder::default().plugin(tauri::plugin::Builder::<tauri::Wry, ()>::new("eleonora-l10n").js_init_script(i18n::script()).build());
     // a phone opens links (and Microsoft's and Google's sign-in pages) through the system's own
     // call, which this plugin makes
     #[cfg(mobile)]
     let builder = builder.plugin(tauri_plugin_opener::init());
+    // every window's page, as it loads: Edge's own shortcuts as Diagnostics says
+    #[cfg(windows)]
+    let builder = builder.on_page_load(|webview, _| {
+        let _ = webview.with_webview(apply_edge_keys);
+    });
     let builder = builder
         .setup(move |app| {
             // Android: servers' certificates are checked with Android's trust store (before any
@@ -5652,7 +7033,16 @@ pub fn run() {
             // the main window, as configured (`create: false`), made here so links in its
             // messages open (`links_go_to_eudora`)
             if let Some(config) = app.config().app.windows.iter().find(|w| w.label == "main").cloned() {
-                links_go_to_eudora(tauri::WebviewWindowBuilder::from_config(app.handle(), &config)?, app.handle(), "main").build()?;
+                let builder = links_go_to_eudora(tauri::WebviewWindowBuilder::from_config(app.handle(), &config)?, app.handle(), "main");
+                // (made hidden, then put where it was last closed and shown: `window_place`)
+                #[cfg(desktop)]
+                let builder = builder.visible(false);
+                let _main = builder.build()?;
+                #[cfg(desktop)]
+                {
+                    window_place::restore(&_main);
+                    main_watch::start(app.handle());
+                }
             }
             Ok(())
         });
@@ -5662,22 +7052,46 @@ pub fn run() {
         .menu(menu_bar)
         .on_window_event(|window, event| {
             use tauri::Manager;
+            let _doing = main_watch::doing(format!("{}: {}", window.label(), format!("{event:?}").chars().take(80).collect::<String>()));
             match event {
                 // classic's Minimize to Tray: a minimized window leaves the taskbar for the tray
                 tauri::WindowEvent::Resized(_) if window.label() == "main" => {
+                    window_place::seen(window);
                     if tray::MINIMIZE_TO_TRAY.load(std::sync::atomic::Ordering::Relaxed) && tray::SHOWN.load(std::sync::atomic::Ordering::Relaxed) && window.is_minimized().unwrap_or(false) {
                         let _ = window.hide();
                     }
                 }
+                // its size and place, for the next start (`window_place`)
+                tauri::WindowEvent::Moved(_) if window.label() == "main" => window_place::seen(window),
+                tauri::WindowEvent::Destroyed if window.label() == "main" => window_place::save(window.app_handle()),
                 // looking at the window again: the new-mail tray picture goes
-                tauri::WindowEvent::Focused(true) if window.label() == "main" => tray::set_new_mail(window.app_handle(), false),
+                tauri::WindowEvent::Focused(true) if window.label() == "main" => {
+                    tray::set_new_mail(window.app_handle(), false);
+                    refresh_window_list(window.app_handle(), None);
+                }
+                // (the Window menu's list of open windows follows them)
+                tauri::WindowEvent::Focused(_) if window.label().starts_with("reader-") || window.label().starts_with("compose-") => refresh_window_list(window.app_handle(), None),
+                tauri::WindowEvent::Destroyed if window.label().starts_with("reader-") || window.label().starts_with("compose-") => refresh_window_list(window.app_handle(), Some(window.label().to_string())),
                 _ => {}
             }
         })
         .on_menu_event(|app, event| {
             let id = event.id().as_ref().to_string();
+            let _doing = main_watch::doing(format!("menu command {id}"));
             if id == "exit" {
-                app.exit(0);
+                // (the main window asks about messages being written first, then quits through
+                // `quit_now`; without it, quit at once)
+                use tauri::{Emitter, Manager};
+                match app.get_webview_window("main") {
+                    Some(main) => {
+                        let _ = main.emit_to("main", "quit-asked", ());
+                    }
+                    None => app.exit(0),
+                }
+                return;
+            }
+            if id.starts_with("win:") {
+                pick_window(app, &id);
                 return;
             }
             // to the window in front (a message being written, or the main window)
@@ -5699,6 +7113,13 @@ pub fn run() {
         });
     builder
         .invoke_handler(tauri::generate_handler![
+            edge_keys_set,
+            languages_list,
+            language_set,
+            date_style,
+            clock_set,
+            l10n_data,
+            date_format_set,
             folder_move_blocked,
             restart_eudora,
             info,
@@ -5708,6 +7129,8 @@ pub fn run() {
             header_values,
             list_ids,
             sorted_page,
+            gather_list,
+            gathered_page,
             accounts,
             set_account_label,
             search,
@@ -5733,6 +7156,8 @@ pub fn run() {
             draft_copy_remove,
             shared_offered,
             imap_test,
+            smtp_troubleshoot,
+            incoming_troubleshoot,
             imap_save,
             dav_accounts,
             dav_save,
@@ -5759,11 +7184,19 @@ pub fn run() {
             search_warm,
             open_link,
             dial,
+            menu_checks,
+            menu_windows,
+            quit_now,
+            open_windows,
+            window_pick,
+            menu_labels,
+            labels_on,
             move_messages,
             delete_messages,
             copy_messages,
             folder_create,
             folder_rename,
+            folder_move,
             folder_delete,
             mail_host,
             pending_changes,
@@ -5776,6 +7209,7 @@ pub fn run() {
             look_now,
             attachment_open,
             attachment_drag,
+            attachment_copy,
             messages_write,
             messages_export,
             files_drag,
@@ -5818,10 +7252,37 @@ pub fn run() {
             card_get,
             cards_export,
             subscriptions,
+            list_kind_set,
             unsubscribe,
+            subscription_block,
+            subscription_kind_set,
+            list_auto_sort,
+            sender_auto_sort,
+            auto_sort_folders,
+            auto_sort_folders_set,
+            list_count,
             views_accounts,
             views_accounts_set,
             queue_message,
+            ai_providers,
+            ai_provider_save,
+            ai_provider_remove,
+            ai_provider_test,
+            ai_consent_set,
+            ai_draft_reply,
+            ai_mark_message,
+            ai_marked,
+            ai_mark_log,
+            ai_review,
+            cli_path,
+            mailboxes_mode,
+            views_config,
+            views_config_set,
+            views_try,
+            ai_views_round,
+            mailboxes_mode_set,
+            mailboxes_server_copy_set,
+            mailbox_folder,
             outbox_list,
             outbox_unqueue,
             outbox_reschedule,
@@ -5847,6 +7308,7 @@ pub fn run() {
             classic_settings_read,
             classic_settings_apply,
             classic_import,
+            import_log_save,
             rules_make_mailboxes,
             rules_make_mailboxes_set,
             rules_run,
@@ -5947,10 +7409,20 @@ pub fn run() {
             opening::vcf_save,
             dictate,
             spell_add,
+            spell_words,
+            spell_words_set,
+            spell_import_classic,
+            spell_change_add,
             optimize_library,
+            recompress_plan,
+            recompress_messages,
+            library_move_check,
+            library_move_start,
             sign_ins,
             missing_sign_ins,
             offline,
+            account_health,
+            account_health_ignore,
             pick_paths,
             import_files,
             export_classic,
@@ -5996,6 +7468,9 @@ pub fn run() {
             update_set,
             update_check,
             update_install,
+            drafts_reopen_set,
+            flags_of_ids,
+            drafts_reopen_take,
             restore_suggested,
             library_switch,
             check_every_get,
@@ -6025,6 +7500,8 @@ pub fn run() {
         .run(|app, event| {
             // closing Eleonora stops the download it started (it resumes next time)
             if let tauri::RunEvent::Exit = event {
+                #[cfg(desktop)]
+                window_place::save(app);
                 app.state::<background::Background>().shut_down();
                 app.state::<api_host::ApiHost>().stop(app);
                 voice::quit();
@@ -6064,6 +7541,14 @@ mod tests {
 
     /// Every window command and the API method that does the same.
     const IN_THE_API: &[(&str, &str)] = &[
+        ("mailboxes_mode", "v1.mailboxes.mode"),
+        ("views_config", "v1.views.config"),
+        ("views_config_set", "v1.views.config_set"),
+        ("views_try", "v1.views.try"),
+        ("mailboxes_mode_set", "v1.mailboxes.mode_set"),
+        ("mailboxes_server_copy_set", "v1.mailboxes.server_copy_set"),
+        ("ai_review", "v1.drafts.review"),
+        ("ai_mark_message", "v1.mail.ai_mark"),
         ("info", "v1.library.info"),
         ("folders", "v1.folders.list"),
         ("page", "v1.mail.page"),
@@ -6126,6 +7611,7 @@ mod tests {
         ("copy_messages", "v1.mail.copy"),
         ("folder_create", "v1.folders.create"),
         ("folder_rename", "v1.folders.rename"),
+        ("folder_move", "v1.folders.move"),
         ("folder_delete", "v1.folders.delete"),
         ("mail_host", "v1.accounts.mail_host"),
         ("pending_changes", "v1.library.pending"),
@@ -6155,6 +7641,14 @@ mod tests {
         ("card_get", "v1.contacts.get"),
         ("cards_export", "v1.contacts.export"),
         ("subscriptions", "v1.subscriptions.list"),
+        ("subscription_block", "v1.subscriptions.block"),
+        ("subscription_kind_set", "v1.subscriptions.kind"),
+        ("list_auto_sort", "v1.subscriptions.auto_sort"),
+        ("sender_auto_sort", "v1.subscriptions.auto_sort_sender"),
+        ("auto_sort_folders", "v1.subscriptions.auto_sort_folders"),
+        ("auto_sort_folders_set", "v1.subscriptions.auto_sort_folders_set"),
+        ("list_count", "v1.subscriptions.count_lists"),
+        ("list_kind_set", "v1.subscriptions.list_kind"),
         ("unsubscribe", "v1.subscriptions.unsubscribe"),
         ("views_accounts", "v1.views.accounts"),
         ("views_accounts_set", "v1.views.accounts_set"),
@@ -6249,10 +7743,20 @@ mod tests {
         ("spell_check", "v1.compose.spell"),
         ("spell_languages", "v1.compose.spell_languages"),
         ("spell_add", "v1.compose.spell_add"),
+        ("spell_words", "v1.compose.spell_words"),
+        ("spell_words_set", "v1.compose.spell_words_set"),
+        ("spell_import_classic", "v1.compose.spell_import_classic"),
+        ("spell_change_add", "v1.compose.spell_change_add"),
         ("optimize_library", "v1.library.optimize"),
+        ("recompress_plan", "v1.library.recompress_plan"),
+        ("recompress_messages", "v1.library.recompress"),
+        ("library_move_check", "v1.library.move_check"),
+        ("library_move_start", "v1.library.move"),
         ("sign_ins", "v1.accounts.sign_ins"),
         ("missing_sign_ins", "v1.accounts.missing_sign_ins"),
         ("offline", "v1.library.offline"),
+        ("account_health", "v1.accounts.health"),
+        ("account_health_ignore", "v1.accounts.health_ignore"),
         ("import_files", "v1.library.import"),
         ("export_classic", "v1.library.export_classic"),
         ("classic_mirror", "v1.library.classic_mirror"),
@@ -6295,7 +7799,26 @@ mod tests {
 
     /// The only window commands with no API method, and why.
     const WINDOW_ONLY: &[(&str, &str)] = &[
+        ("languages_list", "the window's own language, chosen for this computer"),
+        ("language_set", "the window's own language and menus, chosen for this computer"),
+        ("date_style", "how this computer writes dates, for the window's pages"),
+        ("clock_set", "the window's own 12- or 24-hour clock, chosen for this computer"),
+        ("l10n_data", "the window's own language table, for its pages"),
+        ("date_format_set", "the window's own date format, chosen for this computer"),
+        ("ai_providers", "this computer's AI models, whose keys are secrets (programs bring their own model)"),
+        ("ai_provider_save", "keeps an AI model's key in the credential store: a secret"),
+        ("ai_provider_remove", "this computer's AI models (programs bring their own)"),
+        ("ai_provider_test", "asks this computer's AI model with its key"),
+        ("ai_consent_set", "the user's own consent to send mail to a model: never a program's to give"),
+        ("ai_draft_reply", "the message window's Draft with AI, with this computer's model and key (programs write with their own model and use v1.drafts.reply)"),
+        ("ai_marked", "the AI mark on the list's rows (programs: v1.mail.ai_mark)"),
+        ("ai_mark_log", "the window's view of the log line an AI mark points to (the log is the user's)"),
+        ("cli_path", "where the window's own command line is, for an AI app's settings"),
+        ("ai_views_round", "the window's AI Views, with this computer's model and key"),
+        ("mailbox_folder", "the window's Transfer and New Mailbox in Mailboxes mode (programs: v1.folders.create on the Mailboxes account)"),
         ("shared_offered", "the window's own note of which new shared mailboxes it has offered (v1.accounts.shared_list says which are new)"),
+        ("smtp_troubleshoot", "signs in with the saved passwords, which programs never use (scripts: eleonora-cli smtp-test ADDRESS)"),
+        ("incoming_troubleshoot", "signs in with the saved passwords, which programs never use (scripts: eleonora-cli incoming-test ADDRESS)"),
         ("local_only_unasked", "the window's own question when an account is added (asked once; v1.accounts.local_only lists the choices)"),
         ("folder_move_blocked", "the window's own start-up (the folder's move from older names)"),
         ("restart_eudora", "the window restarting itself"),
@@ -6305,6 +7828,7 @@ mod tests {
         ("open_compose", "opens a window"),
         ("draft_copy_remove", "deletes a draft's server copy for a message window (v1.drafts.delete deletes a saved draft with its copy)"),
         ("attachment_drag", "the system's drag of a file out of the window"),
+        ("attachment_copy", "puts a file on this computer's clipboard: the window itself"),
         ("messages_write", "files for the window's own drag of messages out (programs: v1.mail.save_as)"),
         ("messages_export", "the window's Save as Files (a folder the user picked; programs: v1.mail.save_as)"),
         ("files_drag", "the system's drag of files out of the window"),
@@ -6321,6 +7845,8 @@ mod tests {
         ("sound_file", "reads the sound file the user chose for new mail, to play in this window"),
         ("speech_voices", "speech on this computer, for this window (Read Aloud)"),
         ("zoom_this", "this window's text size"),
+        ("gather_list", "the window's own list order after an Alt-click (classic's gathering)"),
+        ("gathered_page", "pages of that order, for the window's list"),
         ("zoom_all", "the windows' text size"),
         ("speech_say", "speaks aloud on this computer, for this window (Read Aloud)"),
         ("speech_stop", "stops this window's speech"),
@@ -6352,6 +7878,7 @@ mod tests {
         ("backup_save_copy", "Android's picker for where to save (programs pass a path to v1.library.backup)"),
         ("restore_suggested", "the window's suggested folder (v1.library.restore picks the same when dest is left out)"),
         ("theme_set", "the windows' own light or dark look"),
+        ("edge_keys_set", "the windows' own WebView2 shortcuts (Diagnostics)"),
         ("dictate", "presses the system's voice-typing keys in the window in front"),
         ("invitation_answer", "sends an email: programs send through v1.mail.send, which the user confirms"),
         ("opening::ics_file", "a calendar file opened in the window (kept in its memory)"),
@@ -6368,6 +7895,16 @@ mod tests {
         ("maps_key_set", "a secret: the Google Maps key, typed by the user"),
         ("open_link", "opens the browser on a link the user clicked"),
         ("dial", "hands a phone number the user clicked to the system's phone app"),
+        ("menu_checks", "the menu bar's check marks: the window itself"),
+        ("menu_windows", "the Window menu's list of open windows: the window itself"),
+        ("quit_now", "quits the program after the window has asked: the window itself"),
+        ("flags_of_ids", "the rows on screen kept current (the window itself; v1.mail.get gives a message's status)"),
+        ("drafts_reopen_set", "the window's own messages being written, kept across a close for an upgrade"),
+        ("drafts_reopen_take", "the window's own messages being written, opened again after an upgrade"),
+        ("open_windows", "the windows open on the screen: the window itself"),
+        ("window_pick", "brings a window on the screen to the front: the window itself"),
+        ("menu_labels", "the menu bar's Label submenu: the window itself"),
+        ("labels_on", "the label menus' ticks; programs read a message's labels with v1.mail.get"),
         ("attachment_open", "starts the system's program for a file the user clicked (programs save attachments themselves)"),
         ("file_icon", "a picture the window draws beside an attachment"),
         ("twos_get", "Twos' sign-in is set up in the window only (its token is a secret)"),
@@ -6379,6 +7916,7 @@ mod tests {
         ("notices", "the window's own status bar"),
         ("job_state", "the window's progress bar (API calls wait for their answer instead)"),
         ("job_cancel", "the window's Stop button"),
+        ("import_log_save", "a file the window writes where the user chose (the log is in the library's logs folder)"),
         ("sync_phrase", "a secret: the sync recovery phrase is shown only in the window"),
         ("api_overview", "managing the API is the user's alone"),
         ("api_waiting", "managing the API is the user's alone"),
@@ -6498,15 +8036,15 @@ mod tests {
         let actions = &actions[..actions.find("\n};").unwrap()];
         // (done by a message being written, or by the program itself)
         let elsewhere = ["exit", "close", "save", "attach", "send"];
-        let keys = ["F1", "F3", "F4", "F7", "F9", "Enter", ",", ".", "Insert", "Space"];
-        for look in ["outlook", "thunderbird", "gmail", "yahoo"] {
+        let keys = ["F1", "F3", "F4", "F7", "F9", "Enter", ",", ".", "Insert", "Space", "Backspace"];
+        for look in ["outlook", "thunderbird", "gmail", "yahoo", "mac-mail"] {
             let menus = look_menus(look).unwrap();
             let mut seen_ids = std::collections::HashSet::new();
             let mut seen_keys = std::collections::HashMap::new();
             fn walk<'a>(entries: &'a [Entry], out: &mut Vec<(&'a str, Option<&'a str>)>) {
                 for e in entries {
                     match e {
-                        Entry::Do(id, _, k) => out.push((id, *k)),
+                        Entry::Do(id, _, k) | Entry::Check(id, _, k) => out.push((id, *k)),
                         Entry::Sub(_, inner) => walk(inner, out),
                         _ => {}
                     }

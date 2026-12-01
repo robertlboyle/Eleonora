@@ -74,7 +74,6 @@ body.skin-lookout-new #message-pane { margin-right: 8px; }
 body.skin-lookout-new #list-title { background: var(--list); border-bottom: 0; padding: 10px 14px 4px; }
 body.skin-lookout-new #list-head { background: var(--list); border-bottom: 1px solid var(--line); height: 28px; }
 body.skin-lookout-new .row { border-bottom: 1px solid var(--row-line); }
-body.skin-lookout-new .row.on { position: relative; }
 body.skin-lookout-new .row.on::before { content: ""; position: absolute; left: 0; top: 0; bottom: 0; width: 3px; background: var(--accent); }
 body.skin-lookout-new #list:not(:focus) .row.on { background: var(--selected); }
 body.skin-lookout-new .s-subject { color: var(--text); }

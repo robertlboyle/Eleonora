@@ -56,6 +56,8 @@ impl Library {
         }
         // what keeps it coming back: its server settings and password, or its sign-in
         let lower = address.to_lowercase();
+        // (its last check forgotten: the window says nothing more about it)
+        crate::account_health::forget(&self.root, &lower);
         match kind.as_str() {
             "imap" | "pop3" => {
                 self.conn.execute("DELETE FROM settings_items WHERE key = ?1", params![format!("imap-account:{lower}")])?;
@@ -217,6 +219,21 @@ mod tests {
         // the same address again makes a new account
         let again = l.save_imap_account(&pop("me@example.com"), None, None).unwrap();
         assert!(l.accounts().unwrap().iter().any(|a| a.id == again));
+    }
+
+    #[test]
+    fn a_removed_account_goes_between_checks_too() {
+        // (a beta tester's removed account stayed in All Mail until the next check)
+        let dir = tempfile::tempdir().unwrap();
+        let l = Library::open(&dir.path().join("lib"), Access::Write, &Silent).unwrap();
+        let id = l.save_imap_account(&pop("me@example.com"), None, None).unwrap();
+        put_message(&l, id, 1);
+        l.remove_account(id).unwrap();
+        assert!(crate::watch::remove_taken_out(&l, &Silent) > 0);
+        let left: i64 = l.conn.query_row("SELECT COUNT(*) FROM messages", [], |r| r.get(0)).unwrap();
+        assert_eq!(left, 0);
+        assert!(l.accounts_removing().unwrap().is_empty());
+        assert_eq!(crate::watch::remove_taken_out(&l, &Silent), 0);
     }
 
     #[test]

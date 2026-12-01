@@ -78,9 +78,12 @@ pub struct ForwardedPart {
 
 /// Splits an address field as typed into its addresses: commas, semicolons and spaces (not
 /// inside quotes or angle brackets; a space ends an entry only after a whole bare address, so
-/// "Ann Smith <ann@x.com>" stays one).
+/// "Ann Smith <ann@x.com>" stays one). Outlook's "Smith, Ann <ann@x.com>" (a name written last
+/// name first, unquoted) stays one too: a piece with no address before a comma joins the named
+/// address after it.
 pub fn split_addresses(field: &str) -> Vec<String> {
-    let (mut out, mut current, mut quoted, mut angle) = (Vec::new(), String::new(), false, false);
+    // (each piece, and whether a comma ended it)
+    let (mut out, mut current, mut quoted, mut angle) = (Vec::<(String, bool)>::new(), String::new(), false, false);
     let chars: Vec<char> = field.chars().collect();
     for (i, &c) in chars.iter().enumerate() {
         match c {
@@ -88,7 +91,7 @@ pub fn split_addresses(field: &str) -> Vec<String> {
             '<' if !quoted => angle = true,
             '>' if !quoted => angle = false,
             ',' | ';' if !quoted && !angle => {
-                out.push(std::mem::take(&mut current));
+                out.push((std::mem::take(&mut current), c == ','));
                 continue;
             }
             c if c.is_whitespace() && !quoted && !angle => {
@@ -98,7 +101,7 @@ pub fn split_addresses(field: &str) -> Vec<String> {
                 // ("ann@x.com <…>" would be odd, but keep it together)
                 let next = chars[i..].iter().find(|c| !c.is_whitespace());
                 if (bare && next != Some(&'<')) || whole {
-                    out.push(std::mem::take(&mut current));
+                    out.push((std::mem::take(&mut current), false));
                     continue;
                 }
             }
@@ -106,8 +109,23 @@ pub fn split_addresses(field: &str) -> Vec<String> {
         }
         current.push(c);
     }
-    out.push(current);
-    out.into_iter().map(|a| a.trim().to_string()).filter(|a| !a.is_empty()).collect()
+    out.push((current, false));
+    let pieces: Vec<(String, bool)> = out.into_iter().map(|(a, comma)| (a.trim().to_string(), comma)).filter(|(a, _)| !a.is_empty()).collect();
+    let mut joined: Vec<String> = Vec::new();
+    let mut i = 0;
+    while i < pieces.len() {
+        let (piece, comma) = &pieces[i];
+        // "Whitford" , "Dana <dwhitford@x.com>" = one person, "Whitford, Dana"
+        let named_next = pieces.get(i + 1).is_some_and(|(n, _)| n.find('<').is_some_and(|at| at > 0) && n.contains('@'));
+        if *comma && !piece.contains('@') && !piece.contains(['<', '"']) && named_next {
+            joined.push(format!("{piece}, {}", pieces[i + 1].0));
+            i += 2;
+        } else {
+            joined.push(piece.clone());
+            i += 1;
+        }
+    }
+    joined
 }
 
 /// The address in "Name <addr>" or "addr".
@@ -116,6 +134,15 @@ pub fn address_of(entry: &str) -> String {
         (Some(a), Some(b)) if b > a => entry[a + 1..b].trim().to_string(),
         _ => entry.trim().trim_matches('"').to_string(),
     }
+}
+
+/// Checks To, Cc, and Bcc as Send does when the message is made, so a bad address is said in the
+/// message's window at once instead of failing later in the Out mailbox.
+pub fn check_addresses(draft: &Draft) -> Result<()> {
+    header_addresses(&draft.to, "To")?;
+    header_addresses(&draft.cc, "Cc")?;
+    header_addresses(&draft.bcc, "Bcc")?;
+    Ok(())
 }
 
 /// An address field for the header: each entry checked (it must have an address with an @)
@@ -134,6 +161,23 @@ fn header_addresses(field: &str, what: &str) -> Result<Option<String>> {
         out.push(if name.is_empty() { address } else { format!("{} <{address}>", display_name(&name)) });
     }
     Ok((!out.is_empty()).then(|| out.join(",\r\n ")))
+}
+
+/// Each address goes once: an address already in To leaves Cc and Bcc, one in Cc leaves Bcc, and
+/// one twice in a field stays only the first time. Addresses match whatever their case or name; a
+/// field nothing was taken out of is left exactly as typed. Returns how many were taken out.
+pub fn without_duplicates(draft: &mut Draft) -> usize {
+    let mut seen = std::collections::HashSet::new();
+    let mut dropped = 0;
+    for field in [&mut draft.to, &mut draft.cc, &mut draft.bcc] {
+        let entries = split_addresses(field);
+        let kept: Vec<String> = entries.iter().filter(|e| seen.insert(address_of(e).to_lowercase())).cloned().collect();
+        if kept.len() != entries.len() {
+            dropped += entries.len() - kept.len();
+            *field = kept.join(", ");
+        }
+    }
+    dropped
 }
 
 /// Every address the draft goes to (To, Cc, Bcc).
@@ -381,7 +425,7 @@ pub struct Seed {
     pub server_copy: Option<crate::draft_copies::ServerCopy>,
 }
 
-/// How replies quote the original (Settings ▸ Mail, setting `reply-quoting`).
+/// How replies quote the original (Settings ▸ Writing ▸ Replies and quoting, setting `reply-quoting`).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Quoting {
     /// The original in a quote block (a line down its side) below, the reply written above it.
@@ -455,7 +499,21 @@ pub fn quote_lines(text: &str) -> String {
 }
 
 fn person(a: &Addr) -> String {
-    if a.name.is_empty() || a.name == a.address { a.address.clone() } else { format!("{} <{}>", a.name.replace(['<', '>', ','], " ").trim(), a.address) }
+    entry(&a.name, &a.address)
+}
+
+/// One person for an address field: "Name <address>", the name in quotes when it has a comma or
+/// another character that would split it (Outlook's "Whitford, Dana").
+pub fn entry(name: &str, address: &str) -> String {
+    let n = name.trim();
+    if n.is_empty() || n.eq_ignore_ascii_case(address) {
+        return address.to_string();
+    }
+    if n.contains([',', ';', '<', '>', '"', '@', '(', ')', '[', ']', ':']) {
+        format!("\"{}\" <{address}>", n.replace('"', "'"))
+    } else {
+        format!("{n} <{address}>")
+    }
 }
 
 pub(crate) fn escape(text: &str) -> String {
@@ -480,7 +538,7 @@ fn original_html(d: &parse::DisplayMessage) -> String {
 
 fn when(date: i64) -> String {
     chrono::DateTime::from_timestamp(date, 0)
-        .map(|d| d.with_timezone(&chrono::Local).format("%I:%M %p %-m/%-d/%Y").to_string())
+        .map(|d| { let d = d.with_timezone(&chrono::Local); format!("{} {}", crate::locale::time_of(&d), crate::locale::date_of(&d)) })
         .unwrap_or_default()
 }
 
@@ -510,13 +568,40 @@ pub fn reply_as(raw: &[u8], all: bool, mine: &[String], quoting: Quoting) -> See
         to.extend(p.to.iter().filter(|a| !is_mine(&a.address)).map(person));
         cc.extend(p.cc.iter().filter(|a| !is_mine(&a.address)).map(person));
     }
-    to.dedup();
+    // Each address once, To over Cc, whatever its case or name; the entry with a name is the
+    // one kept.
+    let mut seen: Vec<String> = Vec::new();
+    for field in [&mut to, &mut cc] {
+        let mut kept: Vec<String> = Vec::new();
+        for entry in field.drain(..) {
+            let key = address_of(&entry).to_lowercase();
+            if seen.contains(&key) {
+                // (a named copy in the same field replaces a bare one)
+                if let Some(same) = kept.iter_mut().find(|e| address_of(e).to_lowercase() == key) {
+                    if !same.contains('<') && entry.contains('<') {
+                        *same = entry;
+                    }
+                }
+                continue;
+            }
+            seen.push(key);
+            kept.push(entry);
+        }
+        *field = kept;
+    }
     let to_me = p.to.iter().chain(&p.cc).find(|a| is_mine(&a.address)).map(|a| a.address.clone());
     let sender = p.from.first().map(|a| if a.name.is_empty() { a.address.clone() } else { a.name.clone() }).unwrap_or_default();
     let attribution = format!("At {}, {} wrote:", when(p.date), sender);
     let html = match quoting {
         Quoting::Modern => format!(
             "<div><br></div><div>{}</div><blockquote type=\"cite\" style=\"margin:0 0 0 .8ex;border-left:2px solid #1f5fae;padding-left:1ex\">{}</blockquote>",
+            escape(&attribution),
+            original_html(&d)
+        ),
+        // classic Eudora 7.1 quoted an HTML message with its gray excerpt bar, not "> "; the
+        // reply below it, as classic
+        Quoting::Classic if d.html.is_some() => format!(
+            "<div>{}</div><blockquote type=\"cite\" class=\"cite\" style=\"margin:0 0 0 .8ex;border-left:4px solid #b0b0b0;padding-left:1ex\">{}</blockquote><div><br></div><div class=\"eudora-reply-here\"><br></div>",
             escape(&attribution),
             original_html(&d)
         ),
@@ -546,7 +631,7 @@ pub fn reply_as(raw: &[u8], all: bool, mine: &[String], quoting: Quoting) -> See
         references,
         forwarded: Vec::new(),
         redirect_of: None,
-        plain: d.html.is_none() || quoting == Quoting::Classic,
+        plain: d.html.is_none(),
         bottom: quoting == Quoting::Classic,
         server_copy: None,
     }
@@ -771,6 +856,18 @@ mod tests {
         assert_eq!(split_addresses("\"Smith, Ann\" <ann@x.com>; bob@y.com,  "), vec!["\"Smith, Ann\" <ann@x.com>", "bob@y.com"]);
         // spaces separate bare addresses, but names with spaces stay whole
         assert_eq!(split_addresses("a@x.com b@y.com  Ann Smith <ann@x.com> c@z.com"), vec!["a@x.com", "b@y.com", "Ann Smith <ann@x.com>", "c@z.com"]);
+        // Outlook's "Last, First" names, unquoted (a message stuck in Out on
+        // “Whitford” in To isn't an email address)
+        let to = "Sam Ortega <sam@example.net>; Sam Lee <alex@example.com>, Whitford, Dana <dwhitford@lawfirm.example>, Brennan  Jordan T <jbrennan@lawfirm.example>, ";
+        assert_eq!(split_addresses(to), vec!["Sam Ortega <sam@example.net>", "Sam Lee <alex@example.com>", "Whitford, Dana <dwhitford@lawfirm.example>", "Brennan  Jordan T <jbrennan@lawfirm.example>"]);
+        assert_eq!(header_addresses(to, "To").unwrap().unwrap().split(",\r\n ").nth(2), Some("\"Whitford, Dana\" <dwhitford@lawfirm.example>"));
+        // names filled in are quoted when they'd split
+        assert_eq!(entry("Whitford, Dana", "dwhitford@x.com"), "\"Whitford, Dana\" <dwhitford@x.com>");
+        assert_eq!(entry("Ann Smith", "ann@x.com"), "Ann Smith <ann@x.com>");
+        assert_eq!(split_addresses(&format!("{}, {}", entry("Brennan, Jordan T", "a@x.com"), entry("Bob", "b@x.com"))).len(), 2);
+        // a stray word before a bare address is still an error, never joined to it
+        assert_eq!(split_addresses("Whitford, dwhitford@x.com"), vec!["Whitford", "dwhitford@x.com"]);
+        assert!(header_addresses("Whitford, dwhitford@x.com", "To").is_err());
         assert_eq!(address_of("\"Smith, Ann\" <ann@x.com>"), "ann@x.com");
         assert!(header_addresses("not an address", "To").is_err());
         assert_eq!(header_addresses("José <j@x.com>", "To").unwrap().unwrap(), "=?utf-8?B?Sm9zw6k=?= <j@x.com>");
@@ -845,6 +942,13 @@ mod tests {
         assert!(String::from_utf8_lossy(&mime).contains("X-Priority: 1"));
 
         assert!(build_mime(&Draft { from: "a@b.c".into(), ..Default::default() }, &[], local(0)).is_err(), "no recipients");
+        // each address once: To over Cc over Bcc, whatever the case or the name written
+        let mut d = Draft { to: "Ann <ann@x.com>, bob@x.com, ANN@x.com".into(), cc: "bob@x.com; Cy <cy@x.com>".into(), bcc: "cy@X.com dee@x.com".into(), ..Default::default() };
+        assert_eq!(without_duplicates(&mut d), 3);
+        assert_eq!((d.to.as_str(), d.cc.as_str(), d.bcc.as_str()), ("Ann <ann@x.com>, bob@x.com", "Cy <cy@x.com>", "dee@x.com"));
+        let mut same = Draft { to: "a@x.com;  b@x.com".into(), ..Default::default() };
+        assert_eq!(without_duplicates(&mut same), 0);
+        assert_eq!(same.to, "a@x.com;  b@x.com", "left as typed when nothing goes");
     }
 
     /// A real send through Microsoft 365, checked as it arrives, to
@@ -967,6 +1071,23 @@ mod tests {
     }
 
     #[test]
+    fn reply_all_names_each_address_once() {
+        let raw = b"From: Ann <ann@example.com>
+Reply-To: eudora-dev@hades.listmoms.net
+To: Eudora-Dev <Eudora-Dev@hades.listmoms.net>
+Cc: pat@example.com, ANN@example.com, Bob <bob@example.com>
+Subject: Hi
+Message-ID: <x@y>
+
+Hello
+";
+        let r = reply_as(raw, true, &["pat@example.com".into()], Quoting::Modern);
+        assert_eq!(r.to, "Eudora-Dev <Eudora-Dev@hades.listmoms.net>");
+        assert_eq!(r.cc, "ann@example.com, Bob <bob@example.com>".replace("ann@example.com", &r.cc.split(", ").next().unwrap().to_string()));
+        assert_eq!(r.cc.split(", ").count(), 2, "{}", r.cc);
+    }
+
+    #[test]
     fn classic_quoting_puts_marks_before_each_line_and_the_reply_below() {
         let raw = b"From: Ann Smith <ann@example.com>\r\nTo: pat@example.com\r\nSubject: Lunch\r\nDate: Fri, 31 Dec 1999 17:29:00 +0000\r\nMessage-ID: <a@b>\r\n\r\nShall we meet at noon?\r\n> earlier words\r\n";
         let r = reply_as(raw, false, &["pat@example.com".into()], Quoting::Classic);
@@ -975,6 +1096,10 @@ mod tests {
         assert!(r.html.ends_with("<div class=\"eudora-reply-here\"><br></div>"));
         let modern = reply_as(raw, false, &[], Quoting::Modern);
         assert!(!modern.bottom && modern.html.contains("<blockquote"));
+        // an HTML original: classic's gray excerpt bar, an HTML reply below it
+        let html = b"From: Ann <ann@example.com>\r\nSubject: Lunch\r\nContent-Type: text/html\r\n\r\n<html><body><p>Noon <b>today</b>?</p></body></html>\r\n";
+        let r = reply_as(html, false, &[], Quoting::Classic);
+        assert!(!r.plain && r.bottom && r.html.contains("border-left:4px solid #b0b0b0") && r.html.contains("<b>today</b>") && !r.html.contains("&gt; Noon"), "{}", r.html);
         let long = quote_lines(&"word ".repeat(40));
         assert!(long.lines().all(|l| l.starts_with("> ") && l.chars().count() <= 76), "{long}");
         assert_eq!(Quoting::from_setting(Some("\"classic\"")), Quoting::Classic);

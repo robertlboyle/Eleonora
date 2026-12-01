@@ -83,7 +83,7 @@ pub struct MessageView {
     pub account: Option<i64>,
     /// Pictures from the web its HTML names (as written there).
     pub web_pictures: Vec<String>,
-    /// Whether they load by themselves: its sender is on Settings ▸ Mail's list (address or
+    /// Whether they load by themselves: its sender is on Settings ▸ Reading ▸ Pictures from the web's list (address or
     /// @domain), or in the Address Book when that's ticked (`picture_senders::show_for`). Never
     /// for a fraud.
     pub pictures_auto: bool,
@@ -220,6 +220,21 @@ impl Library {
         Ok(fraud_warning_in(raw, &SenderTrust::read(&self.conn, &sender_of(raw))?))
     }
 
+    /// Whether message `id` came from classic Eudora (in an account of its own, or imported into
+    /// another: its copy from a classic folder) and the repair of its UTF-8 is on.
+    pub fn repairs_classic_utf8(&self, id: i64) -> Result<bool> {
+        if self.setting("repair-classic-utf8")?.is_some_and(|v| v.trim_matches('"') == "off") {
+            return Ok(false);
+        }
+        Ok(self.conn.query_row(
+            "SELECT EXISTS (SELECT 1 FROM locations l JOIN folders f ON f.id = l.folder JOIN accounts a ON a.id = f.account WHERE l.message = ?1 AND a.kind = 'eudora')
+             OR EXISTS (SELECT 1 FROM copies c JOIN folders f ON f.id = c.folder JOIN accounts a ON a.id = f.account WHERE c.message = ?1 AND a.kind = 'eudora')
+             OR EXISTS (SELECT 1 FROM old_attachments o WHERE o.message = ?1)",
+            [id],
+            |r| r.get(0),
+        )?)
+    }
+
     /// A message as shown.
     pub fn message_view(&self, id: i64) -> Result<MessageView> {
         // (an attachment kept as a file that's missing shows empty; its file named below)
@@ -241,7 +256,20 @@ impl Library {
             })
             .collect();
         let warning = self.fraud_warning(&raw)?;
-        let d = crate::parse::display(&raw, crate::library::now());
+        let mut d = crate::parse::display(&raw, crate::library::now());
+        // classic Eudora 7.1's UTF-8 kept as Windows-1252 ("Ã©" for "é"), put right when shown
+        // (Settings ▸ Reading, `repair-classic-utf8`; on unless "off"; the stored bytes never change)
+        if self.repairs_classic_utf8(id)? {
+            if let Some(t) = crate::parse::repair_utf8_read_as_1252(&d.text) {
+                d.text = t;
+            }
+            if let Some(h) = d.html.as_deref().and_then(crate::parse::repair_utf8_read_as_1252) {
+                d.html = Some(h);
+            }
+            if let Some(s) = crate::parse::repair_utf8_read_as_1252(&d.parsed.subject) {
+                d.parsed.subject = s;
+            }
+        }
         // a fraud: its links dead and no pictures, with no way to turn either back on
         let web_pictures = if warning.is_some() { Vec::new() } else { d.html.as_deref().map(crate::remote_images::find).unwrap_or_default() };
         let html = if warning.is_some() { d.html.as_deref().map(crate::phishing::dead_links) } else { d.html };
@@ -353,7 +381,7 @@ impl Library {
     }
 
     /// As `compose_start`; a reply quotes the original as `quoting` asks ("classic", "modern", or
-    /// "swap": the other way, for Shift or Ctrl on Reply), else as Settings ▸ Mail says
+    /// "swap": the other way, for Shift or Ctrl on Reply), else as Settings ▸ Writing ▸ Replies and quoting says
     /// (`Quoting::SETTING`).
     pub fn compose_start_quoting(&self, mode: &str, id: Option<i64>, ids: &[i64], quoting: Option<&str>) -> Result<ComposeStart> {
         let quoting = compose::Quoting::resolve(quoting, self.setting(compose::Quoting::SETTING)?.as_deref());
@@ -381,6 +409,10 @@ impl Library {
     /// Reads what sending `draft` needs from the library (who it's from, forwarded
     /// attachments, the account's server); `Outgoing::send` then sends it.
     pub fn prepare_send(&self, draft: Draft) -> Result<Outgoing> {
+        let mut draft = draft;
+        compose::without_duplicates(&mut draft);
+        // a bad address is said now, in the message's window, never later from the Out mailbox
+        compose::check_addresses(&draft)?;
         let identity = self
             .identities()?
             .into_iter()

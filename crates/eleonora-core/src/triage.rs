@@ -318,6 +318,16 @@ pub struct Signals {
     pub from_domain: String,
     /// List-Id (RFC 2919), without the angle brackets.
     pub list_id: Option<String>,
+    /// Who it's written to (To and Cc, lowercase): a discussion list's mail is written to the
+    /// list's own address.
+    #[serde(skip)]
+    pub recipients: Vec<String>,
+    /// List-Id's description, the list's name ("Eudora-Dev" in "Eudora-Dev <eudora-dev.x.net>").
+    pub list_name: Option<String>,
+    /// A real discussion list, not a newsletter that only carries a List-Id: members can post
+    /// to it (List-Post other than "NO"), or list software sent it (Mailman, Sympa, LISTSERV,
+    /// ezmlm, Google Groups, Groups.io), or its archive is one of theirs.
+    pub discussion_list: bool,
     /// List-Unsubscribe (RFC 2369) is there.
     pub unsubscribe: bool,
     /// List-Unsubscribe-Post: List-Unsubscribe=One-Click (RFC 8058).
@@ -473,10 +483,50 @@ pub fn trusted_auth_results(headers: &[(String, String)]) -> Option<&str> {
 /// servers write in `Received: … by …`.
 const MAIL_PROVIDERS: [&str; 2] = [".mail.protection.outlook.com", "by mx.google.com"];
 
+/// Whether the message is written to the list itself, as only a discussion list's are: its
+/// posting address (List-Id "eudora-dev.hades.listmoms.net" = eudora-dev@hades.listmoms.net) in
+/// To, Cc, or Reply-To, where members see it (a bounce address in Return-Path or Sender is any
+/// bulk sender's too), also as its owner address ("owner-eudora-dev@…"). Old list software (ListMom, Majordomo,
+/// LISTSERV) sends no List-Post, but every member's message is addressed to the list, so it's still a
+/// mailing list. A newsletter's
+/// List-Id never names an address its mail is sent to.
+fn addressed_to_list<'a>(get: &impl Fn(&str) -> Option<&'a str>, list_id: &str) -> bool {
+    let list_id = list_id.trim().to_ascii_lowercase();
+    if !list_id.contains('.') {
+        return false;
+    }
+    // the list's address as List-Id writes it: local part "." domain
+    let is_list = |address: &str| {
+        let address = address.trim().to_ascii_lowercase();
+        let Some((local, domain)) = address.split_once('@') else { return false };
+        let local = local.split('+').next().unwrap_or(local);
+        let bare = local.strip_prefix("owner-").unwrap_or(local);
+        let bare = ["-bounces", "-request", "-owner", "-admin"].iter().fold(bare, |b, s| b.strip_suffix(s).unwrap_or(b));
+        !bare.is_empty() && list_id == format!("{bare}.{domain}")
+    };
+    let addresses = |v: &str| -> Vec<String> {
+        v.split(',').map(|part| part.rsplit_once('<').map(|(_, a)| a.trim_end_matches(['>', ' ']).to_string()).unwrap_or_else(|| part.trim().to_string())).collect()
+    };
+    // (a newsletter sent from the list's own address isn't anyone's post)
+    if get("from").is_some_and(|v| addresses(v).iter().any(|a| is_list(a))) {
+        return false;
+    }
+    // (where members see it: a bounce address in Return-Path or Sender is any bulk sender's too)
+    ["to", "cc", "reply-to"]
+        .iter()
+        .filter_map(|h| get(h))
+        .any(|v| addresses(v).iter().any(|a| is_list(a)))
+}
+
 /// Reads the signals out of a message's headers (`header_index::read_headers`).
 pub fn signals(headers: &[(String, String)]) -> Signals {
     let get = |name: &str| headers.iter().find(|(n, _)| n == name).map(|(_, v)| v.as_str());
     let mut s = Signals::default();
+    for h in ["to", "cc"] {
+        for v in headers.iter().filter(|(n, _)| n == h).map(|(_, v)| v) {
+            s.recipients.extend(v.split(',').map(address_in).filter(|a| a.contains('@')));
+        }
+    }
     if let Some(from) = get("from") {
         s.from = address_in(from);
         s.from_domain = domain_of(&s.from);
@@ -488,6 +538,19 @@ pub fn signals(headers: &[(String, String)]) -> Signals {
         s.marketer = has_part(local, &MARKETERS);
     }
     s.list_id = get("list-id").map(|v| address_in(v).trim().to_string()).filter(|v| !v.is_empty());
+    s.discussion_list = s.list_id.is_some() && {
+        let posts = get("list-post").is_some_and(|v| !v.trim().eq_ignore_ascii_case("no") && !v.to_ascii_lowercase().contains("<no>") && v.contains('@'));
+        let software = ["x-mailman-version", "x-mailman-rule-misses", "x-sympa-to", "x-listserver", "mailing-list", "x-google-group-id", "x-google-loop", "x-ezmlm-version", "x-lyris-message-id"]
+            .iter()
+            .any(|h| get(h).is_some())
+            || get("x-mailer").is_some_and(|v| { let v = v.to_ascii_lowercase(); ["mailman", "sympa", "listserv", "ezmlm", "majordomo"].iter().any(|n| v.contains(n)) });
+        let archive = get("list-archive").is_some_and(|v| { let v = v.to_ascii_lowercase(); ["pipermail", "mailman", "groups.io", "groups.google.", "/hyperkitty", "/archives/list/", "lists.sourceforge", "marc.info"].iter().any(|n| v.contains(n)) });
+        posts || software || archive || addressed_to_list(&get, s.list_id.as_deref().unwrap_or(""))
+    };
+    s.list_name = get("list-id")
+        .and_then(|v| v.split('<').next())
+        .map(|n| n.trim().trim_matches('"').trim().to_string())
+        .filter(|n| !n.is_empty() && !n.contains('@'));
     if let Some(u) = get("list-unsubscribe") {
         s.unsubscribe = true;
         s.unsubscribe_targets = u.split(',').map(|t| t.trim().trim_matches(['<', '>']).to_string()).filter(|t| t.starts_with("http") || t.starts_with("mailto:")).collect();
@@ -542,6 +605,15 @@ pub fn signals(headers: &[(String, String)]) -> Signals {
         }
     }
     s.spam_flag = get("x-spam-flag").is_some_and(|v| v.trim().eq_ignore_ascii_case("yes")) || get("x-spam-status").is_some_and(|v| v.trim().to_lowercase().starts_with("yes"));
+    // never a discussion list: mail sent through a marketing service (its headers, or a
+    // Feedback-ID, which only bulk senders set), mail marked spam, or one-click unsubscribe
+    // with nowhere to post (a discussion list's software names its posting address)
+    let posts = get("list-post").is_some_and(|v| !v.trim().eq_ignore_ascii_case("no") && !v.to_ascii_lowercase().contains("<no>") && v.contains('@'));
+    if s.discussion_list
+        && (s.esp.is_some() || s.feedback_id.is_some() || s.spam_flag || s.marketer || s.no_reply || (s.one_click && !posts) || s.precedence.as_deref() == Some("bulk") || s.bcl.is_some_and(|b| b >= 7))
+    {
+        s.discussion_list = false;
+    }
     s
 }
 

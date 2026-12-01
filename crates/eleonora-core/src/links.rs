@@ -123,8 +123,8 @@ impl Library {
         )?;
         let rows: Vec<(i64, String, crate::pack::Location, String)> =
             stmt.query_map(params![limit as i64], |r| Ok((r.get(0)?, r.get(1)?, Library::location(r, 2)?, r.get(5)?)))?.collect::<rusqlite::Result<_>>()?;
-        // senders the user always shows pictures from (Settings ▸ Mail): only theirs are
-        // fetched from the web to be read
+        // senders the user always shows pictures from (Settings ▸ Reading ▸ Pictures from the web): only
+        // theirs are fetched from the web to be read
         let always: Vec<String> = self
             .setting("pictures")?
             .and_then(|j| serde_json::from_str::<serde_json::Value>(&j).ok())

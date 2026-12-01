@@ -26,6 +26,8 @@ use crate::parse::{self, DateHints};
 use crate::progress::Progress;
 
 pub const ZSTD_LEVEL: i32 = 3;
+/// Setting: "off" = new messages are written to the message files uncompressed.
+pub const COMPRESS_SETTING: &str = "compress-messages";
 /// Index writer memory (shared by its threads) for imports and rebuilds.
 pub const INDEX_MEMORY: usize = 1024 * 1024 * 1024;
 
@@ -649,8 +651,14 @@ fn remembered_file() -> Option<PathBuf> {
 /// The library last opened by name, when it's still a library.
 pub fn remembered_library() -> Option<PathBuf> {
     let text = std::fs::read_to_string(remembered_file()?).ok()?;
-    let path = PathBuf::from(text.trim());
+    // (Setup writes it with a byte-order mark)
+    let path = PathBuf::from(text.trim_start_matches('\u{feff}').trim());
     if has_database(&path) {
+        return Some(path);
+    }
+    // a new, empty folder Setup made for the library (chosen while installing): it starts there
+    // (one gone, a drive unplugged say, falls back to the usual place)
+    if path.is_absolute() && path.is_dir() && std::fs::read_dir(&path).is_ok_and(|mut d| d.next().is_none()) {
         return Some(path);
     }
     // (an iOS app's folder moves when the app is updated: the same name beside the usual library)
@@ -946,6 +954,15 @@ impl Library {
             library.catch_up_index(progress)?;
             progress.report(0, 0, "Checking that every message's original copy is recorded…");
             db::fill_first_copies(&library.conn)?;
+            // once: classic mailboxes imported twice under two names joined (2.0.18)
+            if library.setting("classic-names-joined")?.is_none() {
+                progress.report(0, 0, "Joining classic Eudora mailboxes imported under two names…");
+                let (joined, renamed) = library.join_classic_names()?;
+                library.set_setting("classic-names-joined", &format!("{{\"joined\":{joined},\"renamed\":{renamed}}}"))?;
+                if joined + renamed > 0 {
+                    progress.event(&format!("Classic Eudora mailboxes: {joined} imported twice joined into one, {renamed} given their plain names."));
+                }
+            }
         }
         Ok(library)
     }
@@ -995,7 +1012,14 @@ impl Library {
     }
 
     pub fn compression(&self) -> Compression {
-        Compression { level: ZSTD_LEVEL, dict: self.packs.newest_dictionary() }
+        Compression { level: ZSTD_LEVEL, dict: self.packs.newest_dictionary(), store: !self.compresses_messages() }
+    }
+
+    /// Whether new messages are compressed in the message files (on unless the setting
+    /// `compress-messages` is "off"; this computer only, not synced). Mail already stored stays
+    /// as it is.
+    pub fn compresses_messages(&self) -> bool {
+        self.setting(COMPRESS_SETTING).ok().flatten().as_deref() != Some("off")
     }
 
     pub fn connection(&self) -> &Connection {
@@ -1253,32 +1277,6 @@ pub fn own_addresses_in(conn: &Connection) -> Result<Vec<String>> {
 }
 
 impl Library {
-    /// `folder:name` / `in:name` (Outlook's and Gmail's): every folder of that name (or path) in
-    /// any account, as the index's folder ids.
-    fn resolve_folders(&self, query: &str) -> Result<String> {
-        let mut out = Vec::new();
-        for term in crate::aqs::terms(query) {
-            let (neg, body) = match term.strip_prefix('-') {
-                Some(b) => (true, b.to_string()),
-                None => (false, term.clone()),
-            };
-            let folder = body.split_once(':').filter(|(k, _)| k.eq_ignore_ascii_case("folder") || k.eq_ignore_ascii_case("in")).map(|(_, v)| v.trim_matches('"').to_lowercase());
-            let Some(name) = folder.filter(|n| !n.is_empty() && !n.chars().all(|c| c.is_ascii_digit())) else {
-                out.push(term);
-                continue;
-            };
-            let mut stmt = self.conn.prepare_cached("SELECT id FROM folders WHERE lower(name) = ?1 OR lower(path) = ?1 OR lower(path) LIKE '%/' || ?1")?;
-            let ids: Vec<i64> = stmt.query_map(params![name], |r| r.get(0))?.collect::<rusqlite::Result<_>>()?;
-            out.push(match (ids.is_empty(), neg) {
-                (true, false) => "folder:0".to_string(), // no such folder: nothing
-                (true, true) => String::new(),
-                (false, false) => format!("({})", ids.iter().map(|i| format!("folder:{i}")).collect::<Vec<_>>().join(" OR ")),
-                (false, true) => ids.iter().map(|i| format!("-folder:{i}")).collect::<Vec<_>>().join(" "),
-            });
-        }
-        Ok(out.join(" "))
-    }
-
     /// The ids of these addresses in the library (the user's own, for `hide_from`).
     pub fn address_ids(&self, addresses: &[String]) -> Result<Vec<i64>> {
         let mut stmt = self.conn.prepare_cached("SELECT id FROM addresses WHERE address = ?1")?;
@@ -1502,6 +1500,8 @@ impl Library {
             "preview" => ("m.snippet".into(), true),
             "list" => ("COALESCE(m.list_id, '')".into(), true),
             "msgid" => ("m.message_id".into(), true),
+            // (classic Eudora's Sort by Label): the first of its labels by name; none last
+            "label" => ("COALESCE((SELECT MIN(c.label) FROM categories c WHERE c.message = m.id), '')".into(), true),
             other => return Err(Error::Other(format!("the list can't be sorted by {other}"))),
         };
         enum Value {
@@ -1664,6 +1664,11 @@ impl Library {
     /// mailbox's into the mailbox's. Between accounts it's a copy: the original stays where it
     /// is on its server. Returns how many moved.
     pub fn move_messages(&self, ids: &[i64], from: i64, to: i64) -> Result<u64> {
+        // this computer's own mailboxes (Mailboxes mode): filed here, the server's copy kept or
+        // removed as its account chose (`mailboxes`)
+        if self.touches_mailboxes(from, to)? {
+            return self.move_with_mailboxes(ids, from, to);
+        }
         // `from` and `to` may each be shown as one with an archive twin: each message moves from
         // the side it's filed on (Undo finds it there) to its own side: archive mail to the
         // archive's twin, the mailbox's to the mailbox's
@@ -2391,7 +2396,6 @@ impl Library {
 
     fn search_checked(&self, query: &str, today: chrono::NaiveDate, limit: usize, order: SortOrder, without: Option<std::sync::Arc<crate::index::IdSet>>) -> Result<(SearchResult, Vec<MessageRow>)> {
         let query = crate::aqs::translate(query, today);
-        let query = self.resolve_folders(&query)?;
         // status, priority, labels, account (search_marks.rs): out of the query, as a bitmap
         let (query, narrow) = self.resolve_marks(&query)?;
         let query = crate::aqs::and_before_or(&query);
@@ -2604,7 +2608,9 @@ impl Library {
         if self.access != Access::Write {
             return Ok(0);
         }
-        let mark: i64 = self.setting("refill-text-mark")?.and_then(|v| v.parse().ok()).unwrap_or(0);
+        // "-2": once more over every message without text since classic Eudora's converted
+        // bodies are read (parse::classic_converted, 2026-11-27)
+        let mark: i64 = self.setting("refill-text-mark-2")?.and_then(|v| v.parse().ok()).unwrap_or(0);
         let rows: Vec<(i64, i64, Location)> = {
             let mut stmt = self.conn.prepare(
                 "SELECT id, date, pack, pack_offset, pack_len FROM messages WHERE id > ?1 AND snippet = '' AND size > 0 ORDER BY id LIMIT ?2",
@@ -2618,11 +2624,11 @@ impl Library {
             if m.snippet.is_empty() {
                 continue; // really no text
             }
-            self.conn.execute("UPDATE messages SET snippet = ?2 WHERE id = ?1", params![id, m.snippet])?;
+            self.conn.execute("UPDATE messages SET snippet = ?2, attachment_count = ?3 WHERE id = ?1", params![id, m.snippet, m.attached() as i64])?;
             let folders = self.message_folders(*id)?;
             self.index.replace(&index_text(&m).as_doc(*id, *date, m.raw_len, m.attached() as u64, &folders))?;
         }
-        self.set_setting("refill-text-mark", &last.to_string())?;
+        self.set_setting("refill-text-mark-2", &last.to_string())?;
         Ok(rows.len() as u64)
     }
 

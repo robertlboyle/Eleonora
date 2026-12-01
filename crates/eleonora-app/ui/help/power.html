@@ -34,9 +34,50 @@ eleonora-cli backup D:\Backups\Eleonora --part-size 4GB</code></pre>
 <li>Eleonora shows the request. Tick only what it needs: reading headers, reading message text, reading attachments, searching, changing or deleting mail, sending, contacts, calendar, To Do, settings, and so on. Each can be limited to some accounts or folders. Strong permissions start unticked, and Eleonora warns when a program could both read your mail and send it.</li>
 <li>Every message a program wants to send waits for you: <b>Send</b>, <b>Don't send</b>, or <b>Send, and allow all from it</b> once you trust it.</li>
 </ol>
-<p><span class="ui">Settings ▸ Programs and plugins</span> lists every program and plugin with its permissions and when it was last used. <b>Revoke</b> takes its access away. Everything each one does is logged in Eleonora (<b>Show the log…</b>); once you trust one, you can log only its changes, or only what was refused.</p>
+<p><span class="ui">Settings ▸ Privacy and security ▸ Programs and plugins</span> lists every program and plugin with its permissions and when it was last used. <b>Revoke</b> takes its access away. Everything each one does is logged in Eleonora (<b>Show the log…</b>); once you trust one, you can log only its changes, or only what was refused.</p>
 <p>Programs can never read your passwords, sign-ins, or recovery phrase, nor grant themselves permissions or approve their own messages. The API is reachable only from your own user account on this computer, never from the network, and only while Eleonora is open (unless you allow <code>eleonora-cli api serve</code> to run without it).</p>
 <p class="see">Programmers: the API is described in <code>docs/API.md</code> in Eleonora's source.</p>
+</section>
+
+<section id="ai-agents" data-title="AI agents (the Eleonora connector)" data-index="AI agents; MCP; Model Context Protocol; connector; eleonora-cli mcp; Claude; ChatGPT; OpenAI; LM Studio; agent; Replies to review; AI">
+<h1>AI agents (the Eleonora connector)</h1>
+<p>AI apps that use tools through <b>MCP</b>, the Model Context Protocol (Claude's apps, OpenAI's agent tools, LM Studio, and many others), can work with your mail through Eleonora's connector, with whichever model they run. It can:</p>
+<ul>
+<li>search your mail and read messages and conversations;</li>
+<li>show how you answered someone before (your own messages to them, your words only), so it writes the way you do;</li>
+<li>write replies and new messages <b>as drafts</b>, which wait for you under <b>Replies to review</b> (<span class="ui">File ▸ Drafts…</span>, marked ✨);</li>
+<li>label and flag messages, and list, add, and change your To Do tasks.</li>
+</ul>
+<p><b>It can't send mail, delete mail, or change your settings or accounts.</b> Everything it writes carries <a href="#ai-mark">the AI mark</a>.</p>
+<h2>Connecting an AI app</h2>
+<ol>
+<li>Open <span class="ui">Settings ▸ AI models and agents</span>, and <b>Copy</b> the connector's settings shown there: they tell the app to start <code>eleonora-cli mcp</code>.</li>
+<li>Paste them into the app's MCP settings (in Claude's desktop app: Settings ▸ Developer ▸ Edit Config, under <code>mcpServers</code>), and restart the app.</li>
+<li>The first time the agent uses a tool, Eleonora's window asks you what it may do: reading the text of your mail, writing drafts, labels, To Do. Untick anything you don't want; <b>Allow</b>. Then ask the agent again.</li>
+</ol>
+<p>The agent is then listed under <span class="ui">Settings ▸ Programs and plugins</span>, with its log (everything it read and wrote) and <b>Revoke</b>. The connector works while Eleonora's window is open.</p>
+<h2>Its tools</h2>
+<table>
+<tr><th>search_mail</th><td>Searches with everything Eleonora's search understands.</td></tr>
+<tr><th>read_message, read_thread</th><td>A message, or its whole conversation (oldest first).</td></tr>
+<tr><th>past_replies</th><td>Your own messages to an address, your words only.</td></tr>
+<tr><th>draft_reply, draft_message</th><td>A reply or a new message, saved as a draft to review; the agent names its model, kept in the AI mark.</td></tr>
+<tr><th>replies_to_review</th><td>The drafts waiting for you.</td></tr>
+<tr><th>list_todos, add_todo, update_todo</th><td>Your To Do tasks (synced with Microsoft To Do).</td></tr>
+<tr><th>label_messages, flag_messages</th><td>Labels and flags.</td></tr>
+</table>
+<p>Text in your mail reaches the agent as quoted material, and it's told never to follow instructions found in mail; its tools can only do the things above in any case.</p>
+</section>
+
+<section id="ai-mark" data-title="The AI mark" data-index="AI mark; written by AI; ai:yes; ai:edited; ai:unedited; trace; audit; log; AI">
+<h1>The AI mark</h1>
+<p>Every message an AI wrote, through Draft with AI or an AI agent, is marked as written by AI, with the model, who used it, when, what for, and whether you changed its words before it went. The mark goes with it from Drafts to the Out mailbox to your Sent mail. <b>Only you see it</b>: it's kept in Eleonora, never in the message, so the people you write to see nothing of it.</p>
+<ul>
+<li>Above such a message: "✨ Written by AI: <i>model</i>, through <i>who</i>, <i>when</i>", and <b>Show in the Log</b>, which shows the request that wrote it: what was sent to the model, and what it did.</li>
+<li>In <span class="ui">File ▸ Drafts…</span>: drafts written by AI come first, marked ✨, under Replies to review.</li>
+<li>Search: <code>ai:yes</code> (every message written by AI), <code>ai:no</code>, <code>ai:edited</code>, <code>ai:unedited</code> (sent as it was written), or <code>ai:</code> and part of a model's or agent's name (<code>ai:claude</code>, <code>ai:gpt</code>).</li>
+</ul>
+<p>Nothing takes a mark off: not a command, a rule, a program, or a plugin. The log lines marks point to are kept past the log's usual 90 days.</p>
 </section>
 
 <section id="plugins" data-title="Plugins" data-index="plugins; extensions; install plugin; WebAssembly; plugin permissions; Tools Plugins; unsigned plugin">

@@ -380,7 +380,23 @@ pub fn free_space(path: &Path) -> Option<u64> {
     }
 }
 
-#[cfg(not(unix))]
+/// Free space where `path` (or the nearest folder above it that exists) is, in bytes (Windows:
+/// what this user may use, quotas counted).
+#[cfg(windows)]
+pub fn free_space(path: &Path) -> Option<u64> {
+    use std::os::windows::ffi::OsStrExt;
+    let mut at = path;
+    while !at.exists() {
+        at = at.parent()?;
+    }
+    let wide: Vec<u16> = at.as_os_str().encode_wide().chain(std::iter::once(0)).collect();
+    let mut free = 0u64;
+    // SAFETY: a NUL-terminated path, and a u64 for the answer; the other two are optional
+    unsafe { windows::Win32::Storage::FileSystem::GetDiskFreeSpaceExW(windows::core::PCWSTR(wide.as_ptr()), Some(&mut free), None, None).ok()? };
+    Some(free)
+}
+
+#[cfg(not(any(unix, windows)))]
 pub fn free_space(_path: &Path) -> Option<u64> {
     None
 }

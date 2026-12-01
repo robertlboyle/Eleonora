@@ -1,4 +1,4 @@
-//! The local API, served by the window while it's open (Settings ▸ Programs and plugins:
+//! The local API, served by the window while it's open (Settings ▸ Privacy and security ▸ Programs and plugins:
 //! on by default while open; served without the window only when the user allows it, by
 //! `eleonora-cli api serve`). Every call goes through the window's own library connection and
 //! `Library::api_call` (permissions, rate limits, the log).
@@ -6,7 +6,7 @@
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
-use tauri::Manager;
+use tauri::{Emitter, Manager};
 
 use crate::App;
 
@@ -21,6 +21,15 @@ impl eleonora_core::api::Host for WindowHost {
         let result = work();
         bg.hold(false);
         result
+    }
+
+    fn move_library(&self, root: &std::path::Path, dest: &std::path::Path) -> eleonora_core::Result<serde_json::Value> {
+        // (the window's own Move the Library…: it runs as the window's job, then restarts it)
+        if self.0.state::<App>().path.as_deref() != Some(root) {
+            return Err(eleonora_core::Error::Other("only the library the window has open can be moved through it".into()));
+        }
+        let _ = self.0.emit("library-move", dest.display().to_string());
+        Ok(serde_json::json!({ "started": true, "note": "Eleonora's window asks the user to confirm, then moves it and starts again" }))
     }
 
     fn background(&self, set: Option<&serde_json::Value>) -> eleonora_core::Result<serde_json::Value> {
@@ -58,7 +67,7 @@ impl ApiHost {
         let on = app.with(|l| l.api_settings()).map(|s| s.with_window).unwrap_or(true);
         let mut stop = self.stop.lock().unwrap();
         if !on {
-            *self.state.lock().unwrap() = "Off (Settings ▸ Programs and plugins).".into();
+            *self.state.lock().unwrap() = "Off (Settings ▸ Privacy and security ▸ Programs and plugins).".into();
             return;
         }
         if stop.is_some() {

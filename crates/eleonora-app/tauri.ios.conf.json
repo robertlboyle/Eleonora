@@ -13,5 +13,11 @@
     "security": {
       "csp": "default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; font-src 'self' data:; media-src 'self' blob:; connect-src 'self' ipc: http://ipc.localhost; frame-src 'self' https: http: mailto:"
     }
+  },
+  "bundle": {
+    "iOS": {
+      "developmentTeam": "TEAMID1234",
+      "minimumSystemVersion": "15.0"
+    }
   }
 }

@@ -42,6 +42,24 @@ impl TlsLevel {
         }
     }
 
+    /// The name kept in the account's settings.
+    pub fn name(self) -> &'static str {
+        match self {
+            TlsLevel::Strict => "strict",
+            TlsLevel::High => "high",
+            TlsLevel::Compatible => "compatible",
+        }
+    }
+
+    /// This level, then each weaker one (what the sending troubleshooter tries in turn).
+    pub fn and_weaker(self) -> &'static [TlsLevel] {
+        match self {
+            TlsLevel::Strict => &[TlsLevel::Strict, TlsLevel::High, TlsLevel::Compatible],
+            TlsLevel::High => &[TlsLevel::High, TlsLevel::Compatible],
+            TlsLevel::Compatible => &[TlsLevel::Compatible],
+        }
+    }
+
     fn engines(self) -> &'static [Engine] {
         match self {
             TlsLevel::Strict => &[Engine::Tls13],
@@ -250,11 +268,17 @@ fn system_tls(host: &str, _tcp: TcpStream) -> Result<(Stream, String)> {
 impl Conn {
     /// Connects; `tls` = TLS from the start (ports 993, 995, 465), with `engine`.
     pub(crate) fn open(host: &str, port: u16, tls: bool, engine: Engine) -> Result<Conn> {
+        Conn::open_within(host, port, tls, engine, Duration::from_secs(30), TIMEOUT)
+    }
+
+    /// `open`, giving up on connecting after `connect` and on a silent server after `answer`
+    /// (the sending troubleshooter tries ports a network may block: it shouldn't wait long).
+    pub(crate) fn open_within(host: &str, port: u16, tls: bool, engine: Engine, connect: Duration, answer: Duration) -> Result<Conn> {
         let addresses: Vec<_> = (host, port).to_socket_addrs().map_err(|e| network(&format!("finding {host}"), e))?.collect();
         let mut last = None;
         let mut tcp = None;
         for a in addresses {
-            match TcpStream::connect_timeout(&a, Duration::from_secs(30)) {
+            match TcpStream::connect_timeout(&a, connect) {
                 Ok(s) => {
                     tcp = Some(s);
                     break;
@@ -267,8 +291,8 @@ impl Conn {
             (None, Some(e)) => return Err(network(&format!("connecting to {host}:{port}"), e)),
             (None, None) => return Err(Error::Network(format!("{host} has no address"))),
         };
-        tcp.set_read_timeout(Some(TIMEOUT)).ok();
-        tcp.set_write_timeout(Some(TIMEOUT)).ok();
+        tcp.set_read_timeout(Some(answer)).ok();
+        tcp.set_write_timeout(Some(answer)).ok();
         let (stream, security) = if tls { wrap(host, tcp, engine)? } else { (Stream::Plain(tcp), "not encrypted".to_string()) };
         Ok(Conn { host: host.to_string(), reader: Some(BufReader::new(stream)), security })
     }

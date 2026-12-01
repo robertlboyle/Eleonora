@@ -1,6 +1,5 @@
-//! Senders whose pictures from the web always show (Settings ▸ Mail). Kept in the setting
-//! `pictures` ({keep, senders, addressBook}); an entry is an address or "@domain" (every address
-//! there).
+//! Senders whose pictures from the web always show (Settings ▸ Reading ▸ Pictures from the web). Kept in the setting
+//! `pictures` ({keep, senders, addressBook}); an entry is an address or "@domain" (every address there).
 
 use std::path::{Path, PathBuf};
 

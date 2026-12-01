@@ -149,6 +149,9 @@ impl Dictionary {
 pub struct Compression {
     pub level: i32,
     pub dict: Option<Arc<Dictionary>>,
+    /// Write records as they are, not compressed (Settings ▸ Data Files ▸ "Compress messages"
+    /// off: the message files then hold each message's text readable by any tool).
+    pub store: bool,
 }
 
 thread_local! {
@@ -196,6 +199,9 @@ pub fn encode(raw: &[u8], hash: [u8; 32], meta: Vec<u8>, compression: &Compressi
         .ok()
         .filter(|n| *n <= MAX_MESSAGE)
         .ok_or_else(|| Error::Other(format!("message too large ({} bytes)", raw.len())))?;
+    if compression.store {
+        return Ok(EncodedRecord { codec: CODEC_STORED, dict_id: 0, raw_len, hash, meta, payload: raw.to_vec() });
+    }
     let (codec, dict_id, payload) = match &compression.dict {
         Some(d) => (CODEC_ZSTD_DICT, d.id, zstd_compress(raw, compression.level, Some(d.enc))),
         None => (CODEC_ZSTD, 0, zstd_compress(raw, compression.level, None)),
@@ -219,6 +225,9 @@ pub fn encode_detached(raw_len: usize, hash: [u8; 32], meta: Vec<u8>, body: &[u8
         .ok_or_else(|| Error::Other(format!("message too large ({raw_len} bytes)")))?;
     if body.len() > raw_len as usize + DETACHED_SLACK {
         return Err(Error::Other("the message without its attachments came out larger than the message".into()));
+    }
+    if compression.store {
+        return Ok(EncodedRecord { codec: CODEC_STORED | DETACHED, dict_id: 0, raw_len, hash, meta, payload: body.to_vec() });
     }
     let (codec, dict_id, payload) = match &compression.dict {
         Some(d) => (CODEC_ZSTD_DICT, d.id, zstd_compress(body, compression.level, Some(d.enc))),
@@ -252,6 +261,7 @@ pub struct PackStore {
     writer: Mutex<Option<WriterState>>,
     readers: Mutex<HashMap<u32, Arc<File>>>,
     dicts: RwLock<HashMap<u32, Arc<Dictionary>>>,
+    level: i32,
 }
 
 /// How much of a detached record `read_as` puts back together.
@@ -292,11 +302,22 @@ impl PackStore {
             writer: Mutex::new(None),
             readers: Mutex::new(HashMap::new()),
             dicts: RwLock::new(dicts),
+            level,
         })
     }
 
+    /// A dictionary by its id. One trained after this store was opened (another program's
+    /// writer: the window reading while an import or the download trains the first one) is
+    /// read from its file then (a tester, 2.0.15: every message of a classic import read
+    /// "Damaged data in pack-000002.epk: dictionary 1 is missing" in the window until it
+    /// started again).
     pub fn dictionary(&self, id: u32) -> Option<Arc<Dictionary>> {
-        self.dicts.read().unwrap().get(&id).cloned()
+        if let Some(d) = self.dicts.read().unwrap().get(&id).cloned() {
+            return Some(d);
+        }
+        let bytes = std::fs::read(self.dict_dir.join(format!("{id}.zdict"))).ok().filter(|b| !b.is_empty())?;
+        let dict = Arc::new(Dictionary::new(id, &bytes, self.level));
+        Some(self.dicts.write().unwrap().entry(id).or_insert(dict).clone())
     }
 
     pub fn newest_dictionary(&self) -> Option<Arc<Dictionary>> {
@@ -422,6 +443,51 @@ impl PackStore {
         let location = Location { pack: state.pack, offset: state.pos, len: from.len };
         state.pos += buf.len() as u64;
         Ok(location)
+    }
+
+    /// Whether the record at `location` is stored compressed, from its header alone.
+    pub fn is_compressed(&self, location: Location) -> Result<bool> {
+        let file = self.reader(location.pack)?;
+        let mut fixed = [0u8; FIXED_HEADER];
+        read_at(&file, &mut fixed, location.offset).context(|| format!("reading {}", pack_name(location.pack)))?;
+        let header = RecordHeader::parse(&fixed).ok_or_else(|| Self::corrupt(location.pack, format!("no record at offset {}", location.offset)))?;
+        Ok(header.codec & !DETACHED != CODEC_STORED)
+    }
+
+    /// Writes a record again, compressed or not as `compression` says, into the pack being
+    /// written (Settings ▸ Data Files: stored messages rewritten to match "Compress messages"). The
+    /// message is checked against its checksum first (a record whose attachments are files, as
+    /// far as it can be without them), and keeps its meta and checksum; only how it's stored
+    /// changes. The new place.
+    pub fn recode_record(&self, from: Location, compression: &Compression) -> Result<Location> {
+        let file = self.reader(from.pack)?;
+        let mut buf = vec![0u8; from.len as usize];
+        read_at(&file, &mut buf, from.offset).context(|| format!("reading {}", pack_name(from.pack)))?;
+        let fixed: &[u8; FIXED_HEADER] = buf
+            .get(..FIXED_HEADER)
+            .and_then(|b| b.try_into().ok())
+            .ok_or_else(|| Self::corrupt(from.pack, format!("record at {} is too short", from.offset)))?;
+        let header = RecordHeader::parse(fixed).ok_or_else(|| Self::corrupt(from.pack, format!("no record at offset {}", from.offset)))?;
+        if header.record_len() != from.len as u64 {
+            return Err(Self::corrupt(from.pack, format!("record at {} has the wrong length", from.offset)));
+        }
+        let meta_end = FIXED_HEADER + header.meta_len as usize;
+        let meta = buf[FIXED_HEADER..meta_end].to_vec();
+        let body = self.decode(&header, &buf[meta_end..], from.pack)?;
+        let detached = header.codec & DETACHED != 0;
+        let record = if detached {
+            encode_detached(header.raw_len as usize, header.hash, meta, &body, compression)?
+        } else {
+            // (never write a damaged message as if it were fine)
+            if *blake3::hash(&body).as_bytes() != header.hash {
+                return Err(Self::corrupt(from.pack, format!("message at offset {} doesn't match its checksum", from.offset)));
+            }
+            encode(&body, header.hash, meta, compression)?
+        };
+        if self.writing_pack() == Some(from.pack) {
+            return Err(Error::Other("a record can't be rewritten into its own pack".into()));
+        }
+        self.append(&record)
     }
 
     /// Starts a new pack for what's written next (so every older pack can be optimized).
@@ -660,12 +726,12 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let packs = store(dir.path(), DEFAULT_PACK_LIMIT);
         packs.start_writing().unwrap();
-        let plain = Compression { level: 3, dict: None };
+        let plain = Compression { level: 3, dict: None, store: false };
         let messages: Vec<Vec<u8>> = (0..200)
             .map(|i| format!("From: person{i}@example.com\r\nSubject: Hello number {i}\r\n\r\nBody text {i} repeated repeated repeated.\r\n").into_bytes())
             .collect();
         let dict = packs.add_dictionary(&train_dictionary(&messages).unwrap(), 3).unwrap();
-        let with_dict = Compression { level: 3, dict: Some(dict) };
+        let with_dict = Compression { level: 3, dict: Some(dict), store: false };
         let mut locations = Vec::new();
         for (i, m) in messages.iter().enumerate() {
             let c = if i % 2 == 0 { &plain } else { &with_dict };
@@ -683,11 +749,27 @@ mod tests {
     }
 
     #[test]
+    fn a_reader_opened_before_the_dictionary_was_trained_still_reads() {
+        let dir = tempfile::tempdir().unwrap();
+        // (the window's store, opened while the library had no dictionary yet)
+        let reader = store(dir.path(), DEFAULT_PACK_LIMIT);
+        let packs = store(dir.path(), DEFAULT_PACK_LIMIT);
+        packs.start_writing().unwrap();
+        let messages: Vec<Vec<u8>> = (0..200)
+            .map(|i| format!("From: person{i}@example.com\r\nSubject: Hello number {i}\r\n\r\nBody text {i} repeated repeated repeated.\r\n").into_bytes())
+            .collect();
+        let dict = packs.add_dictionary(&train_dictionary(&messages).unwrap(), 3).unwrap();
+        let loc = packs.append(&record(&messages[7], &Compression { level: 3, dict: Some(dict), store: false })).unwrap();
+        packs.flush(true).unwrap();
+        assert_eq!(&reader.read(loc).unwrap().raw, &messages[7]);
+    }
+
+    #[test]
     fn rolls_over_to_new_packs() {
         let dir = tempfile::tempdir().unwrap();
         let packs = store(dir.path(), 4096);
         packs.start_writing().unwrap();
-        let plain = Compression { level: 1, dict: None };
+        let plain = Compression { level: 1, dict: None, store: false };
         let mut locations = Vec::new();
         for i in 0..50u32 {
             // (random-looking bytes: they don't compress, so 50 records need several 4 KB packs)
@@ -703,9 +785,25 @@ mod tests {
     }
 
     #[test]
+    fn uncompressed_records_hold_the_message_as_it_is() {
+        let dir = tempfile::tempdir().unwrap();
+        let packs = store(dir.path(), DEFAULT_PACK_LIMIT);
+        packs.start_writing().unwrap();
+        let raw = b"Subject: plain
+
+The same words again and again and again and again.".to_vec();
+        let off = Compression { level: 3, dict: None, store: true };
+        let at = packs.append(&record(&raw, &off)).unwrap();
+        packs.flush(true).unwrap();
+        assert_eq!(packs.read(at).unwrap().raw, raw);
+        let file = std::fs::read(dir.path().join("packs").join(pack_name(1))).unwrap();
+        assert!(file.windows(raw.len()).any(|w| w == raw.as_slice()), "the message's bytes are in the file as they came");
+    }
+
+    #[test]
     fn torn_write_is_cut_off_and_damage_is_detected() {
         let dir = tempfile::tempdir().unwrap();
-        let plain = Compression { level: 3, dict: None };
+        let plain = Compression { level: 3, dict: None, store: false };
         let first;
         {
             let packs = store(dir.path(), DEFAULT_PACK_LIMIT);

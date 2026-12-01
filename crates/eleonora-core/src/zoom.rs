@@ -83,7 +83,7 @@ fn token(app: &ZoomApp, form: &[(&str, &str)]) -> Result<(String, String)> {
 
 /// Signs in to Zoom through the browser (`show` opens Zoom's page); the lasting sign-in kept.
 pub fn sign_in(show: &dyn Fn(&str)) -> Result<()> {
-    let app = app().ok_or_else(|| Error::Other("type your Zoom app's Client ID and Client Secret in Settings ▸ Calendar first".into()))?;
+    let app = app().ok_or_else(|| Error::Other("type your Zoom app's Client ID and Client Secret in Settings ▸ Calendar and To Do ▸ Meetings and places first".into()))?;
     let verifier = b64url(&random(32)?);
     let challenge = b64url(&Sha256::digest(verifier.as_bytes()));
     let state = b64url(&random(16)?);
@@ -104,7 +104,7 @@ pub fn sign_in(show: &dyn Fn(&str)) -> Result<()> {
 
 /// An access token from the kept sign-in (the new refresh token kept: Zoom's are single use).
 fn access() -> Result<String> {
-    let app = app().ok_or_else(|| Error::Other("no Zoom app set (Settings ▸ Calendar)".into()))?;
+    let app = app().ok_or_else(|| Error::Other("no Zoom app set (Settings ▸ Calendar and To Do ▸ Meetings and places)".into()))?;
     let refresh = load_secret(REFRESH).and_then(|b| String::from_utf8(b).ok()).ok_or_else(|| Error::Other("not signed in to Zoom (Settings ▸ Calendar ▸ Sign in to Zoom)".into()))?;
     let (access, next) = token(&app, &[("grant_type", "refresh_token"), ("refresh_token", &refresh)])?;
     store_secret(REFRESH, next.as_bytes())?;

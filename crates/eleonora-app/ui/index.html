@@ -13,7 +13,9 @@
   <link rel="stylesheet" href="lookout-new.css">
   <link rel="stylesheet" href="gmail.css">
   <link rel="stylesheet" href="yahoo.css">
+  <link rel="stylesheet" href="mac-mail.css">
   <script src="icons/set.js"></script>
+  <script src="l10n.js"></script>
 </head>
 <body class="skin-eudora">
   <div id="sr-polite" class="sr-only" role="status" aria-live="polite" aria-atomic="true"></div>
@@ -22,7 +24,7 @@
     <!-- (the window's title bar shows the icon; here, the search box's label) -->
     <label class="brand" for="query">Search:</label>
     <div class="search">
-      <span class="search-icon" data-icon="magnifying-glass"></span>
+      <button id="search-go" class="search-icon" type="button" aria-label="Search" title="Search, and bring the results to the front (Enter)"><span data-icon="magnifying-glass" aria-hidden="true"></span></button>
       <input id="query" type="search" aria-label="Search all mail" placeholder="Search all mail (from:, subject:, any header: x-mailer:outlook, &quot;phrase&quot;, OR, NOT)" title="Words, &quot;phrases&quot;, OR, NOT / -word; fields: from: to: cc: subject: body: attachment:; and any header by its name: x-mailer:outlook, list-id:announce, return-path:bob@example.com, reply-to:* (has one), -list-id:* (has none)" autocomplete="off" spellcheck="false">
       <button id="search-all" class="search-all" type="button" hidden></button>
       <button id="adv-search-btn" class="search-adv" type="button" aria-haspopup="dialog" aria-label="Advanced search" title="Advanced search: build a search from several conditions, no search words needed (classic Eudora's Find Messages)"><span data-icon="sliders" aria-hidden="true"></span></button>
@@ -40,11 +42,17 @@
       <button class="tool" data-act="forward" title="Forward"><span data-icon="share"></span><span class="label">Forward</span></button>
       <button class="tool" data-act="send-again" title="Send Again: the message as a new one, ready to send, with the same recipients, subject, text, and attachments"><span data-icon="paper-plane"></span><span class="label">Send Again</span></button>
       <button class="tool" data-act="transfer" title="Transfer To… (Ctrl+Shift+T)"><span data-icon="folder-open"></span><span class="label">Transfer</span></button>
+      <button class="tool" data-act="label-menu" title="Label: give the selected messages a label, or take one off" aria-haspopup="menu"><span data-icon="tag"></span><span class="label">Label</span></button>
+      <button class="tool reader-only" data-act="flag-todo" title="Flag as To Do"><span data-icon="flag"></span><span class="label">Flag</span></button>
+      <button class="tool reader-only" data-act="mark-spam" title="Spam: to Spam, and the sender's mail from now on"><span data-icon="ban"></span><span class="label">Spam</span></button>
       <button class="tool" data-act="delete" title="Delete (Ctrl+D)"><span data-icon="trash-can"></span><span class="label">Delete</span></button>
       <button class="tool" data-act="address-book" title="Address Book (Ctrl+L): your contacts from every account"><span data-icon="address-book"></span><span class="label">Contacts</span></button>
+      <button class="tool" data-act="go-calendar" title="Calendar: your appointments and meetings from every account"><span data-icon="calendar-days"></span><span class="label">Calendar</span></button>
     </div>
     <div class="actions classic-actions" id="classic-actions" role="toolbar" aria-label="Mail commands"></div>
     <div class="tools">
+      <button id="toolbar-arrange" class="tool toolbar-arrange" aria-pressed="false" aria-label="Arrange the toolbar" title="Arrange the toolbar: drag the buttons where you want them"><span data-icon="up-down-left-right"></span></button>
+      <button id="toolbar-reset" class="tool" hidden title="Put this look's toolbar buttons back in their original order">Reset</button>
       <button id="offline-badge" class="tool offline-badge" hidden title="Working offline: click to go online (File ▸ Work Offline)">Offline</button>
       <label class="tool skin-pick" title="Layout and look (the mail, search and rules are the same in every one)">
         <span data-icon="palette"></span>
@@ -56,6 +64,7 @@
           <option value="lookout-new">Lookout style (new)</option>
           <option value="gmail">Gmail-style</option>
           <option value="yahoo">Yahoo-style</option>
+          <option value="mac-mail">Mac Mail-style</option>
         </select>
       </label>
       <button id="preview-toggle" class="tool" aria-pressed="true" aria-label="Reading pane" title="Hide the reading pane"></button>
@@ -66,6 +75,8 @@
 
   <main id="panes">
     <nav id="folders-pane" aria-label="Mailboxes">
+      <!-- Gmail-style's Compose button (the other looks have New on the toolbar) -->
+      <button id="side-compose" class="side-compose" type="button" title="Write a new message"><span data-icon="pen-to-square" aria-hidden="true"></span> Compose</button>
       <div class="pane-title">Mailboxes</div>
       <div id="folders" tabindex="0" aria-label="Mailboxes and folders"></div>
     </nav>
@@ -73,6 +84,7 @@
     <section id="right">
       <div id="list-pane" role="region" aria-label="Messages">
         <div id="list-title"><span id="list-name"></span><span id="list-count"></span><button id="list-subs" class="list-subs" hidden title="Every mailing list, notification and marketing sender you get, how often, and unsubscribing">Manage subscriptions…</button></div>
+        <div id="out-waiting" hidden role="region" aria-label="Waiting to be sent"></div>
         <div id="search-help" hidden role="status" aria-live="polite"></div>
         <div id="list-head"></div>
         <div id="list" tabindex="0" role="listbox" aria-multiselectable="true" aria-label="Messages"><div id="list-space" role="presentation"></div></div>
@@ -100,6 +112,7 @@
             <div id="m-problems" hidden><span data-icon="circle-exclamation"></span><span></span></div>
             <div id="m-attachments"></div>
             <div id="m-invite" class="m-invite" hidden></div>
+            <div id="m-ai" class="m-invite m-ai" hidden></div>
             <div id="m-draft" class="m-invite m-draft" hidden><span>A draft, not sent yet.</span> <button id="m-draft-continue">Continue Writing</button></div>
             <div id="m-fraud" class="m-fraud" hidden><b>Warning: this looks like a fraud.</b> <span></span> Its links and pictures are turned off.</div>
             <div id="m-pictures" hidden>
@@ -108,14 +121,20 @@
               <button id="m-pic-always">Always show from this sender</button>
             </div>
             <div id="m-views" role="tablist">
-              <button data-view="message" class="on">Message</button>
-              <button data-view="text">Text</button>
-              <button data-view="headers">Headers</button>
-              <button data-view="source">Source</button>
+              <button data-view="message" class="on" title="The message as its sender formatted it, pictures and all">Message</button>
+              <button data-view="text" title="Only the words of the message, without its formatting or pictures (what a plain-text mail program shows)">Plain Text</button>
+              <button data-view="headers" title="The lines at the top of the message: who sent it, who it went to, when, and through which servers">Headers</button>
+              <button data-view="source" title="The whole message exactly as it arrived, in its raw internet form">Source</button>
             </div>
           </div>
           <div id="m-find" class="find-bar" hidden><input id="m-find-text" aria-label="Find in this message" type="search" placeholder="Find in this message" spellcheck="false"><span id="m-find-count"></span><button id="m-find-prev" title="Previous (Shift+Enter, Shift+F3)">↑</button><button id="m-find-next" title="Next (Enter, F3)">↓</button><button id="m-find-close" title="Close (Esc)">✕</button></div>
           <div id="m-body"></div>
+          <!-- Gmail-style's Reply / Reply all / Forward under the message -->
+          <div id="m-quick" class="m-quick">
+            <button type="button" data-act="reply"><span data-icon="reply" aria-hidden="true"></span> Reply</button>
+            <button type="button" data-act="reply-all"><span data-icon="reply-all" aria-hidden="true"></span> Reply all</button>
+            <button type="button" data-act="forward"><span data-icon="share" aria-hidden="true"></span> Forward</button>
+          </div>
         </div>
       </article>
     </section>
@@ -126,7 +145,7 @@
         <button id="cal-today" type="button" title="Today (T)">Today</button>
         <button id="cal-prev" type="button" title="Back (←)">‹</button>
         <button id="cal-next" type="button" title="Forward (→)">›</button>
-        <button id="cal-hours" type="button" title="Day and Week: the business day (Settings ▸ Calendar) or all 24 hours (H)"></button>
+        <button id="cal-hours" type="button" title="Day and Week: the business day (Settings ▸ Calendar and To Do ▸ Calendar) or all 24 hours (H)"></button>
         <h2 id="cal-title"></h2>
         <span id="cal-modes" role="group" aria-label="Calendar view"><button type="button" data-mode="day" title="Day (D)">Day</button><button type="button" data-mode="week" title="Week (W)">Week</button><button type="button" data-mode="month" title="Month (M)">Month</button><button type="button" data-mode="agenda" title="Agenda (A)">Agenda</button><button type="button" data-mode="invites" title="Invites: meeting invitations waiting for your answer, with what they clash with (I)">Invites <span id="cal-invites-count" class="cal-count" hidden></span></button><button type="button" data-mode="trips" title="Trips: flights and hotel stays ahead, from your travel mail (R)">Trips <span id="cal-trips-count" class="cal-count" hidden></span></button></span>
       </div>
@@ -187,6 +206,7 @@
     <button data-act="edit-subject">Edit Subject…</button>
     <button data-act="flag-todo">Flag as To Do</button>
     <button data-act="add-trip">Add to Trips</button>
+    <button data-act="label-menu" aria-haspopup="menu">Label ▸</button>
     <hr>
     <button data-act="transfer">Transfer To…</button>
     <button data-act="copy-to">Copy To…</button>
@@ -206,7 +226,7 @@
 
   <dialog id="plugins-box">
     <h2>Plugins</h2>
-    <p class="p-note">Plugins add commands to Eleonora. Each runs sealed off inside Eleonora: it can't reach your files, the network or other programs, only the parts of your mail you allow it, and everything it does is logged (Settings ▸ Programs and plugins).</p>
+    <p class="p-note">Plugins add commands to Eleonora. Each runs sealed off inside Eleonora: it can't reach your files, the network or other programs, only the parts of your mail you allow it, and everything it does is logged (Settings ▸ Privacy and security ▸ Programs and plugins).</p>
     <div id="pl-list"></div>
     <p class="p-note pl-warn">Plugins aren't signed yet: Eleonora can't check who made one. Install only plugins from people you trust.</p>
     <div class="p-buttons"><button id="pl-close">Close</button><button id="pl-install" class="primary">Install a plugin…</button></div>
@@ -238,7 +258,7 @@
     <div class="welcome-keep">
       <b>How much mail to keep on this computer</b>
       <div class="keep-slider"><input type="range" id="welcome-keep" min="0" max="10" step="1" value="10" aria-label="How much mail to keep on this computer"><b id="welcome-keep-label">Everything</b></div>
-      <p class="p-note">On a tablet or a small drive, keep recent mail only: Eleonora then downloads just that period, newest first. Your mail stays on its servers either way, and you can change this at any time (Settings ▸ Library), to any period.</p>
+      <p class="p-note">On a tablet or a small drive, keep recent mail only: Eleonora then downloads just that period, newest first. Your mail stays on its servers either way, and you can change this at any time (Settings ▸ Data Files), to any period.</p>
     </div>
     <p class="p-note" id="welcome-note">You can add more accounts later in Settings ▸ Accounts.</p>
     <div class="p-buttons"><button id="welcome-later">Later</button></div>
@@ -260,8 +280,8 @@
     <div class="as-top">
       <fieldset class="as-match">
         <legend>Find messages that</legend>
-        <label><input type="radio" name="as-match" id="as-all" value="all" checked> Match <u>a</u>ll conditions</label>
-        <label><input type="radio" name="as-match" id="as-any" value="any"> Match an<u>y</u> condition</label>
+        <label><input type="radio" name="as-match" id="as-all" value="all" checked> Match all conditions</label>
+        <label><input type="radio" name="as-match" id="as-any" value="any"> Match any condition</label>
       </fieldset>
       <span class="as-more-fewer">
         <button id="as-more" type="button" title="Add a condition at the end">More</button>
@@ -304,7 +324,7 @@
     <h2 id="ag-title">A program asks to use your mail</h2>
     <p id="ag-who" class="p-note"></p>
     <p id="ag-reason" class="ag-reason"></p>
-    <p class="p-note ag-unsigned">Eleonora can't check who made this program: allow it only if you started it yourself and trust it. You can see everything it does (Settings ▸ Programs and plugins ▸ Log) and take any of this back at any time.</p>
+    <p class="p-note ag-unsigned">Eleonora can't check who made this program: allow it only if you started it yourself and trust it. You can see everything it does (Settings ▸ Privacy and security ▸ Programs and plugins ▸ Log) and take any of this back at any time.</p>
     <h3>Allow it to:</h3>
     <div id="ag-list"></div>
     <p id="ag-warning" class="ag-warning" hidden></p>
@@ -317,7 +337,7 @@
     <pre id="as-body" class="as-body"></pre>
     <div class="p-buttons">
       <button id="as-refuse">Don't send</button>
-      <button id="as-trust" title="Send this, and let this program send without asking from now on (Settings ▸ Programs and plugins takes it back)">Send, and allow all from it</button>
+      <button id="as-trust" title="Send this, and let this program send without asking from now on (Settings ▸ Privacy and security ▸ Programs and plugins takes it back)">Send, and allow all from it</button>
       <button id="as-send" class="primary">Send</button>
     </div>
   </dialog>
@@ -351,12 +371,25 @@
     </div>
     <h3>Which signature each address starts with</h3>
     <div id="sig-defaults"></div>
-    <div class="p-buttons">
+    <div class="p-buttons" id="sig-buttons">
       <button id="sig-cancel">Cancel</button>
-      <button id="sig-save">Keep</button>
+      <button id="sig-save" class="primary">Save</button>
     </div>
   </dialog>
 
+  <dialog id="smtp-box" aria-labelledby="smtp-title">
+    <h2 id="smtp-title">Troubleshoot Sending</h2>
+    <p class="p-note" id="smtp-intro">Eleonora tries the usual ways of reaching and signing in to this account's outgoing server: each port (the saved one, 587, 465, 25, and 2525), then, when a port's usual encryption fails, its other mode (SSL/TLS or STARTTLS), older encryption, and the name the server's certificate is made out to; the user names (the one saved, the incoming one, the full address, and the part before the @), the passwords saved on this computer, the PLAIN and LOGIN sign-ins, then POP-before-SMTP. <b>Nothing is sent</b>: each try stops once the server accepts the sender and the recipient. It stops after a few refused sign-ins so the server doesn't lock you out. <b>What works is saved at once</b> and used from then on; messages waiting in Out go again right away.</p>
+    <label for="smtp-to" id="smtp-to-label">Test recipient (optional)</label>
+    <input id="smtp-to" type="email" autocomplete="off" spellcheck="false" placeholder="an address at another provider, such as yours at Gmail" aria-describedby="smtp-to-tip">
+    <p class="p-note" id="smtp-to-tip">Empty: the account's own address. An address at another provider also shows whether the server passes your mail on.</p>
+    <ol id="smtp-steps" class="smtp-steps" role="log" aria-live="polite" aria-label="What was tried"></ol>
+    <p id="smtp-summary" class="a-result" role="status"></p>
+    <div class="p-buttons">
+      <button id="smtp-close">Close</button>
+      <button id="smtp-go" class="primary">Start</button>
+    </div>
+  </dialog>
   <dialog id="trash-box">
     <h2>Empty Trash</h2>
     <p class="p-note">The messages in each Trash you tick are deleted. In Microsoft 365 mailboxes they're deleted on the server too, as Outlook's Empty Folder does: Exchange keeps them in Recoverable Items for a while (usually 14 to 30 days), where Outlook's "Recover deleted items" finds them. This can't be undone in Eleonora.</p>
@@ -376,21 +409,45 @@
   </dialog>
 
   <dialog id="subs-box">
-    <h2>Subscriptions</h2>
-    <p class="p-note">Every mailing list, notification and marketing sender that wrote in the last 12 months, the busiest first. Only senders that prove who they are: spam and frauds aren't listed (unsubscribing from those only tells them your address is read: mark them Spam).</p>
+    <h2>Mailing Lists and Subscriptions</h2>
+    <div id="subs-busy" class="subs-busy" role="status" aria-live="polite" hidden></div>
+    <p class="subs-intro">Everyone who sends you mail in bulk: mailing lists, newsletters, offers, and automatic notices from the last 12 months. For each one you can:</p>
+    <ul class="subs-what">
+      <li><b>Unsubscribe</b>: ask the sender to stop (for senders you once signed up with).</li>
+      <li><b>Block</b>: never see it again. Its mail goes to Spam from now on, and its mail from the last year moves there now.</li>
+      <li><b>Kind</b>: correct Eleonora's guess. A mailing list is people writing to each other at the list's own address (eudora-dev@…).</li>
+      <li><b>Auto-Sort</b>: a folder of its own, named after the list or sender (you can change it), inside the top folder for its kind (mailing lists in Lists, notifications in Notifications, marketing in Bulk/Marketing, and categories of your own; <b>⚙ Categories…</b> changes them); its mail moved there now and from now on.</li>
+      <li><b>Show</b>: see its mail.</li>
+      <li>The Accounts ticks choose whose mail is counted, shown, and blocked.</li>
+    </ul>
+    <div id="subs-accounts" class="subs-bar subs-accounts" role="group" aria-label="Show and act on these accounts" hidden></div>
     <div class="subs-bar">
       <input id="subs-find" aria-label="Find a sender" type="search" placeholder="Find a sender">
-      <select id="subs-kind" aria-label="Show these kinds">
-        <option value="">Every kind</option>
-        <option value="Mailing list">Mailing lists</option>
-        <option value="Notifications">Notifications</option>
-        <option value="Marketing">Marketing</option>
-      </select>
-      <label><input id="subs-left" type="checkbox"> Show those I left</label>
+      <span class="subs-kinds" role="group" aria-label="Show these kinds">
+        <label><input type="checkbox" class="subs-kind" value="Mailing list" checked> Mailing lists</label>
+        <label><input type="checkbox" class="subs-kind" value="Notifications"> Notifications</label>
+        <label><input type="checkbox" class="subs-kind" value="Marketing"> Marketing</label>
+      </span>
+      <label title="Senders that wrote only once or twice in a year are usually spam"><input id="subs-few" type="checkbox"> Senders with only 1 or 2 messages</label>
+      <label title="Lists and senders one of your rules already files (Auto-Sort, or your own)"><input id="subs-ruled" type="checkbox"> Those already sorted by a rule</label>
+      <label><input id="subs-left" type="checkbox"> Those I left</label>
+      <button id="subs-folders-gear" type="button" class="subs-gear" title="The top folder Auto-Sort files each kind into" aria-label="Auto-Sort's categories and top folders">⚙ Categories…</button>
       <span id="subs-count" class="p-note"></span>
     </div>
     <div id="subs-list"></div>
     <div class="p-buttons"><button id="subs-close" class="primary">Close</button></div>
+  </dialog>
+
+  <dialog id="asf-box" class="small">
+    <h2>Auto-Sort's categories</h2>
+    <p class="p-note">Auto-Sort files each list or sender into a folder of its own inside its category's top folder; the category is its Kind in Mailing Lists and Subscriptions. Add categories of your own (Newsletters, Blogs…): each becomes a Kind you can choose. Use "/" for a folder inside another; leave a folder empty for its usual name. Folders already made stay where they are. The rules Auto-Sort makes are in Mail Filter Rules, named after their category.</p>
+    <label class="f-row">Mailing lists <input id="asf-list" type="text" spellcheck="false"></label>
+    <label class="f-row">Notifications <input id="asf-notifications" type="text" spellcheck="false"></label>
+    <label class="f-row">Marketing <input id="asf-marketing" type="text" spellcheck="false"></label>
+    <h3>Your categories</h3>
+    <div id="asf-own"></div>
+    <button id="asf-add" type="button">+ Add a Category</button>
+    <div class="p-buttons"><button id="asf-cancel" type="button">Cancel</button><button id="asf-save" type="button" class="primary">Save</button></div>
   </dialog>
 
   <dialog id="filters">
@@ -461,6 +518,10 @@
     <div class="sr-switch">
       <label class="f-row"><input id="sr-arrival" type="checkbox"> <b>Sort arriving mail with the spam filter</b></label>
       <span class="p-note">Only mail that arrives from now on; try Special ▸ Sort with the Spam Filter on a folder first to see what it does.</span>
+    </div>
+    <div class="sr-switch">
+      <button id="sr-resort" type="button">Sort Existing Mail Again…</button>
+      <span class="p-note">After changing these rules or the mailing-list folders: puts mail already sorted (Lists, Marketing, Notifications, and the Inboxes if you like) where they now say. You see every move first.</span>
     </div>
     <div class="sr-mailboxes"><span class="sr-sub">The spam filter sorts arriving mail in:</span> <span id="sr-mailboxes"></span></div>
     <div class="sr-mailboxes" title="Mail written in any other language goes to Spam ▸ Other Languages (people you write to are left alone). Choose the languages you read, not where people come from: English written by anyone stays."><span class="sr-sub">Languages you read (mail in others goes to Spam):</span> <span id="sr-languages"></span> <button type="button" id="sr-languages-change">Change…</button></div>
@@ -665,9 +726,9 @@
     <div id="cs-found" hidden>
       <fieldset><legend id="cs-mail-title">Mail</legend>
         <label class="p-row"><input type="checkbox" id="cs-mail"> Mail from these mailboxes</label>
-        <div class="cs-tools"><button id="cs-all" type="button">All</button><button id="cs-none" type="button">None</button><span id="cs-mail-count" class="p-note" role="status" aria-live="polite"></span></div>
+        <div class="cs-tools"><button id="cs-all" type="button">All</button><button id="cs-none" type="button">None</button><button id="cs-open-all" type="button">Open All</button><button id="cs-close-all" type="button">Close All</button><span id="cs-mail-count" class="p-note" role="status" aria-live="polite"></span></div>
         <div id="cs-mailboxes" class="cs-list" role="group" aria-label="Mailboxes to bring in"></div>
-        <label class="p-row">Put it in <select id="cs-mail-into" aria-label="Where the mail goes"><option value="personality">the main personality's account (In becomes its Inbox)</option><option value="own">an account of its own, named as in classic Eudora</option></select></label>
+        <label class="p-row">Put every mailbox in <select id="cs-mail-into" aria-label="Which account gets the mail"><option value="personality">the main personality's account (In becomes its Inbox)</option><option value="own">an account of its own, named as in classic Eudora</option></select></label>
         <label class="p-row"><input type="checkbox" id="cs-marks" checked> Each message's status, priority, and label (from the .toc files)</label>
         <label class="p-row"><input type="checkbox" id="cs-attach" checked> <span id="cs-attach-label">Attachments and pictures in the Attach and Embedded folders</span></label>
       </fieldset>
@@ -691,20 +752,26 @@
       <fieldset><legend>Other settings</legend>
         <label class="p-row"><input type="checkbox" id="cs-sigs" checked> <span id="cs-sigs-label">Signatures</span></label>
         <label class="p-row"><input type="checkbox" id="cs-labels" checked> <span id="cs-labels-label">Label names and colors</span></label>
+        <label class="p-row"><input type="checkbox" id="cs-dictionary" checked> <span id="cs-dictionary-label">Spelling dictionary</span></label>
+        <label class="p-row"><input type="checkbox" id="cs-typos"> <span id="cs-typos-label">Classic's typo list as Always change pairs</span></label>
       </fieldset>
       <fieldset><legend>Work like classic Eudora</legend>
         <label class="p-row"><input type="checkbox" id="cs-like" checked> <b>Make Eleonora look and work like classic Eudora</b></label>
         <label class="p-row cs-sub"><input type="checkbox" id="cs-like-look" checked> The Classic Eudora look: its menus, toolbar, icons, and keyboard shortcuts</label>
+        <label class="p-row cs-sub"><input type="checkbox" id="cs-like-mailboxes" checked> One set of mailboxes for every account, as classic Eudora kept them: In, Out, Junk, Trash, and your own mailboxes once each, with mail waiting to be sent in Out</label>
         <label class="p-row cs-sub"><input type="checkbox" id="cs-like-quote" checked> Replies quoted classic Eudora's way: “&gt;” before each line, your words below</label>
         <label class="p-row cs-sub"><input type="checkbox" id="cs-like-attach" checked> Attachments of new mail saved as files in an Attach folder, as classic Eudora did</label>
         <label class="p-row cs-sub cs-sub2"><input type="checkbox" id="cs-like-embedded" checked> Pictures shown inside messages saved in an Embedded folder of their own, as classic Eudora did (unticked: they go into Attach)</label>
-        <p class="p-note">Each can be changed again later: the look in the look menu, the others in Settings ▸ Mail and Settings ▸ Library.</p>
+        <label class="p-row cs-sub"><input type="checkbox" id="cs-like-pictures" checked> Pictures from the web shown in every message, as classic Eudora showed them (never in a message that looks like fraud)</label>
+        <label class="p-row cs-sub" id="cs-like-own-row" hidden><input type="checkbox" id="cs-like-own" checked> <span>Your own classic Eudora display settings, from its eudora.ini: <span id="cs-like-own-list"></span></span></label>
+        <p class="p-note">Each can be changed again later: the look in the look menu, the others in Settings ▸ Organizing and Settings ▸ Data Files.</p>
       </fieldset>
       <div id="cs-left" class="p-note cs-left" role="note"></div>
     </div>
     <div id="cs-progress" class="bk-progress" hidden><progress id="cs-bar" max="1" value="0" aria-label="Import progress"></progress><div id="cs-line" class="p-note" role="status" aria-live="polite"></div></div>
+    <div id="cs-done" class="cs-done" hidden><h3 id="cs-done-title" tabindex="-1">Done</h3><div id="cs-report" role="status" aria-live="polite"></div><div class="cs-tools"><button id="cs-save-log" type="button">Save the Log…</button><span id="cs-log-note" class="p-note" role="status" aria-live="polite"></span></div></div>
     <div id="cs-note" class="p-note" role="status" aria-live="polite"></div>
-    <div class="p-buttons"><button id="cs-cancel">Close</button><button id="cs-stop" hidden>Stop</button><button id="cs-go" class="primary" disabled>Import</button></div>
+    <div class="p-buttons"><button id="cs-cancel">Close</button><button id="cs-stop" hidden>Cancel Import</button><button id="cs-go" class="primary" disabled>Import</button></div>
   </dialog>
 
   <dialog id="export-classic-box" aria-labelledby="ec-title">
@@ -736,13 +803,32 @@
   </dialog>
 
   <dialog id="optimize-box">
-    <h2>Optimize Library</h2>
+    <h2>Optimize Data Files</h2>
     <p class="p-note">Gives back the disk space of deleted mail (Empty Trash), merges the search index and tidies the database. Every message moved is checked against its checksum first; nothing is lost. Downloading pauses meanwhile. On a big library this takes minutes.</p>
     <label><input type="checkbox" id="op-vacuum"> Also rewrite the database (needs as much free space as the database; slower)</label>
     <div id="op-progress" class="bk-progress" hidden><progress id="op-bar" max="1" value="0"></progress><div id="op-line" class="p-note"></div></div>
     <div class="p-buttons"><button id="op-cancel">Close</button><button id="op-stop" hidden>Stop</button><button id="op-go" class="primary">Optimize</button></div>
   </dialog>
 
+  <dialog id="recompress-box" aria-labelledby="rc-title">
+    <h2 id="rc-title">Rewrite Stored Messages</h2>
+    <p class="p-note" id="rc-what">Measuring the message files…</p>
+    <p class="p-note">Each message is checked against its checksum, written again, and only then is the old copy let go, one message file at a time: every message reads exactly the same afterwards, and stopping (or a crash) never loses anything. Downloading pauses meanwhile; on a big library this takes an hour or more.</p>
+    <div id="rc-progress" class="bk-progress" hidden><progress id="rc-bar" max="1" value="0"></progress><div id="rc-line" class="p-note"></div></div>
+    <div class="p-buttons"><button id="rc-cancel">Close</button><button id="rc-stop" hidden>Stop</button><button id="rc-go" class="primary" disabled>Rewrite Them</button></div>
+  </dialog>
+
+
+  <dialog id="libmove-box" aria-labelledby="lm-title">
+    <h2 id="lm-title">Move the Library</h2>
+    <p class="p-note">Moves everything Eleonora keeps (your mail, its search indexes, settings, and attachments) to another folder, and Eleonora opens it there from then on. On the same drive the folder is simply renamed as Eleonora starts again. On another drive it's copied first, with downloading paused, then every file and the database are checked; only then does Eleonora start again there and delete the old folder. If anything goes wrong, or you press Stop, your library stays where it is, as it is.</p>
+    <div class="a-grid">
+      <label for="lm-dest">Move it to</label><span class="bk-row"><input id="lm-dest" type="text" spellcheck="false" aria-describedby="lm-what"><button type="button" id="lm-browse">Browse…</button><button type="button" id="lm-check">Look</button></span>
+    </div>
+    <p class="p-note" id="lm-what" role="status" aria-live="polite"></p>
+    <div id="lm-progress" class="bk-progress" hidden><progress id="lm-bar" max="1" value="0" aria-labelledby="lm-title"></progress><div id="lm-line" class="p-note" role="status" aria-live="polite"></div></div>
+    <div class="p-buttons"><button id="lm-cancel">Close</button><button id="lm-stop" hidden>Stop</button><button id="lm-go" class="primary" disabled>Move</button></div>
+  </dialog>
 
   <dialog id="restore-box">
     <h2>Restore Eleonora</h2>
@@ -764,11 +850,22 @@
   </dialog>
 
   <dialog id="prefs">
-    <h2>Settings</h2>
-    <nav id="p-nav" aria-label="Settings pages"></nav>
-    <div id="p-pages" role="region">
-    <section data-page="general">
-      <h3>Look</h3>
+    <div id="p-head">
+      <h2>Settings</h2>
+      <div class="p-search"><span data-icon="magnifying-glass" aria-hidden="true"></span><input id="p-search" type="search" placeholder="Search settings (password, spelling, dark…)" aria-label="Search settings" autocomplete="off" spellcheck="false"></div>
+      <label id="p-layout-row" hidden><span id="p-layout-name"></span> <select id="p-layout" aria-label="How Settings is arranged"></select></label>
+    </div>
+    <nav id="p-nav" aria-label="Settings categories"></nav>
+    <div id="p-pages" role="region" aria-live="polite"></div>
+    <div id="p-pool" hidden>
+    <div class="p-src">
+      <h3 data-group="language">Language</h3>
+      <label class="p-row">Show Eleonora in <select id="p-language" aria-label="Language"></select></label>
+      <label class="p-row">Clock <select id="p-clock" aria-label="Clock"><option value="" id="p-clock-auto">As this computer</option><option value="12">12-hour (3:05 PM)</option><option value="24">24-hour (15:05)</option></select></label>
+      <label class="p-row">Date format <select id="p-date-format" aria-label="Date format"><option value="" id="p-date-auto">As this computer</option><option value="dd.MM.yyyy">Day first, with dots (30.11.2026)</option><option value="dd/MM/yyyy">Day first, with slashes (30/11/2026)</option><option value="dd-MM-yyyy">Day first, with dashes (30-11-2026)</option><option value="M/d/yyyy">Month first (11/30/2026)</option><option value="yyyy-MM-dd">Year first, ISO (2026-11-30)</option><option value="MMM d, yyyy">Month's name first (Nov 30, 2026)</option><option value="d MMM yyyy">Day, then month's name (30 Nov 2026)</option></select></label>
+      <p class="p-note" id="p-language-note">Every open window changes at once. Dates and times follow this computer's own settings (its region, date format, and clock) unless you choose here. The manual is in English.</p>
+      <p class="p-row" id="p-language-restart" hidden><button id="p-language-restart-btn" type="button">Restart Eleonora Now</button></p>
+      <h3 data-group="look">Look</h3>
       <select id="p-skin" aria-label="Look">
         <option value="eudora-classic">Classic Eudora</option>
           <option value="eudora">Eleonora</option>
@@ -777,36 +874,42 @@
         <option value="lookout-new">Lookout style (new)</option>
         <option value="gmail">Gmail-style</option>
         <option value="yahoo">Yahoo-style</option>
+        <option value="mac-mail">Mac Mail-style</option>
       </select>
       <p class="p-note">The look only: every account, the search and the rules are the same in every one. <b>Classic Eudora</b> also works like classic Eudora 7.1: its menus, names, shortcuts and icons.</p>
+      <label class="p-row" id="p-wintabs-row" hidden><input type="checkbox" id="p-wintabs" aria-describedby="p-wintabs-note"> Window tabs</label>
+      <p class="p-note" id="p-wintabs-note" hidden>As classic Eudora 7: a double-click or Enter opens a message maximized inside the window, new messages open maximized too, and a row of tabs above the status bar switches between the mailbox and each message open (Ctrl+F6 goes to the next). On at first in Classic Eudora, off in Eleonora; each look keeps its own choice. <a href="#" data-help="reading-pane">More…</a></p>
+      <h3 data-group="classic-keys">Classic Eudora keys</h3>
       <label><input type="checkbox" id="p-ctrl-r-all"> Map Ctrl+R to Reply to All (Ctrl+Shift+R is then Reply), as classic Eudora allowed</label>
       <label><input type="checkbox" id="p-ctrl-j-junk"> Ctrl+J for Junk (Classic Eudora: Filter Messages then has no shortcut)</label>
-    </section>
-    <section data-page="general">
-      <h3>Organize mail by</h3>
+      <label><input type="checkbox" id="p-ctrl1-always"> Ctrl+1 always opens In, even with messages open over the list (unticked: Ctrl+1 first brings back the list and preview of the mailbox you were in, and opens In when pressed again)</label>
+    </div>
+    <div class="p-src">
+      <h3 data-group="organize">Organize mail by</h3>
       <label><input type="radio" name="p-organize" value="folders"> Folders: All Mail, then each account with its folders</label>
       <label><input type="radio" name="p-organize" value="labels"> Labels: All Mail and one list of labels across every account (like Gmail)</label>
-    </section>
-    <section data-page="general">
-      <h3>Other Recent Mail</h3>
+    </div>
+    <div class="p-src">
+      <h3 data-group="recent">Other Recent Mail</h3>
       <p class="p-note">Other Recent Mail, at the top of the mailboxes below the Inbox, lists what the spam filter and your rules sorted out of the Inbox lately (marketing, notifications, mailing lists), never spam, so nothing new goes unseen.</p>
       <label>Show the last <input id="p-recent-hours" type="number" min="1" max="720" step="1" style="width:5em"> hours (Tuesday to Sunday)</label>
       <label>On Mondays, the last <input id="p-recent-monday" type="number" min="1" max="720" step="1" style="width:5em"> hours (to take in the weekend)</label>
-    </section>
-    <section data-page="todo">
-      <h3>To Do</h3>
+    </div>
+    <div class="p-src">
+      <h3 data-group="todo">To Do</h3>
       <p class="p-note">Tasks are kept in Microsoft To Do (your first Microsoft account), so Outlook, the To Do app and Eleonora on your other computers share them. Flag any message as a To Do with Ctrl+Shift+G (or right-click ▸ Flag as To Do).</p>
       <p class="p-note"><b>Twos</b> has no official API: Eleonora uses the one its own apps use, which may change. Find your user id and token in Twos in a browser (its developer tools ▸ Network, in a request's payload).</p>
       <label>Twos user id <input id="p-twos-user" type="text" spellcheck="false" autocomplete="off"></label>
       <label>Twos token <input id="p-twos-token" type="password" spellcheck="false" autocomplete="off" placeholder="(kept in this computer's credential store)"></label>
       <div class="p-buttons"><button id="p-twos-save" type="button">Save</button><button id="p-twos-test" type="button">Test…</button></div>
       <p class="p-note" id="p-twos-state"></p>
-    </section>
-    <section data-page="calendar">
-      <h3>Calendar</h3>
+    </div>
+    <div class="p-src">
+      <h3 data-group="calendar">Calendar</h3>
       <label>Week starts on <select id="p-week-start"><option value="0">Sunday</option><option value="1">Monday</option></select></label>
       <label>Business day from <select id="p-day-from"></select> to <select id="p-day-to"></select></label>
       <p class="p-note">Day and Week show the business day filling the window (Business hours in the calendar's bar); Full day shows all 24 hours. Events outside it are counted at the top or bottom of each day.</p>
+      <h3 data-group="meetings">Online meetings and places</h3>
       <h4>Places for appointments</h4>
       <p class="p-note">A new appointment's Location suggests places as you type: Google Maps' with your own Google Maps key (made in your Google Cloud project: Places API (New); Google bills its owner, with a free monthly allowance), else OpenStreetMap's (no key needed).</p>
       <label>Google Maps key <input id="p-maps-key" type="password" spellcheck="false" autocomplete="off" placeholder="(kept in this computer's credential store)"></label>
@@ -823,13 +926,13 @@
       <label>Client Secret <input id="p-zoom-secret" type="password" spellcheck="false" autocomplete="off" placeholder="(kept in this computer's credential store)"></label>
       <div class="p-buttons"><button id="p-zoom-app-save" type="button">Save app</button><button id="p-zoom-signin" type="button">Sign in to Zoom</button><button id="p-zoom-signout" type="button">Sign out</button></div>
       <p class="p-note" id="p-zoom-state"></p>
-    </section>
-    <section data-page="speed">
-      <h3>Speed</h3>
+    </div>
+    <div class="p-src">
+      <h3 data-group="memory">Memory for speed</h3>
       <p class="p-note">Eleonora can keep more of its database in memory, so counts, sorting and folders come back faster. It takes the memory only while Eleonora is open.</p>
       <label>Memory for speed <select id="p-memory"><option value="normal">Normal</option><option value="more">More</option><option value="most">Most</option></select></label>
       <p class="p-note" id="p-memory-note"></p>
-      <h4>Maintenance</h4>
+      <h3 data-group="maintenance">Maintenance</h3>
       <p class="p-note">Maintenance keeps Eleonora quick: it checks every folder's counts, gives back the space of deleted mail, merges the search index, refreshes the database's statistics and counts Help ▸ Statistics. It runs in the background; the status bar shows each step.</p>
       <label>Run it <select id="p-maint-when"><option value="daily">Every day</option><option value="weekly">Every week</option><option value="off">Only when I ask</option></select></label>
       <label id="p-maint-day-label">on <select id="p-maint-day"><option value="0">Sunday</option><option value="1">Monday</option><option value="2">Tuesday</option><option value="3">Wednesday</option><option value="4">Thursday</option><option value="5">Friday</option><option value="6">Saturday</option></select></label>
@@ -837,9 +940,9 @@
       <label><input type="checkbox" id="p-maint-idle"> Only when I'm not using Eleonora (waits until it hasn't been used for 15 minutes)</label>
       <div class="p-row"><button id="p-maint-now">Run Maintenance Now</button></div>
       <p class="p-note" id="p-maint-last"></p>
-    </section>
-    <section data-page="sync">
-      <h3>Downloading</h3>
+    </div>
+    <div class="p-src">
+      <h3 data-group="download">Downloading new mail</h3>
       <p class="p-note">While Eleonora is open it keeps your mail up to date by itself, in the background: new mail every 5 minutes (and at once with Check Mail), then older mail. Closing Eleonora stops it; it carries on where it was next time. These take effect at once.</p>
       <label><input type="checkbox" id="p-bg-on"> Download mail while Eleonora is open</label>
       <label><input type="checkbox" id="p-bg-archive"> Include the Online Archive (Microsoft 365)</label>
@@ -849,32 +952,71 @@
       </select></label>
       <p class="p-note">Google limits how often one account may be asked, counting every computer together, so with Eleonora open on several computers Gmail can refuse for a while. Not used for 15 minutes, a computer checks Gmail only this often; use Eleonora again and it checks at once. Other accounts keep their own interval. <a href="#" data-help="gmail-limits">More…</a></p>
       <p class="p-note" id="p-bg-state">Checking…</p>
-    </section>
-    <section data-page="updates">
-      <h3>Updates</h3>
+    </div>
+    <div class="p-src">
+      <h3 data-group="updates">Updates</h3>
       <p class="p-note">Eleonora looks on software.planet.net for a newer version, downloads it in the background and checks its signature, then asks before installing it. Looking sends nothing about you: only Eleonora's name and version. Help ▸ Check for Updates looks at any time.</p>
       <label><input type="checkbox" id="p-upd-start"> Check for updates when Eleonora starts</label>
       <label>Check for updates <select id="p-upd-days"><option value="1">every day</option><option value="7">every week</option><option value="14">every 14 days</option><option value="30">every 30 days</option><option value="0">never by itself</option></select></label>
       <div class="p-row"><button id="p-upd-now">Check Now</button></div>
       <p class="p-note" id="p-upd-state"></p>
-    </section>
-    <section data-page="programs">
-      <h3 id="p-api-title">Programs and plugins</h3>
+    </div>
+    <div class="p-src">
+      <h3 data-group="views">Views</h3>
+      <p class="p-note">Views gather mail wherever it's filed: receipts, travel, the grandkids, the community association. Pick them from the gallery, rename them, and change what puts mail in them; or make your own from any search, with a sentence for an AI model to judge by if you like. Nothing changes until you choose Save. <a href="#" data-help="views-choose">More…</a></p>
+      <div id="p-views"></div>
+      <div class="p-buttons"><button id="p-views-add" class="f-small">Add a View…</button> <button id="p-views-save" class="f-small">Save</button></div>
+      <div id="p-views-gallery" class="p-gallery" hidden></div>
+      <p class="p-note" id="p-views-said" role="status" aria-live="polite"></p>
+    </div>
+    <div class="p-src">
+      <h3 data-group="mailboxes-mode">Mailboxes (one set for every account)</h3>
+      <p class="p-note">For one computer that keeps everything: one set of mailboxes for all your accounts, as classic Eudora's Mailboxes window had. Every account's In is one In, a mailbox of the same name in several accounts is one mailbox, and your filters file every account's mail into them. Mail filed into a mailbox is kept on this computer; for each account below, choose whether its server keeps its copy. Turn it off to see each account's mailboxes under it again: nothing is lost either way. <a href="#" data-help="mailboxes-mode">More…</a></p>
+      <label><input type="checkbox" id="p-mbx-on"> Keep one set of mailboxes for every account</label>
+      <div id="p-mbx-accounts"></div>
+    </div>
+    <div class="p-src">
+      <h3 id="p-ai-title" data-group="ai-models">AI models</h3>
+      <p class="p-note">Draft with AI, in the message window, writes a start of a reply with a model you choose: any OpenAI-compatible service (OpenAI, xAI's Grok, Meta's Llama API, Google Gemini, Mistral, Groq, OpenRouter), one on this computer (Ollama, LM Studio), or Anthropic's Claude. The first in the list is the one used. A model on another company's computers asks you once before any of your mail is sent to it; every request is in the log, and everything a model writes carries the AI mark, which only you see (search <code>ai:yes</code>). Keys stay in this computer's credential store. <a href="#" data-help="ai-keys">How do I set this up?</a></p>
+      <div id="p-ai-list"></div>
+      <div class="p-ai-add">
+        <label>Start from <select id="p-ai-preset"></select></label>
+        <label>Name <input id="p-ai-name" type="text" spellcheck="false"></label>
+        <label>Kind <select id="p-ai-kind"><option value="openai">OpenAI-compatible</option><option value="anthropic">Anthropic</option></select></label>
+        <label>Address <input id="p-ai-url" type="text" spellcheck="false" placeholder="https://…/v1"></label>
+        <label>Model <input id="p-ai-model" type="text" spellcheck="false"></label>
+        <label>Key <input id="p-ai-key" type="password" autocomplete="off" placeholder="(none for a model on this computer)"></label>
+        <div class="p-buttons"><button id="p-ai-save" class="f-small">Add Model</button> <button id="p-ai-cancel" class="f-small" hidden>Cancel</button></div>
+        <p class="p-note" id="p-ai-said" role="status" aria-live="polite"></p>
+      </div>
+      <h3 data-group="ai-agents">AI agents (the Eleonora connector)</h3>
+      <p class="p-note">AI apps that use tools through MCP (the Model Context Protocol: Claude, OpenAI's agent tools, LM Studio, and others) can work with your mail through Eleonora's connector: search and read it, see how you answered someone before, write replies as drafts, label and flag messages, and keep your To Do tasks. It never sends mail: what an agent writes waits in File ▸ Drafts under Replies to review, with the AI mark. The first time an agent connects, Eleonora asks you what it may do; it's then listed under Programs that use Eleonora, where you can revoke it. To connect one, add this to the app's MCP settings:</p>
+      <pre id="p-ai-connector" class="p-code"></pre>
+      <div class="p-buttons"><button id="p-ai-copy" class="f-small">Copy</button></div>
+    </div>
+    <div class="p-src">
+      <h3 id="p-api-title" data-group="api">Programs that use Eleonora</h3>
       <p class="p-note">Other programs and plugins can use your mail only as far as you allow them, one permission at a time, on this computer only. Everything they do is logged here.</p>
       <label><input type="checkbox" id="p-api-on"> Let programs ask to use Eleonora while it's open</label>
       <label><input type="checkbox" id="p-api-closed"> Also while Eleonora's window is closed (eudora-cli api serve)</label>
       <p class="p-note" id="p-api-state"></p>
       <div id="p-api-clients"></div>
       <div class="p-buttons"><button id="p-api-log" class="f-small">Show the log…</button></div>
-    </section>
-    <section data-page="mail">
-      <h3 id="p-labels-title">Labels</h3>
+    </div>
+    <div class="p-src">
+      <h3 id="p-labels-title" data-group="labels">Labels</h3>
       <p class="p-note">Labels mark messages by color (Message ▸ Change Label). In Microsoft 365 mailboxes they're Outlook's categories, with the same names, so Outlook and your phone show them too. The list travels to your other computers.</p>
+      <label class="p-row">Color each message's row with its label <select id="p-label-rows">
+        <option value="look">In the Classic Eudora look, as classic Eudora did</option>
+        <option value="on">In every look</option>
+        <option value="off">Never (labels show as colored tags)</option>
+      </select></label>
+      <p class="p-note">A message with several labels takes the color of the first one in this list. <b>Reverse</b> writes the row's words in the label's color on white (black in dark mode, or whichever the color stands out on), so a reversed label looks different from a tinted one of the same color. Add as many labels as you like; the first twelve have keys in the message list: 1 to 9, 0, -, and = (+).</p>
       <div id="p-labels"></div>
-      <div class="p-buttons"><button id="p-label-add" class="f-small">Add a label</button> <button id="p-labels-save" class="f-small">Keep these labels</button></div>
-    </section>
-    <section data-page="general">
-      <h3>New mail sound</h3>
+      <div class="p-buttons"><button id="p-label-add" class="f-small">Add a label</button></div>
+    </div>
+    <div class="p-src">
+      <h3 data-group="sound">New mail sound</h3>
       <p class="p-note">A sound when new mail arrives in an Inbox, as classic Eudora played (this computer only).</p>
       <label>Sound <select id="p-sound">
         <option value="look">Follow the look (Eleonora's own sound in the Eleonora looks)</option>
@@ -888,9 +1030,9 @@
         <option value="none">No sound</option>
       </select></label>
       <div class="p-buttons"><button id="p-sound-try" class="f-small">Play it</button> <span id="p-sound-file" class="p-note"></span></div>
-    </section>
-    <section data-page="general">
-      <h3>Text size and buttons</h3>
+    </div>
+    <div class="p-src">
+      <h3 data-group="text-size">Text size and buttons</h3>
       <p class="p-note">Everything in every Eleonora window, lists and messages too (this computer only). <kbd>Ctrl</kbd>+<kbd>+</kbd> and <kbd>Ctrl</kbd>+<kbd>−</kbd> change it anywhere, <kbd>Ctrl</kbd>+<kbd>0</kbd> goes back to the usual size.</p>
       <label>Text size <select id="p-text-size">
         <option value="0.8">Small (80%)</option>
@@ -906,9 +1048,9 @@
       </select></label>
       <label><input type="checkbox" id="p-big-buttons"> Large toolbar buttons, with their names</label>
       <label><input type="checkbox" id="p-roomy"> Roomier rows in the Eleonora look (24 pixels: easier to click and touch)</label>
-    </section>
-    <section data-page="general">
-      <h3>Speech</h3>
+    </div>
+    <div class="p-src">
+      <h3 data-group="speech">Read aloud and voices</h3>
       <p class="p-note">How Eleonora speaks, for Read Aloud (Message ▸ Read Aloud, Ctrl+Alt+Space) and spoken alerts (this computer only). Your screen reader keeps its own voice.</p>
       <label>Speak with <select id="p-speech-engine">
         <option value="library">Eleonora's speech library (the same on every computer)</option>
@@ -936,40 +1078,57 @@
       <h4 class="p-sub">Natural voices</h4>
       <p class="p-note">Much more natural speech (the Kokoro voices), made on this computer: nothing you read is sent anywhere. A download of its own (about 360 MB), so Eleonora itself stays small.</p>
       <div class="p-buttons"><button id="p-voices-get" class="f-small">Download Natural Voices…</button> <button id="p-voices-stop" class="f-small" hidden>Stop the Download</button> <button id="p-voices-remove" class="f-small" hidden>Remove Natural Voices…</button> <span id="p-voices-size" class="p-note" role="status"></span></div>
-    </section>
-    <section data-page="general">
-      <h3>Address completion</h3>
+    </div>
+    <div class="p-src">
+      <h3 data-group="completion">Address completion</h3>
       <p class="p-note">As you type in To, Cc or Bcc, Eleonora suggests people from your mail, by any part of their name or address. Everyone you send a message to is added the moment it's sent. An address typed on its own gets the person's full name.</p>
       <label><input type="checkbox" id="p-comp-sent"> People you've written to (replies included)</label>
       <label><input type="checkbox" id="p-comp-received"> People who've written to you, even if you never replied</label>
       <label>Add people from mail of the last <select id="p-comp-days"><option value="183">6 months</option><option value="365">year</option><option value="730">2 years</option><option value="1826">5 years</option><option value="3652">10 years</option><option value="0">all my mail</option></select></label>
       <div class="p-find"><button id="p-comp-edit">Edit the List…</button><span class="p-note">See, rename, add, or take out the people suggested, and allow back addresses you took out with ×.</span></div>
-    </section>
-    <section data-page="mail">
-      <h3 id="p-quoting-title">Replies</h3>
+    </div>
+    <div class="p-src">
+      <h3 id="p-quoting-title" data-group="replies">Replies and quoting</h3>
       <div role="radiogroup" aria-labelledby="p-quoting-title">
         <label><input type="radio" name="p-quoting" value="modern"> Write above the original, which is quoted below with a line down its side</label>
         <label><input type="radio" name="p-quoting" value="classic"> Classic Eudora: plain text, a “&gt;” before each line of the original, and you write below it</label>
       </div>
       <p class="p-note">Hold <kbd>Shift</kbd> or <kbd>Ctrl</kbd> while clicking Reply or Reply to All to reply the other way, just that once.</p>
-      <h3>Subjects</h3>
+      <h3 data-group="compose-font">Font for new messages</h3>
+      <div class="p-font-row">
+        <label>Font <select id="p-cfont-family"></select></label>
+        <label>Size <select id="p-cfont-size"></select></label>
+        <label>Color <input type="color" id="p-cfont-color" value="#000000"></label>
+        <label class="p-row"><input type="checkbox" id="p-cfont-color-on"> Use this color</label>
+      </div>
+      <p class="p-note" id="p-cfont-note">What new messages, replies, and forwards start in when you write in HTML (the message window's font, size, and color buttons change any part of the text). Fonts aren't sent with a message: the person reading it sees the font only if their computer has it, else the next one in its family (Calibri falls back to Arial, then any plain font), so only fonts nearly every computer and phone has are offered. Plain-text messages have no font. <a href="#" data-help="fonts">More…</a></p>
+      <h3 data-group="subjects">Subjects</h3>
       <label class="p-row"><input type="checkbox" id="p-edit-subjects" aria-describedby="p-edit-subjects-note"> Let me edit the subjects of messages</label>
       <p class="p-note" id="p-edit-subjects-note">As classic Eudora allowed: give a message a subject that says what it's really about, so it's easier to find. Click the subject above a message (or Message ▸ Edit Subject…) to change it; empty gives it back the subject it came with. Only Eleonora changes it: the list, search, and rules use the new subject, while the message itself, its copy on the mail server, and anything you forward or export keep the original. This computer only. <a href="#" data-help="edit-subject">More…</a></p>
-      <h3>Spelling</h3>
+      <h3 data-group="spelling">Spelling</h3>
       <label class="p-row">Check spelling in <select id="p-spell-language" aria-describedby="p-spell-language-note"></select></label>
       <p class="p-note" id="p-spell-language-note">Your computer's spell checker, in its own language unless you choose another one it has installed (the Check Spelling window has the same choice). This computer only. <a href="#" data-help="spelling">More…</a></p>
-    </section>
-    <section data-page="mail">
-      <h3>Pictures from the web</h3>
+      <label class="p-row"><input type="checkbox" id="p-spell-underline" aria-describedby="p-spell-underline-note"> Underline misspelled words as you type</label>
+      <p class="p-note" id="p-spell-underline-note">The red wavy line under words the spell checker doesn't know. Off, nothing is marked while you write; <span class="ui">Edit ▸ Check Spelling</span> still checks a message when you ask. This computer only.</p>
+      <label class="p-row"><input type="checkbox" id="p-autocorrect" aria-describedby="p-autocorrect-note"> Fix spelling as you type</label>
+      <p class="p-note" id="p-autocorrect-note">A word on your Always change list (“teh” → “the”) is changed as you type the space or mark after it; <kbd>Ctrl</kbd>+<kbd>Z</kbd> takes it back. On at first, except in the Classic Eudora look, where classic's way is Check Spelling only.</p>
+      <div class="p-row"><button type="button" id="p-spell-words">Your Dictionary…</button> <span class="p-note" id="p-spell-words-note">Words you've added, always ignore, or always change, to see, change, or remove.</span></div>
+    </div>
+    <div class="p-src">
+      <h3 data-group="pictures">Pictures from the web</h3>
       <p class="p-note">Pictures in a message that load from the web can tell the sender you opened it. Eleonora fetches them itself; the message never goes online.</p>
       <p class="p-note">Eleonora always asks first (“Show pictures” in the message). Senders you trust can be marked with “Always show from …”: only their pictures load by themselves. A fraud's pictures never load.</p>
       <label><input type="radio" name="p-pic-keep" value="fetch"> Fetch them every time</label>
       <label><input type="radio" name="p-pic-keep" value="store"> Keep them on this computer (they still show offline, or after the sender deletes them)</label>
       <label><input type="checkbox" id="p-pic-book"> Also show pictures from people in my Address Book</label>
+      <label><input type="checkbox" id="p-pic-all"> Show pictures from the web in every message, as classic Eudora did (senders can then tell you opened their message; never in a message that looks like fraud)</label>
       <div class="p-buttons"><button id="p-pic-senders-open">Senders whose pictures always show…</button> <span id="p-pic-count" class="p-note"></span></div>
-    </section>
-    <section data-page="web">
-      <h3>Web access (phones)</h3>
+      <h3 data-group="classic-text">Classic Eudora's accented letters</h3>
+      <label class="p-row"><input type="checkbox" id="p-repair-utf8" aria-describedby="p-repair-utf8-note"> Put right accented letters classic Eudora stored wrongly</label>
+      <p class="p-note" id="p-repair-utf8-note">Eudora 7.1 kept many messages written in UTF-8 as if they were Windows-1252, so “café” shows as “cafÃ©” and “it’s” as “itâ€™s”. On, Eleonora shows such mail from classic Eudora as it was written; only how it's shown changes, never the stored message. On at first. <a href="#" data-help="classic-utf8">More…</a></p>
+    </div>
+    <div class="p-src">
+      <h3 data-group="web">Web access (phones)</h3>
       <p class="p-note" id="p-firewall-about">Eleonora on the web (eudora-web) answers phones and computers on this network. Windows Firewall blocks them until you allow its port here: only on Private networks, and only for devices on this local network. Windows asks for permission.</p>
       <div class="p-find">
         <label>Port <input id="p-web-port" type="number" min="1" max="65535" value="443" class="a-port"></label>
@@ -977,9 +1136,9 @@
         <button id="p-firewall-remove" hidden>Remove</button>
       </div>
       <p class="p-note" id="p-firewall-status">Checking the firewall…</p>
-    </section>
-    <section data-page="sync">
-      <h3>Sync between your computers</h3>
+    </div>
+    <div class="p-src">
+      <h3 data-group="sync">Sync between your computers</h3>
       <p class="p-note" id="p-sync-state">Checking…</p>
       <div id="p-sync-start">
         <div class="p-find">
@@ -1002,9 +1161,9 @@
         <div class="sr-mailboxes"><span class="sr-sub">Also keep a copy of the settings in:</span> <span id="p-sync-carriers"></span></div>
         <p class="p-note">How mail is filed travels in each account's own mailbox, to the computers that have that account.</p>
       </div>
-    </section>
-    <section data-page="accounts">
-      <h3 id="p-accounts-title">Accounts</h3>
+    </div>
+    <div class="p-src">
+      <h3 id="p-accounts-title" data-group="accounts">Mail accounts</h3>
       <div class="p-find">
         <button id="p-add-microsoft">Add a Microsoft account…</button>
         <span class="p-note">Microsoft 365 (work or school) or Outlook.com / Hotmail: you sign in with Microsoft in your browser. Add as many as you have; each one's mail comes in with the download.</span>
@@ -1032,7 +1191,7 @@
         <button id="p-ms-signin">Sign in to Microsoft 365 again…</button>
         <span class="p-note" id="p-ms-note">Checking what Eleonora may do on the server…</span>
       </div>
-      <h3 id="p-shared-title">Shared mailboxes</h3>
+      <h3 id="p-shared-title" data-group="shared">Shared mailboxes</h3>
       <p class="p-note">Microsoft 365: every mailbox in your organization you can open (shared mailboxes, and others' you were given access to). Tick the ones you want in Eleonora; untick one to take it out (its mail stays on Microsoft's server). <b>Active</b> ones download in the background with your own mail; the others are brought up to date when you open one of their folders and click Check Mail. Eleonora looks again once a day and asks before adding a mailbox you've newly been given.</p>
       <div class="p-find">
         <button id="p-shared-check">Check Now</button>
@@ -1040,36 +1199,58 @@
         <span class="p-note" id="p-shared-note"></span>
       </div>
       <div id="p-shared-list" role="list" aria-labelledby="p-shared-title"></div>
-    </section>
-    <section data-page="mail">
-      <h3>Signatures, rules, and the spam filter</h3>
-      <p class="p-note">Each of these opens its own editor.</p>
-      <div class="p-find"><button type="button" data-open="signatures">Signatures…</button><span class="p-note">Several named signatures; each From address has its own.</span></div>
-      <div class="p-find"><button type="button" data-open="filters">Rules (filters)…</button><span class="p-note">Move, label, forward, or answer mail as it arrives, or on a mailbox when you ask.</span></div>
-      <div class="p-find"><button type="button" data-open="spam-rules">Spam filter (Mail Filter Rules)…</button><span class="p-note">Which mailboxes it sorts, every rule it uses, your blocked and safe senders, languages you read.</span></div>
-      <div class="p-find"><button type="button" data-open="subscriptions">Subscriptions…</button><span class="p-note">Every mailing list and newsletter you get, with Unsubscribe.</span></div>
-      <div class="p-find"><button type="button" data-open="columns">Columns…</button><span class="p-note">What the message list shows (right-click its headings too).</span></div>
-    </section>
-    <section data-page="programs">
-      <h3>Plugins</h3>
+    </div>
+    <div class="p-src">
+      <h3 data-group="signatures">Signatures</h3>
+      <p class="p-note">Several named signatures, in formatted text. Each address you write from has its own, and one is used for any other; the message window starts with it and swaps it when you change From.</p>
+      <p class="p-sum" id="p-sum-signatures"></p>
+      <div class="p-find"><button type="button" data-open="signatures">Edit Signatures…</button></div>
+      <h3 data-group="rules">Rules</h3>
+      <p class="p-note">Rules (classic Eudora's filters) move, copy, label, forward, or answer mail as it arrives, as you send it, or on a mailbox when you ask.</p>
+      <p class="p-sum" id="p-sum-rules"></p>
+      <div class="p-find"><button type="button" data-open="filters">Edit Rules…</button></div>
+      <h3 data-group="spam">Spam filter</h3>
+      <p class="p-note">The spam filter sorts arriving mail into Spam, Bulk, Notifications, and Lists, in the mailboxes you choose. Its window shows every rule it uses and lets you switch any off, your blocked and safe senders, the languages you read, and what it has learned.</p>
+      <p class="p-sum" id="p-sum-spam"></p>
+      <div class="p-find"><button type="button" data-open="spam-rules">Open the Spam Filter…</button></div>
+      <h3 data-group="diagnostics">Diagnostics</h3>
+      <label class="p-row"><input type="checkbox" id="p-edge-keys" aria-describedby="p-edge-keys-note"> Edge's own shortcuts in Eleonora's windows (for troubleshooting)</label>
+      <p class="p-note" id="p-edge-keys-note">Eleonora's windows are drawn by Microsoft Edge WebView2, which has shortcuts of its own: <kbd>Shift</kbd>+<kbd>Esc</kbd> its task manager, <kbd>F12</kbd> its developer tools, <kbd>F5</kbd> to reload a window. They're off, so they can't pop up or blank a window by accident; Eleonora's own keys work either way. Turn them on only when asked to while troubleshooting. This computer only; Windows only.</p>
+      <h3 data-group="subscriptions">Mailing lists and subscriptions</h3>
+      <p class="p-note">A folder for each mailing list, and every mailing list, newsletter, and notification you get, how often, and Unsubscribe for each.</p>
+      <div class="p-find"><button type="button" data-open="subscriptions">Show Mailing Lists and Subscriptions…</button></div>
+      <h3 data-group="columns">Message list columns</h3>
+      <p class="p-note">What the message list shows, in which order (right-click the list's headings to change them there too).</p>
+      <div class="p-find"><button type="button" data-open="columns">Choose Columns…</button></div>
+    </div>
+    <div class="p-src">
+      <h3 data-group="plugins">Plugins</h3>
       <div class="p-find"><button type="button" data-open="plugins">Plugins…</button><span class="p-note">Install, switch on or off, or remove plugins; each asks for the permissions it needs.</span></div>
-    </section>
-    <section data-page="library">
-      <h3>Your library</h3>
+    </div>
+    <div class="p-src">
+      <h3 id="p-libdir-h" data-group="library-folder">Where your library is</h3>
+      <p class="p-note">Your mail, its search indexes, settings, and attachments are kept in one folder on this computer: <span id="p-libdir-path" class="ui"></span>. It can be anywhere outside Dropbox, OneDrive, and other sync folders: another drive with more room, say. <a href="#" data-help="move-library">More…</a></p>
+      <div class="p-find"><button type="button" id="p-libdir-move">Move the Library…</button><span class="p-note">Moves it to a folder you choose, then starts Eleonora again there.</span></div>
+      <h3 data-group="backup">Back up and restore</h3>
       <p class="p-note">Everything Eleonora keeps on this computer: your mail, its search indexes, settings, and attachments.</p>
       <div class="p-find"><button type="button" data-open="backup">Back Up Eleonora…</button><span class="p-note">Everything in one file (or parts), with a password if you like: to move to a new computer or keep safe.</span></div>
       <div class="p-find"><button type="button" data-open="restore">Restore Eleonora…</button><span class="p-note">From a backup made on any computer.</span></div>
+      <h3 data-group="import-export">Import and export</h3>
       <div class="p-find"><button type="button" data-open="import">Import…</button><span class="p-note">Classic Eudora folders, mbox and .mbx files, .eml files.</span></div>
       <div class="p-find"><button type="button" data-open="old-attachments">Find Old Attachments…</button><span class="p-note">Classic Eudora's attachment files, from old backup drives.</span></div>
       <div class="p-find"><button type="button" data-open="export-classic">Export to Classic Eudora…</button><span class="p-note">A copy of your mail, rules, and address book that classic Eudora 7 opens.</span></div>
-      <h3 id="p-classic-h">Keep a classic Eudora copy current</h3>
+      <h3 id="p-classic-h" data-group="classic-copy">Keep a classic Eudora copy current</h3>
       <p class="p-note">For going back to classic Eudora 7, or using both: Eleonora keeps a classic Eudora folder up to date as mail arrives, moves, and is deleted, and writes your rules there again when they change. <b>It works one way only: changes made in classic Eudora don't come back to Eleonora.</b> A mailbox classic Eudora changed is kept beside, under a name of its own, so nothing is lost. Nothing is written while classic Eudora has the folder open. Off unless you turn it on. <a href="#" data-help="classic-copy">More…</a></p>
       <label class="p-row"><input type="checkbox" id="p-classic-on" aria-describedby="p-classic-state"> Keep a classic Eudora copy current in this folder:</label>
       <span class="bk-row"><input id="p-classic-folder" type="text" spellcheck="false" aria-label="Folder for the classic Eudora copy"><button type="button" data-browse="p-classic-folder" data-what="folder" aria-label="Browse for the classic Eudora copy's folder">Browse…</button></span>
       <p class="p-note" id="p-classic-state" role="status" aria-live="polite"></p>
+      <h3 data-group="originals">Original copies</h3>
       <label class="p-row"><input type="checkbox" id="p-keep-originals"> Keep original messages exactly, for archive and legal purposes (takes more space)</label>
       <p class="p-note">Microsoft gives Online Archive mail to Eleonora in its own format, which Eleonora turns into ordinary messages. With this on, Eleonora also keeps Microsoft's copy of each item, byte for byte, beside the message (about two-thirds of the message's size again). Off: only the messages are kept, and maintenance removes the copies kept so far. Your mail, its attachments, and the archive on Microsoft's server aren't touched. <a href="#" data-help="keep-originals">More…</a></p>
-      <h3 id="p-files-h">Attachments as files</h3>
+      <label class="p-row"><input type="checkbox" id="p-compress" aria-describedby="p-compress-note"> Compress messages to save space</label>
+      <p class="p-note" id="p-compress-note">On at first: messages take a little over half the room. Off: new messages are stored as they arrived, uncompressed, so their text can be read in Eleonora's message files with any tool, at nearly twice the space. Mail already stored stays as it is until you rewrite it. Every message is kept byte for byte either way. <a href="#" data-help="compression">More…</a></p>
+      <div class="p-row"><button type="button" id="p-recompress">Rewrite Stored Messages…</button> <span class="p-note">Brings the mail already stored to this choice too: uncompressed (needs about as much room again) or compressed again.</span></div>
+      <h3 id="p-files-h" data-group="attachment-files">Attachments as files</h3>
       <p class="p-note">Eleonora keeps attachments inside its own message files at first. With this on, each attachment is also a file of its own in the <b>Attachments</b> folder of your library (<span class="ui">Attachments ▸ year ▸ month</span>, by the message's date), once however many messages carry it, read only, and taken out of the message files. Messages still read, search, forward, and export exactly as they came. <a href="#" data-help="attachment-files">More…</a></p>
       <label class="p-row"><input type="checkbox" id="p-files-on" aria-describedby="p-files-state"> Keep attachments as files in the Attachments folder</label>
       <div class="p-row" id="p-files-options">
@@ -1094,7 +1275,7 @@
       </div>
       <progress id="p-files-progress" max="1" value="0" hidden aria-labelledby="p-files-h"></progress>
       <p class="p-note" id="p-files-state" role="status" aria-live="polite"></p>
-      <h3 id="p-keep-h">Mail kept on this computer</h3>
+      <h3 id="p-keep-h" data-group="keep-period">Mail kept on this computer</h3>
       <p class="p-note">For a tablet or a laptop with a small drive: keep only recent mail here, and Eleonora downloads only that period. <a href="#" data-help="keep-period">More…</a></p>
       <p class="keep-now" id="p-keep-now"></p>
       <div class="keep-slider"><input type="range" id="p-keep-range" min="0" max="10" step="1" aria-labelledby="p-keep-h"><b id="p-keep-label"></b></div>
@@ -1107,9 +1288,11 @@
         <b>Never removed:</b> mail that exists only on this computer: <b>POP3 mail</b> (a POP3 server keeps mail only until it's collected, so the copy here is often the only one), imported files, and classic Eudora mailboxes; flagged messages; and messages with a change still waiting for their server. Backups you've made aren't touched.
       </div>
       <div class="p-find"><button type="button" id="p-keep-apply">Keep Only This Period…</button><button type="button" id="p-keep-all">Keep Everything</button></div>
-      <div class="p-find"><button type="button" data-open="optimize">Optimize Library…</button><span class="p-note">Gives back the space of deleted mail.</span></div>
+      <h3 data-group="optimize">Space from deleted mail</h3>
+      <div class="p-find"><button type="button" data-open="optimize">Optimize Data Files…</button><span class="p-note">Gives back the space deleted mail took up. Maintenance does this by itself; this does it now.</span></div>
+      <h3 data-group="signins">Saved passwords and sign-ins</h3>
       <div class="p-find"><button type="button" data-open="forget-sign-ins">Forget Sign-ins…</button><span class="p-note">Removes saved passwords and sign-ins from this computer.</span></div>
-    </section>
+    </div>
     </div>
     <div class="p-buttons"><button id="p-cancel">Cancel</button><button id="p-save" class="primary">Save</button></div>
   </dialog>
@@ -1152,6 +1335,7 @@
       <span class="a-pop"></span><label class="a-pop" title="Eleonora never deletes this account's mail from the server: it keeps its own copy, and the server keeps the original."><input type="checkbox" id="a-pop-never"> Never delete from the server</label>
       <label for="a-pop-mb" class="a-pop">Skip big messages</label><span class="a-pop" title="Messages bigger than this stay on the server, not downloaded; the download says how many. Empty = any size."><input id="a-pop-mb" type="number" min="1" max="10000" class="a-port" placeholder="any size"> MB and over stay on the server</span>
       <span id="a-writes-gap"></span><label id="a-writes-row" title="Moves, read and replied marks, flags, labels (as IMAP keywords), deleting from the Trash and new folders are made on the server too, so other mail programs and your phone see them. Off: this account's mail is kept on this computer only, apart from the server's (the same switch as Settings ▸ Accounts ▸ Changes on the server, which also has calendar and contacts)."><input type="checkbox" id="a-writes" checked> Make Eleonora's changes on the server too</label>
+       <label for="a-folders" class="a-imap">Download</label><span class="a-imap"><select id="a-folders" aria-describedby="a-folders-tip"><option value="">Every folder on the server</option><option value="no-junk">Every folder except Trash, Spam, and Junk</option><option value="inbox-sent">The Inbox and Sent only</option><option value="inbox">The Inbox only</option></select> <span id="a-folders-tip" class="p-note">Mail already here from a folder you leave out stays until you delete it.</span></span>
       <span class="a-section">Outgoing mail (SMTP)</span><span class="p-note">Leave the server empty if you won't send from this account.</span>
       <label for="a-smtp-server">SMTP server</label><input id="a-smtp-server" autocomplete="off" spellcheck="false" placeholder="smtp.example.com">
       <label for="a-smtp-security">Security</label>
@@ -1164,7 +1348,7 @@
     </div>
     <p class="p-note" id="a-hint">The password is kept in this computer's password store, never in the mail library.</p>
     <p class="a-result" id="a-result"></p>
-    <div class="p-buttons"><button id="a-test">Test</button><button id="a-cancel">Cancel</button><button id="a-save" class="primary">Save</button></div>
+    <div class="p-buttons"><button id="a-incoming-trouble" title="Tries the usual ways of reaching and signing in to the incoming server (ports, encryption, user names) with the saved passwords and says which works. Nothing on the server is changed.">Troubleshoot Receiving…</button><button id="a-smtp-trouble" title="Tries the usual ways of signing in to the outgoing server (ports, user names, sign-in methods, POP-before-SMTP) with the saved passwords and says which works. Nothing is sent.">Troubleshoot Sending…</button><button id="a-test">Test</button><button id="a-cancel">Cancel</button><button id="a-save" class="primary">Save</button></div>
   </dialog>
 
   <div id="dock"></div>
@@ -1192,6 +1376,8 @@
     </div>
   </section>
 
+  <!-- Classic Eudora's window tabs (its MDI task bar): the mailbox and each message open inside -->
+  <div id="win-tabs" class="win-tabs" role="tablist" aria-label="Open windows" hidden></div>
   <footer id="status" aria-label="Status"><span id="status-left"></span><button id="bg-work" class="bg-work" type="button" hidden title="What Eleonora is doing: click for every process (Tools ▸ Activity)"><span id="download" hidden><span class="dl-dot"></span><span class="dl-text"></span></span><span id="bg-text"></span></button><button id="job-stop" class="job-stop" type="button" hidden title="Stop the spam filter: nothing has moved yet">Stop</button><button id="pause-dl" class="dl-btn" type="button"></button><button id="stop-dl" class="dl-btn" type="button"></button><span id="status-right"></span></footer>
   <!-- New appointment (calendar.js): place suggestions, an online meeting, people -->
   <dialog id="appt" class="appt">
@@ -1228,7 +1414,9 @@
   <script src="ask.js"></script>
   <script src="find.js"></script>
   <script src="msgframe.js"></script>
+  <script src="fonts.js"></script>
   <script src="app.js"></script>
+  <script src="settings.js"></script>
   <script src="advsearch.js"></script>
   <script src="calendar.js"></script>
   <script src="todo.js"></script>

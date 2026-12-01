@@ -205,7 +205,8 @@ fn parse_inner(raw: &[u8], hash: [u8; 32], hints: DateHints, now: i64) -> Option
     let mut out = empty(raw, hash);
     let fixed = fix_header_block(raw);
     if matches!(fixed, Cow::Owned(_)) {
-        out.note("header-8bit", "header text with no charset read as Windows-1252");
+        // (headers are 7-bit ASCII by RFC 5322, other characters encoded by RFC 2047)
+        out.note("header-8bit", "the headers hold unencoded 8-bit characters, which RFC 5322 doesn't allow (headers are 7-bit ASCII, other characters encoded as RFC 2047 says); they were read as Windows-1252, what the sending program most likely meant");
     }
     let message = MessageParser::default().parse(fixed.as_ref())?;
     if message.parts.is_empty() {
@@ -339,6 +340,8 @@ fn display_bodies(raw: &[u8]) -> Option<(Option<String>, String, Vec<String>)> {
 /// each once. For reading facts out of a message (amounts), where the HTML part often holds
 /// what the plain one leaves out. Never fails: an unreadable message gives "".
 pub fn all_text(raw: &[u8]) -> String {
+    let fixed = fix_header_block(raw);
+    let raw = fixed.as_ref();
     let Some(message) = catch_unwind(AssertUnwindSafe(|| MessageParser::default().parse(raw))).ok().flatten() else { return String::new() };
     let mut out = String::new();
     for part in message.parts.iter() {
@@ -364,6 +367,9 @@ fn inline_pictures(message: &Message, mut html: String) -> (String, Vec<String>)
     if !html.contains("cid:") {
         return (html, shown);
     }
+    // a picture is shown when the text names it, also when another part has the same Content-ID
+    // and was put in first
+    let named = html.clone();
     for (n, part) in message.parts.iter().enumerate() {
         let (Some(cid), Some(ct)) = (part.content_id(), part.content_type()) else { continue };
         if !ct.ctype().eq_ignore_ascii_case("image") {
@@ -372,8 +378,10 @@ fn inline_pictures(message: &Message, mut html: String) -> (String, Vec<String>)
         let mime = format!("image/{}", ct.subtype().unwrap_or("png")).to_ascii_lowercase();
         let url = format!("data:{mime};base64,{}", base64::engine::general_purpose::STANDARD.encode(part.contents()));
         let reference = format!("cid:{}", cid.trim().trim_matches(['<', '>']));
-        if html.contains(&reference) {
-            html = html.replace(&reference, &url);
+        if named.contains(&reference) {
+            if html.contains(&reference) {
+                html = html.replace(&reference, &url);
+            }
             shown.push(n.to_string());
         }
     }
@@ -612,7 +620,7 @@ fn part_text<'a>(raw: &[u8], part: &'a MessagePart, out: &mut ParsedMessage) -> 
         let end = (part.raw_end_offset() as usize).min(raw.len());
         if let Some(bytes) = raw.get(start..end) {
             if std::str::from_utf8(bytes).is_err() {
-                out.note("charset-guessed", "text with no charset read as Windows-1252");
+                out.note("charset-guessed", "the text holds 8-bit characters but names no character set (without one it should be US-ASCII); read as Windows-1252, what the sending program most likely meant");
                 return Cow::Owned(decode_8bit(bytes).into_owned());
             }
         }
@@ -677,6 +685,202 @@ fn header_end(raw: &[u8]) -> usize {
 /// When the header block holds raw 8-bit text that isn't UTF-8, a copy with the headers
 /// converted from Windows-1252 to UTF-8 (the body untouched) for the parser to read.
 fn fix_header_block(raw: &[u8]) -> Cow<'_, [u8]> {
+    match classic_converted(raw) {
+        Some(fixed) => Cow::Owned(fix_header_block_as_is(&fixed).into_owned()),
+        None => fix_header_block_as_is(raw),
+    }
+}
+
+/// Classic Eudora stores a message it received already converted: the body decoded, its HTML
+/// between `<x-html>` tags, attachments saved apart ("Attachment Converted:" lines), while the
+/// original `Content-Type` header stays, often multipart with a boundary that no longer appears
+/// in the body. Read that way the body was one unnamed attachment and the message showed
+/// "(no text)" (a tester's import, 2026-11-27). Such a message is read with its MIME headers
+/// replaced: HTML when it holds `<x-html>`, else plain text. The stored bytes never change, so
+/// messages imported before read right with no new import.
+fn classic_converted(raw: &[u8]) -> Option<Vec<u8>> {
+    let end = header_end(raw);
+    let body = &raw[end..];
+    let content_type = raw_header(raw, "Content-Type").map(|v| String::from_utf8_lossy(&v).into_owned()).unwrap_or_default();
+    let ct = content_type.to_ascii_lowercase();
+    let head = String::from_utf8_lossy(&body[..body.len().min(256 * 1024)]).to_ascii_lowercase();
+    // (on a line of its own, closed again: a message that only talks about the tag isn't one)
+    // (or its first line, even unclosed: a damaged mailbox)
+    let first_line = head.lines().find(|l| !l.trim().is_empty()).map(str::trim).unwrap_or("");
+    let has_html = first_line == "<x-html>" || ((head.starts_with("<x-html>") || head.contains("\n<x-html>")) && head.contains("</x-html>"));
+    let lost_boundary = ct.starts_with("multipart/")
+        && match boundary_of(&content_type) {
+            Some(b) => !String::from_utf8_lossy(body).contains(&format!("--{b}")),
+            None => true,
+        };
+    // classic's flowed text (format=flowed, RFC 3676) between <x-flowed> lines: the tags showed
+    // as words and its lines stayed broken
+    // (its first line; the closing tag can be missing in a damaged mailbox)
+    // (classic sometimes wrote the first words on the tag's own line: "<x-flowed>At 9:06 AM…")
+    let has_flowed = head.lines().find(|l| !l.trim().is_empty()).is_some_and(|l| l.trim_start().starts_with("<x-flowed>"));
+    if !lost_boundary && !has_flowed && !(has_html && !ct.starts_with("multipart/")) {
+        return None;
+    }
+    let charset = if std::str::from_utf8(body).is_ok() { "utf-8" } else { "windows-1252" };
+    let kind = if has_html { "text/html" } else { "text/plain" };
+    let mut out = Vec::with_capacity(raw.len() + 80);
+    let mut skipping = false;
+    for line in raw[..end].split_inclusive(|b| *b == b'\n') {
+        if line.trim_ascii().is_empty() {
+            continue;
+        }
+        if line.first().is_some_and(|b| *b == b' ' || *b == b'\t') {
+            if !skipping {
+                out.extend_from_slice(line);
+            }
+            continue;
+        }
+        let name = line.iter().position(|b| *b == b':').map(|c| line[..c].trim_ascii().to_ascii_lowercase());
+        skipping = matches!(name.as_deref(), Some(b"content-type" | b"content-transfer-encoding"));
+        if !skipping {
+            out.extend_from_slice(line);
+        }
+    }
+    out.extend_from_slice(format!("Content-Type: {kind}; charset={charset}\r\nContent-Transfer-Encoding: 8bit\r\n\r\n").as_bytes());
+    // (the body as stored begins with the header block's blank line)
+    let body = body.strip_prefix(b"\r\n").or_else(|| body.strip_prefix(b"\n")).unwrap_or(body);
+    out.extend_from_slice(&classic_body(body, has_html));
+    Some(out)
+}
+
+/// A classic body made readable: a part header classic left at its start dropped; HTML = what's
+/// between the `<x-html>` tags, the words outside them ("Attachment Converted" lines, text before
+/// the HTML) added after it as text (they were outside the page, so the page showed alone, or
+/// nothing, with `<x-html>` before its DOCTYPE); text = `<x-flowed>` blocks joined at their soft
+/// line breaks and the tags taken out. Line ends stay as stored.
+fn classic_body(body: &[u8], html: bool) -> Vec<u8> {
+    // classic's tags on lines of their own (it sometimes wrote "<x-flowed>At 9:06 AM, Ann
+    // wrote:" or "-Pat</x-flowed>")
+    let mut owned: Vec<Vec<u8>> = Vec::new();
+    const TAGS: [&[u8]; 6] = [b"<x-flowed>", b"</x-flowed>", b"<x-html>", b"</x-html>", b"<x-rich>", b"</x-rich>"];
+    for l in body.split_inclusive(|b| *b == b'\n') {
+        let mut rest = l;
+        loop {
+            let lower = rest.to_ascii_lowercase();
+            let found = TAGS.iter().filter_map(|t| lower.windows(t.len()).position(|w| w == *t).map(|at| (at, t.len()))).min();
+            let Some((at, len)) = found else {
+                if !rest.is_empty() {
+                    owned.push(rest.to_vec());
+                }
+                break;
+            };
+            if !rest[..at].trim_ascii().is_empty() {
+                let mut before = rest[..at].to_vec();
+                before.extend_from_slice(b"\r\n");
+                owned.push(before);
+            }
+            let mut t = rest[at..at + len].to_vec();
+            t.extend_from_slice(b"\r\n");
+            owned.push(t);
+            rest = &rest[at + len..];
+            if rest.trim_ascii().is_empty() {
+                break;
+            }
+        }
+    }
+    let mut lines: Vec<&[u8]> = owned.iter().map(Vec::as_slice).collect();
+    // ("Content-Type: text/html;" and a blank line, left from the part classic took apart)
+    let mut start = 0;
+    while lines.get(start).is_some_and(|l| l.len() > 8 && l[..8].eq_ignore_ascii_case(b"content-")) || (start > 0 && lines.get(start).is_some_and(|l| l.first().is_some_and(|b| *b == b' ' || *b == b'\t'))) {
+        start += 1;
+    }
+    if start > 0 && lines.get(start).is_some_and(|l| l.trim_ascii().is_empty()) {
+        lines.drain(..=start);
+    }
+    let tag = |l: &[u8]| String::from_utf8_lossy(l.trim_ascii()).to_ascii_lowercase();
+    let mut out = Vec::with_capacity(body.len() + 64);
+    if html {
+        let (mut page, mut outside) = (Vec::new(), Vec::<&[u8]>::new());
+        let mut inside = false;
+        for l in &lines {
+            match tag(l).as_str() {
+                "<x-html>" => inside = true,
+                "</x-html>" => inside = false,
+                "<x-flowed>" | "</x-flowed>" | "<x-rich>" | "</x-rich>" => {}
+                _ if inside => page.extend_from_slice(l),
+                _ => outside.push(l),
+            }
+        }
+        out.extend_from_slice(&page);
+        let words: Vec<String> = outside.iter().map(|l| String::from_utf8_lossy(l).trim_end().to_string()).collect();
+        let first = words.iter().position(|w| !w.is_empty());
+        if let Some(first) = first {
+            let last = words.iter().rposition(|w| !w.is_empty()).unwrap_or(first);
+            out.extend_from_slice(b"\r\n<div class=\"classic-outside\" style=\"white-space: pre-wrap; margin-top: 1em\">");
+            for (i, w) in words[first..=last].iter().enumerate() {
+                if i > 0 {
+                    out.extend_from_slice(b"\r\n");
+                }
+                out.extend_from_slice(w.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;").as_bytes());
+            }
+            out.extend_from_slice(b"</div>\r\n");
+        }
+        return out;
+    }
+    let mut flowed = false;
+    let mut pending: Option<(usize, Vec<u8>)> = None; // a flowed paragraph being joined: its quote depth
+    let flush = |pending: &mut Option<(usize, Vec<u8>)>, out: &mut Vec<u8>| {
+        if let Some((_, p)) = pending.take() {
+            out.extend_from_slice(&p);
+            out.extend_from_slice(b"\r\n");
+        }
+    };
+    for l in &lines {
+        match tag(l).as_str() {
+            "<x-flowed>" => {
+                flowed = true;
+                continue;
+            }
+            "</x-flowed>" => {
+                flush(&mut pending, &mut out);
+                flowed = false;
+                continue;
+            }
+            _ => {}
+        }
+        if !flowed {
+            flush(&mut pending, &mut out);
+            out.extend_from_slice(l);
+            continue;
+        }
+        let text = l.strip_suffix(b"\n").unwrap_or(l);
+        let text = text.strip_suffix(b"\r").unwrap_or(text);
+        let depth = text.iter().take_while(|b| **b == b'>').count();
+        // (the quote marks stay on the paragraph's first line; a space after them is stuffing)
+        let rest = &text[depth..];
+        let soft = text.ends_with(b" ") && text != b"-- ";
+        match &mut pending {
+            Some((d, p)) if *d == depth => p.extend_from_slice(if depth > 0 { rest.strip_prefix(b" ").unwrap_or(rest) } else { rest }),
+            _ => {
+                flush(&mut pending, &mut out);
+                pending = Some((depth, text.to_vec()));
+            }
+        }
+        if !soft {
+            flush(&mut pending, &mut out);
+        }
+    }
+    flush(&mut pending, &mut out);
+    out
+}
+
+/// A Content-Type's boundary parameter.
+fn boundary_of(content_type: &str) -> Option<String> {
+    let at = content_type.to_ascii_lowercase().find("boundary=")?;
+    let rest = content_type[at + 9..].trim_start();
+    let value = match rest.strip_prefix('"') {
+        Some(q) => q.split('"').next().unwrap_or(""),
+        None => rest.split([';', ' ', '\t', '\r', '\n']).next().unwrap_or(""),
+    };
+    (!value.is_empty()).then(|| value.to_string())
+}
+
+fn fix_header_block_as_is(raw: &[u8]) -> Cow<'_, [u8]> {
     let end = header_end(raw);
     let headers = &raw[..end];
     if headers.is_ascii() || std::str::from_utf8(headers).is_ok() {
@@ -689,7 +893,13 @@ fn fix_header_block(raw: &[u8]) -> Cow<'_, [u8]> {
     Cow::Owned(fixed)
 }
 
-/// A header's raw value (folded lines joined), for messages the parser couldn't read.
+/// A header's raw value (folded lines joined), for messages the parser couldn't read. UTF-8
+/// that was read as Windows-1252 and kept that way ("Ã©" for "é", "â€™" for "’"), as classic
+/// Eudora 7.1 stored many messages, put right. None when nothing needed it (`classic_utf8`).
+pub fn repair_utf8_read_as_1252(text: &str) -> Option<String> {
+    crate::classic_utf8::repair(text)
+}
+
 pub fn raw_header(raw: &[u8], name: &str) -> Option<Vec<u8>> {
     let end = header_end(raw);
     let mut value: Option<Vec<u8>> = None;
@@ -1028,11 +1238,142 @@ Content-Disposition: attachment; filename=report.pdf\nContent-Transfer-Encoding:
         assert_eq!(d.inline, vec![picture.part.clone()]);
         assert!(picture.inline, "a picture the HTML shows isn't a paperclip");
 
+        // two parts with one Content-ID (a reply from Apple Mail): both belong to the text
+        let twice = b"From: A <a@example.com>\r\nSubject: Logo\r\nMIME-Version: 1.0\r\nContent-Type: multipart/related; boundary=b\r\n\r\n\
+--b\r\nContent-Type: text/html; charset=utf-8\r\n\r\n<p>Hi <img src=\"cid:p1@x\"></p>\r\n\
+--b\r\nContent-Type: image/png\r\nContent-ID: <p1@x>\r\nContent-Transfer-Encoding: base64\r\n\r\niVBORw0K\r\n\
+--b\r\nContent-Type: image/png\r\nContent-ID: <p1@x>\r\nContent-Transfer-Encoding: base64\r\n\r\niVBORw0K\r\n--b--\r\n";
+        let d = display(twice, 0);
+        let pictures: Vec<_> = d.parsed.attachments.iter().filter(|a| a.mime == "image/png").collect();
+        assert_eq!(pictures.len(), 2);
+        assert_eq!(d.inline.len(), 2, "both copies are shown in the text, neither listed: {:?}", d.inline);
+
         let old = b"From: b@example.com\nSubject: caf\xe9\n\nNa\xefve text\n";
         let d = display(old, 0);
         assert_eq!(d.parsed.subject, "caf\u{e9}");
         assert!(d.html.is_none());
         assert_eq!(d.text.trim(), "Na\u{ef}ve text");
+    }
+
+    #[test]
+    fn classic_eudora_converted_bodies_are_read_as_text() {
+        // classic kept the multipart header but stored the body converted, with no boundary
+        let raw = b"From: SSA <info@update.ssa.gov>\r\nSubject: Tax documents\r\nMIME-Version: 1.0\r\nContent-Type: multipart/alternative;\r\n\tboundary=\"----=_Part_1\"\r\nContent-Transfer-Encoding: 7bit\r\n\r\n<x-html>\r\n<html><body><h1>Get Ready for Tax Season</h1><p>Beginning in early January</p></body></html>\r\n</x-html>\r\n";
+        let m = parse(raw, DateHints::default(), 0);
+        assert!(m.attachments.is_empty(), "{:?}", m.attachments);
+        assert!(m.snippet.contains("Get Ready for Tax Season"), "{}", m.snippet);
+        let d = display(raw, 0);
+        assert!(d.html.as_deref().is_some_and(|h| h.contains("Beginning in early January")));
+        assert!(d.headers.contains("multipart/alternative"), "the headers shown are the stored ones");
+        // plain text the same way
+        let plain = b"From: a@b.c\r\nContent-Type: multipart/mixed; boundary=\"xyz\"\r\n\r\nJust words.\r\nAttachment Converted: \"c:\\eudora\\attach\\a.pdf\"\r\n";
+        let m = parse(plain, DateHints::default(), 0);
+        assert!(m.attachments.is_empty() && m.snippet.contains("Just words."), "{}", m.snippet);
+        let d = display(plain, 0);
+        assert!(d.text.contains("Just words."), "shown: {:?} / {:?}", d.text, d.html);
+        // as classic wrote it to the .mbx: CR LF, the boundary on its own folded line
+        let crlf = b"From: a@b.c\r\nMIME-Version: 1.0\r\nContent-Type: multipart/mixed;\r\n\tboundary=\"part0_892516560_boundary\"\r\n\r\n1957 Speedster Replica, stunning factory car.\r\n\r\nAttachment Converted: \"C:\\TEMP\\CAR3.BMP\"\r\n\r\n";
+        let d = display(crlf, 0);
+        assert!(d.text.contains("1957 Speedster"), "shown: {:?} / {:?}", d.text, d.html);
+        // HTML with an attachment: the page without classic's tags, the words outside it after it
+        let html = b"From: a@b.c\r\nContent-Type: multipart/mixed; boundary=\"q\"\r\n\r\nContent-Type: text/html;\r\n\r\n<x-html>\r\n<!DOCTYPE HTML PUBLIC \"-//W3C//DTD HTML 4.0//EN\">\r\n<HTML><BODY><DIV>Bob, here it is.</DIV></BODY></HTML>\r\n</x-html>\r\n\r\nAttachment Converted: \"C:\\TEMP\\resume.doc\"\r\n";
+        let d = display(html, 0);
+        let h = d.html.unwrap();
+        assert!(!h.contains("x-html") && !h.contains("Content-Type") && h.trim_start().starts_with("<!DOCTYPE"), "{h}");
+        assert!(h.contains("Bob, here it is.") && h.contains("Attachment Converted: \"C:\\TEMP\\resume.doc\""), "{h}");
+        assert!(mail_parser::decoders::html::html_to_text(&h).contains("Bob, here it is."));
+        // flowed text: tags gone, soft breaks joined, quotes kept apart
+        let flowed = b"From: a@b.c\r\nContent-Type: text/plain; charset=\"us-ascii\"; format=flowed\r\n\r\n<x-flowed>\r\nThis account only has web hosting, no emergency \r\naccess so it can wait.\r\n\r\n>Service: Cable \r\n>Company: Frantasy\r\n-- \r\nVinny\r\n</x-flowed>\r\n";
+        let d = display(flowed, 0);
+        assert!(!d.text.contains("x-flowed"), "{:?}", d.text);
+        assert!(d.text.contains("no emergency access so it can wait."), "{:?}", d.text);
+        assert!(d.text.contains(">Service: Cable Company: Frantasy"), "{:?}", d.text);
+        assert!(d.text.contains("-- \r\nVinny") || d.text.contains("-- \nVinny"), "{:?}", d.text);
+        // the tags on the text's own lines
+        let same = b"From: a@b.c\r\nContent-Type: text/plain; format=flowed\r\n\r\n<x-flowed>At 9:06 AM, Ann wrote:\r\n>Pay me.\r\n\r\nCheck went \r\nout.\r\n-Pat</x-flowed>\r\n";
+        let d = display(same, 0);
+        assert!(!d.text.contains("x-flowed") && d.text.contains("At 9:06 AM, Ann wrote:") && d.text.contains("Check went out.") && d.text.contains("-Pat"), "{:?}", d.text);
+        // a real multipart message, and one that only mentions the tag, stay as they are
+        let real = b"From: a@b.c\r\nContent-Type: multipart/mixed; boundary=\"xyz\"\r\n\r\n--xyz\r\nContent-Type: text/plain\r\n\r\nWe talk about <x-html> here.\r\n--xyz\r\nContent-Type: application/pdf; name=a.pdf\r\nContent-Transfer-Encoding: base64\r\n\r\nAAAA\r\n--xyz--\r\n";
+        assert!(classic_converted(real).is_none());
+        assert_eq!(parse(real, DateHints::default(), 0).attachments.len(), 1);
+    }
+
+    /// Every message of a real classic folder read for display: those showing no text listed.
+    /// `ELEONORA_CLASSIC_DIR=C:\OldMail cargo test -p eleonora-core --lib real_classic_display -- --ignored --nocapture`
+    #[test]
+    #[ignore]
+    fn real_classic_display() {
+        let Ok(dir) = std::env::var("ELEONORA_CLASSIC_DIR") else { return };
+        let (mut all, mut empty, mut flowed, mut repaired) = (0, 0, 0, 0);
+        let mut stack = vec![std::path::PathBuf::from(dir)];
+        while let Some(d) = stack.pop() {
+            for e in std::fs::read_dir(&d).unwrap().flatten() {
+                let p = e.path();
+                if p.is_dir() {
+                    stack.push(p);
+                    continue;
+                }
+                if !p.extension().is_some_and(|x| x.eq_ignore_ascii_case("mbx")) {
+                    continue;
+                }
+                let data = std::fs::read(&p).unwrap();
+                let mark = b"From ???@???";
+                let mut starts: Vec<usize> = (0..data.len().saturating_sub(mark.len())).filter(|&i| (i == 0 || data[i - 1] == b'\n') && data[i..].starts_with(mark)).collect();
+                starts.push(data.len());
+                for w in starts.windows(2) {
+                    let msg = &data[w[0]..w[1]];
+                    let Some(nl) = msg.iter().position(|b| *b == b'\n') else { continue };
+                    let msg = &msg[nl + 1..];
+                    all += 1;
+                    let d = display(msg, 0);
+                    let shown = d.text.clone();
+                    if let Some(fixed) = repair_utf8_read_as_1252(&shown) {
+                        repaired += 1;
+                        if repaired <= 6 {
+                            // the first word that changed, before and after
+                            let (a, b) = shown.split_whitespace().zip(fixed.split_whitespace()).find(|(a, b)| a != b).unwrap_or(("", ""));
+                            println!("REPAIRED: {} {a:?} -> {b:?}", p.display());
+                        }
+                    }
+                    if shown.contains("<x-flowed>") || d.html.as_deref().is_some_and(|h| h.contains("<x-flowed>") || h.contains("<x-html>")) {
+                        if p.to_string_lossy().contains("Copy of In") {
+                            continue; // (a damaged copy: messages cut off mid-line)
+                        }
+                        flowed += 1;
+                        if flowed <= 4 {
+                            let ct = raw_header(msg, "Content-Type").map(|v| String::from_utf8_lossy(&v).into_owned()).unwrap_or_default();
+                            let body = &msg[header_end(msg)..];
+                            println!("TAGS LEFT: {} [{ct}] {:?}", p.display(), String::from_utf8_lossy(&body[..body.len().min(400)]));
+                        }
+                    }
+                    let words = shown.split("Attachment Converted:").map(|s| s.split('"').skip(2).collect::<String>() + s.split('"').next().unwrap_or("")).filter(|s| s.chars().any(|c| c.is_alphanumeric())).count();
+                    let body = &msg[header_end(msg)..];
+                    let has_words = String::from_utf8_lossy(body).lines().filter(|l| !l.trim().is_empty() && !l.contains("Attachment Converted") && !l.starts_with('<')).count();
+                    if words == 0 && has_words > 0 {
+                        empty += 1;
+                        if empty <= 3 && std::env::var("SHOW").is_ok() {
+                            println!("HTML: {:?}\nTEXT: {:?}", d.html.as_deref().map(|h| &h[..h.len().min(400)]), &d.text[..d.text.len().min(300)]);
+                        }
+                        if empty <= 8 {
+                            let ct = raw_header(msg, "Content-Type").map(|v| String::from_utf8_lossy(&v).into_owned()).unwrap_or_default();
+                            println!("NO TEXT: {} [{ct}] {:?}", p.display(), String::from_utf8_lossy(&body[..body.len().min(300)]));
+                        }
+                    }
+                }
+            }
+        }
+        println!("{all} messages; {empty} show no text though they have some; {flowed} show <x-flowed>; {repaired} with UTF-8 read as Windows-1252 put right");
+    }
+
+    #[test]
+    fn utf8_read_as_windows_1252_is_put_right() {
+        assert_eq!(repair_utf8_read_as_1252("CafÃ© au lait, itâ€™s â‚¬5 â€” naÃ¯ve").as_deref(), Some("Café au lait, it’s €5 — naïve"));
+        // text really in Windows-1252, or plain, is left alone
+        assert_eq!(repair_utf8_read_as_1252("Café naïve déjà vu, 5 €"), None);
+        assert_eq!(repair_utf8_read_as_1252("Hello"), None);
+        // a word that only looks like it stays ("Ã" then a space)
+        assert_eq!(repair_utf8_read_as_1252("Ã and é"), None);
     }
 
     #[test]

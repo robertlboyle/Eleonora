@@ -22,7 +22,7 @@ const calState = {
   query: "",
 };
 
-/** The business day (Settings ▸ Calendar). */
+/** The business day (Settings ▸ Calendar and To Do ▸ Calendar). */
 function calDayFrom() {
   return Math.min(23, Math.max(0, Number(store.get("calDayFrom", 7))));
 }
@@ -214,6 +214,8 @@ function calendarClick(key, e) {
 }
 
 async function openCalendar() {
+  // (in front of a message open over the list, as the Address Book)
+  window.showMailbox?.(false);
   window.closeTodo?.();
   window.closeContacts?.();
   calState.on = true;
@@ -272,10 +274,10 @@ function calMove(direction) {
   calRender();
 }
 
-const calMonthFormat = new Intl.DateTimeFormat("en-US", { month: "long", year: "numeric" });
-const calDayTitle = new Intl.DateTimeFormat("en-US", { weekday: "long", month: "long", day: "numeric", year: "numeric" });
-const calShortTime = new Intl.DateTimeFormat("en-US", { hour: "numeric", minute: "2-digit" });
-const calHourFormat = new Intl.DateTimeFormat("en-US", { hour: "numeric" });
+const calMonthFormat = dateFormat({ month: "long", year: "numeric" });
+const calDayTitle = dateFormat({ weekday: "long", month: "long", day: "numeric", year: "numeric" });
+const calShortTime = dateFormat({ hour: "numeric", minute: "2-digit" });
+const calHourFormat = dateFormat({ hour: "numeric" });
 
 function calTitle() {
   const [first, after] = calRange();
@@ -678,7 +680,7 @@ document.addEventListener("keydown", (e) => {
 setInterval(() => { if (calState.on && !document.querySelector("dialog[open]")) calRender(); }, 60_000);
 $("cal-hours").addEventListener("click", () => calSetBusiness(!calState.business));
 
-// Settings ▸ Calendar: the first day of the week and the business day
+// Settings ▸ Calendar and To Do ▸ Calendar: the first day of the week and the business day
 (() => {
   const hour = (h) => (h === 24 ? "midnight" : calHourFormat.format(new Date(2000, 0, 1, h)));
   const from = $("p-day-from");
@@ -814,7 +816,7 @@ async function calMenu(id, x, y) {
   hr();
   const people = [e.organizer, ...e.attendees].filter((p) => p?.address && p.address.toLowerCase() !== me);
   const unique = [...new Map(people.map((p) => [p.address.toLowerCase(), p])).values()];
-  const addr = (p) => (p.name ? `${p.name} <${p.address}>` : p.address);
+  const addr = (p) => addressEntry(p.name, p.address);
   const write = (to, prefix, body) => invoke("open_compose", { mode: "new", id: null, ids: null, to: to.map(addr).join(", "), subject: `${prefix}${e.subject}`, body: body || null }).catch((err) => showError("Opening a message window", err));
   const organizerElse = e.organizer?.address && e.organizer.address.toLowerCase() !== me;
   items.push(calMenuItem("Reply", () => write([e.organizer], "RE: "), { disabled: !organizerElse }));
@@ -842,7 +844,7 @@ async function calMenu(id, x, y) {
       return item;
     });
     if (e.categories.length) subs.push(el("hr"), calMenuItem("None", change({ categories: [] }, "Categories taken off.")));
-    items.push(calMenuItem("Categorize", null, { sub: subs.length ? subs : [calMenuItem("No labels yet (Settings ▸ Mail)", null, { disabled: true })] }));
+    items.push(calMenuItem("Categorize", null, { sub: subs.length ? subs : [calMenuItem("No labels yet (Settings ▸ Organizing ▸ Labels)", null, { disabled: true })] }));
   }
   // Delete is always offered; on a
   // calendar shared with you it says why it can't
@@ -912,8 +914,8 @@ document.addEventListener("keydown", (e) => { if (e.key === "Escape" && calMenuB
 // act on it: Add to calendar / Don't add (only when it isn't there), Show in calendar, Open the
 // email. Nothing pops up by itself: the Trips button counts what's waiting.
 
-const calTripDay = new Intl.DateTimeFormat("en-US", { weekday: "short", month: "short", day: "numeric" });
-const calTripLong = new Intl.DateTimeFormat("en-US", { month: "long", day: "numeric" });
+const calTripDay = dateFormat({ weekday: "short", month: "short", day: "numeric" });
+const calTripLong = dateFormat({ month: "long", day: "numeric" });
 const calTripState = {
   added: ["On your calendar (added by Eleonora)", "ok"],
   exists: ["On your calendar", "ok"],
@@ -1163,7 +1165,7 @@ async function openEditAppointment(id) {
   $("appt-location").value = e.location || "";
   appt.place = a.map_url ? { name: e.location, address: "", lat: null, lon: null, map_url: a.map_url, source: "" } : null;
   showChosenPlace();
-  $("appt-people").value = e.attendees.map((p) => (p.name && p.name !== p.address ? `${p.name} <${p.address}>` : p.address)).join(", ");
+  $("appt-people").value = e.attendees.map((p) => addressEntry(p.name, p.address)).join(", ");
   // its text: the whole of it, else the preview (then left alone unless changed)
   setNotes(a.body ?? (e.preview ? `<p>${e.preview.replace(/&/g, "&amp;").replace(/</g, "&lt;")}</p>` : ""));
   $("appt-showas").value = ["busy", "tentative", "free", "oof"].includes(e.show_as) ? e.show_as : "busy";
@@ -1223,7 +1225,7 @@ async function apptConferences() {
   for (const g of o.google || []) add(`meet:${g}`, (o.google.length > 1 ? `Google Meet (${g})` : "Google Meet"));
   if (o.zoom) add("zoom", "Zoom (your meeting room)");
   select.value = [...select.options].some((x) => x.value === keep) ? keep : "";
-  const missing = [!o.teams && "Teams (a Microsoft 365 work calendar)", !(o.google || []).length && "Google Meet (sign in to a Google account in Settings ▸ Accounts)", !o.zoom && "Zoom (your room's link in Settings ▸ Calendar)"].filter(Boolean);
+  const missing = [!o.teams && "Teams (a Microsoft 365 work calendar)", !(o.google || []).length && "Google Meet (sign in to a Google account in Settings ▸ Accounts)", !o.zoom && "Zoom (your room's link in Settings ▸ Calendar and To Do ▸ Meetings and places)"].filter(Boolean);
   $("appt-conference-note").textContent = missing.length ? `Also possible once set up: ${missing.join("; ")}.` : "";
 }
 $("appt-calendar").addEventListener("change", apptConferences);
@@ -1280,7 +1282,7 @@ function renderPlaces() {
     return row;
   }));
   if (appt.places.length) {
-    const from = el("div", "appt-sug-from", appt.places[0].source === "google" ? "Suggestions from Google Maps" : "Suggestions from OpenStreetMap (a Google Maps key in Settings ▸ Calendar gives Google's)");
+    const from = el("div", "appt-sug-from", appt.places[0].source === "google" ? "Suggestions from Google Maps" : "Suggestions from OpenStreetMap (a Google Maps key in Settings ▸ Calendar and To Do ▸ Meetings and places gives Google's)");
     box.append(from);
   }
   box.hidden = !appt.places.length;
@@ -1345,7 +1347,7 @@ function renderPeople() {
 }
 function choosePerson(p) {
   const [before] = peopleWord();
-  const entry = p.name && p.name !== p.address ? `${p.name} <${p.address}>` : p.address;
+  const entry = addressEntry(p.name, p.address);
   $("appt-people").value = `${before}${before ? " " : ""}${entry}, `;
   appt.people = [];
   renderPeople();
@@ -1451,7 +1453,7 @@ $("appt-save").addEventListener("click", async () => {
 });
 $("cal-new").addEventListener("click", () => openNewAppointment());
 
-// ---- Settings ▸ Calendar: the Google Maps key and the Zoom room
+// ---- Settings ▸ Calendar and To Do ▸ Meetings and places: the Google Maps key and the Zoom room
 async function calPrefsFill() {
   try {
     const has = await invoke("maps_key_present");
@@ -1514,8 +1516,8 @@ $("p-zoom-save").addEventListener("click", async () => {
 // Microsoft 365 has already put each invitation on the calendar, tentative; these answer it
 // (the organizer is told).
 
-const calInviteDay = new Intl.DateTimeFormat("en-US", { weekday: "long", month: "long", day: "numeric" });
-const calInviteDate = new Intl.DateTimeFormat("en-US", { weekday: "short", month: "short", day: "numeric" });
+const calInviteDay = dateFormat({ weekday: "long", month: "long", day: "numeric" });
+const calInviteDate = dateFormat({ weekday: "short", month: "short", day: "numeric" });
 
 /** When a meeting is: "Thu, Oct 29, 11:00 AM – 12:00 PM" (all day, several days…). */
 function calInviteWhen(inv) {
@@ -1806,22 +1808,32 @@ if (!READER) {
   setInterval(calTripsCount, 600_000);
 }
 
-// ------------------------------------------------------------------ Settings ▸ Speed and maintenance
+// ------------------------------------------------------------------ Settings ▸ Advanced ▸ Speed and maintenance
 const gb = (bytes) => `${(bytes / 1024 ** 3).toFixed(bytes % 1024 ** 3 ? 1 : 0)} GB`;
 async function memoryPrefsFill() {
   try {
     const m = await invoke("memory_get");
     $("p-memory").value = m.choice;
-    // the window keeps two connections and the download one: each its own cache; the mapped
-    // part is shared through the system's file cache
-    const uses = (c) => m.sizes[c].cache * 3 + m.sizes[c].mapped;
+    // the most each choice can take on this computer: every connection Eleonora keeps open (the
+    // window's and the download's) has a cache of its own, never more than the database itself,
+    // and the mapped part is the database read through Windows' own file cache, shared by all
+    const db = m.database || 0;
+    const cap = (n) => (db ? Math.min(n, db) : n);
+    const uses = (c) => cap(m.sizes[c].cache) * (m.connections || 6) + cap(m.sizes[c].mapped);
+    const names = { normal: "Normal", more: "More", most: "Most" };
     for (const o of $("p-memory").options) {
-      const fits = !m.total || uses(o.value) <= m.total / 2;
-      o.textContent = `${{ normal: "Normal", more: "More", most: "Most" }[o.value]} (up to ${gb(uses(o.value))})${!fits ? " — more than this computer can spare" : ""}`;
+      const big = m.total && uses(o.value) > m.total / 4;
+      o.textContent = `${names[o.value]}: up to ${gb(uses(o.value))}${big ? " (a lot for this computer)" : ""}`;
     }
-    $("p-memory-note").textContent = m.total
-      ? `This computer has ${gb(m.total)} of memory. ${uses("most") <= m.total / 2 ? "Most fits comfortably." : uses("more") <= m.total / 2 ? "More fits comfortably; Most would leave little for other programs." : "Normal suits it best."}`
-      : "";
+    const parts = [];
+    if (db) parts.push(`Your database is ${gb(db)}.`);
+    if (m.total) parts.push(`This computer has ${gb(m.total)} of memory.`);
+    parts.push(`The most each choice can use: Normal ${gb(uses("normal"))}, More ${gb(uses("more"))}, Most ${gb(uses("most"))}. That's a ceiling, not what's held all the time: the memory fills only as mail is read, and only while Eleonora is open.`);
+    if (m.total) {
+      const pick = uses("most") <= m.total / 4 ? "Most fits easily here." : uses("more") <= m.total / 4 ? "More fits easily here; Most would take a large share." : "Normal suits this computer best.";
+      parts.push(pick);
+    }
+    $("p-memory-note").textContent = parts.join(" ");
   } catch { /* (left as it was) */ }
 }
 $("prefs-open")?.addEventListener("click", () => setTimeout(memoryPrefsFill, 0));
@@ -1835,7 +1847,7 @@ $("p-memory").addEventListener("change", async () => {
 
 // Maintenance: when it runs by itself, Run Maintenance Now, its last run
 for (let h = 0; h < 24; h++) {
-  $("p-maint-hour").append(new Option(new Date(2000, 0, 1, h).toLocaleTimeString([], { hour: "numeric" }), String(h)));
+  $("p-maint-hour").append(new Option(dateFormat({ hour: "numeric" }).format(new Date(2000, 0, 1, h)), String(h)));
 }
 function maintShowParts() {
   const when = $("p-maint-when").value;
@@ -1855,7 +1867,7 @@ async function maintenancePrefsFill() {
     $("p-maint-last").textContent = m.waiting
       ? "Asked for: the background download starts it within seconds (the status bar shows each step)."
       : l?.at
-        ? `Last run ${new Date(l.at * 1000).toLocaleString([], { dateStyle: "medium", timeStyle: "short" })}, ${l.took < 60 ? `${l.took} s` : `${Math.round(l.took / 60)} min`}: ${l.said}.`
+        ? `Last run ${whenText(l.at * 1000, { dateStyle: "medium", timeStyle: "short" })}, ${l.took < 60 ? `${l.took} s` : `${Math.round(l.took / 60)} min`}: ${l.said}.`
         : "Not run yet.";
   } catch { /* (left as it was) */ }
 }

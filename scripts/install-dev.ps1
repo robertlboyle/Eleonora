@@ -177,6 +177,20 @@ if (-not $NoStart) {
     # download, which stopping the window this way leaves running: the library's own copy of the
     # command line in <library>\bin (eleonora-cli.exe; eudora-cli.exe in 1.x, eudora.exe before
     # 1.0.0). The window starts the new one within 30 s, and it resumes where it was.
+    # First the messages being written are saved as drafts and open again at the next start
+    # the window takes
+    # keep-drafts-now and answers with drafts-kept (15 s at most).
+    if (Get-Process eleonora -ErrorAction SilentlyContinue) {
+        $appData = Join-Path $env:LOCALAPPDATA 'Eleonora'
+        $kept = Join-Path $appData 'drafts-kept'
+        Remove-Item $kept -ErrorAction SilentlyContinue
+        New-Item -ItemType Directory -Force $appData | Out-Null
+        Set-Content (Join-Path $appData 'keep-drafts-now') '1'
+        $waited = 0
+        while (-not (Test-Path $kept) -and $waited -lt 150) { Start-Sleep -Milliseconds 100; $waited++ }
+        if (Test-Path $kept) { Say "Messages being written kept as drafts: $(Get-Content $kept) (they open again at the start)." ; Remove-Item $kept -ErrorAction SilentlyContinue }
+        else { Say 'The running Eleonora did not answer about drafts (an older version): messages being written have only their autosaved copies.'; Remove-Item (Join-Path $appData 'keep-drafts-now') -ErrorAction SilentlyContinue }
+    }
     Get-Process eudora27 -ErrorAction SilentlyContinue | Stop-Process
     Get-Process eleonora -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq $exe } | Stop-Process
     Get-Process eudora -ErrorAction SilentlyContinue | Where-Object { $_.Path -like '*\Programs\Eudora\eudora.exe' -or $_.Path -like '*\bin\eudora.exe' } | Stop-Process

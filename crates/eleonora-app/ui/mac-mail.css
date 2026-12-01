@@ -1,0 +1,125 @@
+/* Mac Mail-style: the feel of Mail on the Mac. A light,
+   quiet window: the mailboxes on a soft gray sidebar with blue icons, the message list with two
+   lines of each message (sender and date, subject, the first words) and a blue dot for unread
+   mail, the message beside it, a slim toolbar with the search at its right, selection in the
+   system's blue. Same views and commands as every other look; the layout and feel copied, never
+   Apple's name, logo, or artwork. */
+
+body.skin-mac-mail {
+  --font: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Helvetica Neue", "Segoe UI Variable", "Segoe UI", system-ui, sans-serif;
+  --font-size: 13px;
+  --mono: "SF Mono", Menlo, "Cascadia Mono", Consolas, monospace;
+  --mono-size: 12.5px;
+  --row: 74px;
+  --folder-row: 26px;
+  --folder-radius: 6px;
+  --folder-margin: 0 10px;
+  --toolbar-pad: 7px 14px;
+  --field-radius: 7px;
+  --button-radius: 6px;
+
+  --text: #1d1d1f;
+  --muted: #6e6e73;
+  --window: #ececec;
+  --toolbar: #f6f6f6;
+  --sidebar: #e8e8ea;
+  --pane-title: transparent;
+  --list: #ffffff;
+  --head: #ffffff;
+  --reader: #ffffff;
+  --reader-head: #ffffff;
+  --field: #ffffff;
+  --button: #ffffff;
+  --hover: #0000000d;
+  --line: #dcdcdc;
+  --line-strong: #b4b4b8;
+  --row-line: #e8e8ea;
+  --accent: #007aff;
+  --accent-soft: #007aff33;
+  --selected: #0064e1;
+  --selected-text: #ffffff;
+  --selected-blur: #dcdcdc;
+  --note: #fff8e1;
+  --note-text: #6b4e00;
+  --quote1: #007aff;
+  --quote2: #af52de;
+  --quote3: #34c759;
+}
+
+/* the toolbar: light, slim, icons only, the search on the right */
+body.skin-mac-mail #toolbar { background: var(--toolbar); color: var(--text); border-bottom: 1px solid var(--line); }
+body.skin-mac-mail #toolbar .tool { background: transparent; border-color: transparent; color: #5b5b60; border-radius: 6px; }
+body.skin-mac-mail #toolbar .tool:hover { background: #0000000f; }
+body.skin-mac-mail #toolbar .tool .label { display: none; }
+body.skin-mac-mail .search { margin-left: auto; order: 9; max-width: 260px; border-color: transparent; background: #00000010; border-radius: 7px; }
+body.skin-mac-mail .search:focus-within { background: #ffffff; box-shadow: 0 0 0 3px var(--accent-soft); border-color: var(--accent); }
+body.skin-mac-mail .brand { display: none; }
+body.skin-mac-mail #status { background: var(--window); border-top: 1px solid var(--line); }
+
+/* the sidebar: small uppercase section names, blue icons, rounded selection */
+body.skin-mac-mail #folders-pane { background: var(--sidebar); border-right: 1px solid var(--line); }
+body.skin-mac-mail .pane-title { text-transform: none; font-size: 0.85em; font-weight: 600; color: var(--muted); border-bottom: 0; padding: 12px 18px 4px; }
+body.skin-mac-mail .folder .icon { color: var(--accent); opacity: 0.9; }
+body.skin-mac-mail .folder.on { background: #0000001a; color: var(--text); font-weight: 400; }
+body.skin-mac-mail #folders:focus .folder.on { background: var(--selected); color: var(--selected-text); }
+body.skin-mac-mail #folders:focus .folder.on .icon { color: var(--selected-text); }
+body.skin-mac-mail .folder .f-count { color: var(--muted); font-size: 0.92em; }
+
+/* the message list: sender and date, subject, the first words; a blue dot for unread */
+body.skin-mac-mail .splitter { background: var(--line); border-color: transparent; }
+body.skin-mac-mail #list-title { background: var(--list); border-bottom: 1px solid var(--line); padding: 10px 16px 6px; }
+body.skin-mac-mail #list-title #list-name { font-weight: 700; font-size: 1.15em; }
+/* (rows stay positioned by the list: absolute already places the unread dot; `relative` here
+   pushed every row out of sight) */
+body.skin-mac-mail .row { border-bottom: 1px solid var(--row-line); padding-left: 22px; }
+body.skin-mac-mail .row.unread::before { content: ""; position: absolute; left: 8px; top: 15px; width: 8px; height: 8px; border-radius: 50%; background: var(--accent); }
+body.skin-mac-mail .row.unread .s-from { font-weight: 700; }
+body.skin-mac-mail .row:not(.unread) .s-from { font-weight: 600; }
+body.skin-mac-mail .s-date { color: var(--muted); font-size: 0.92em; }
+body.skin-mac-mail .s-subject { color: var(--text); }
+body.skin-mac-mail .s-preview { color: var(--muted); }
+body.skin-mac-mail .row.on { background: var(--selected); color: var(--selected-text); border-radius: 0; }
+body.skin-mac-mail .row.on :is(.s-from, .s-subject, .s-preview, .s-date) { color: var(--selected-text); }
+body.skin-mac-mail .row.on.unread::before { background: var(--selected-text); }
+body.skin-mac-mail #list:not(:focus) .row.on { background: var(--selected-blur); color: var(--text); }
+body.skin-mac-mail #list:not(:focus) .row.on :is(.s-from, .s-subject, .s-date) { color: var(--text); }
+body.skin-mac-mail #list:not(:focus) .row.on .s-preview { color: var(--muted); }
+
+/* the message: a roomy heading, sender large */
+body.skin-mac-mail #message-head { border-bottom: 1px solid var(--line); padding: 16px 22px 8px; }
+body.skin-mac-mail #m-subject { font-size: 1.35em; font-weight: 700; }
+body.skin-mac-mail #m-views button.on { border-bottom-color: var(--accent); }
+body.skin-mac-mail .chip { border-radius: 10px; }
+
+@media (prefers-color-scheme: dark) {
+  body.skin-mac-mail {
+    --text: #f5f5f7;
+    --muted: #98989d;
+    --window: #1e1e1e;
+    --toolbar: #2a2a2c;
+    --sidebar: #262628;
+    --list: #1e1e1e;
+    --head: #1e1e1e;
+    --reader: #1e1e1e;
+    --reader-head: #1e1e1e;
+    --field: #2c2c2e;
+    --button: #3a3a3c;
+    --hover: #ffffff12;
+    --line: #38383a;
+    --line-strong: #5a5a5e;
+    --row-line: #2c2c2e;
+    --accent: #0a84ff;
+    --accent-soft: #0a84ff40;
+    --selected: #0a64d6;
+    --selected-text: #ffffff;
+    --selected-blur: #3a3a3c;
+    --note: #3a2f12;
+    --note-text: #f2d57a;
+    --quote1: #0a84ff;
+  }
+  body.skin-mac-mail #toolbar .tool { color: #c7c7cc; }
+  body.skin-mac-mail #toolbar .tool:hover { background: #ffffff14; }
+  body.skin-mac-mail .search { background: #ffffff14; }
+  body.skin-mac-mail .search:focus-within { background: #2c2c2e; }
+  body.skin-mac-mail .folder.on { background: #ffffff1f; }
+}

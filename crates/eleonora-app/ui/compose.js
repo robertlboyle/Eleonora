@@ -153,7 +153,7 @@ function showSuggestions(field, items) {
 }
 
 /** Takes a suggestion out for good: never suggested or added again until allowed back in
- *  Settings ▸ General ▸ Address completion ▸ Edit the List. */
+ *  Settings ▸ Writing ▸ Address completion ▸ Edit the List. */
 async function forget(i) {
   const s = suggest.items[i];
   const field = suggest.field;
@@ -167,6 +167,14 @@ async function forget(i) {
 }
 
 /** Addresses typed bare get the full name known for them. */
+/** One person for an address field: "Name <address>", the name in quotes when it has a comma or
+ *  another character that would split it (Outlook's "Whitford, Dana"). */
+function addressEntry(name, address) {
+  const n = String(name || "").trim();
+  if (!n || !address || n.toLowerCase() === String(address).toLowerCase()) return address || n;
+  return /[,;<>"@()[\]:]/.test(n) ? `"${n.replace(/"/g, "'")}" <${address}>` : `${n} <${address}>`;
+}
+
 async function nameBare(field) {
   const entries = field.value.split(/[,;]/).map((e) => e.trim()).filter(Boolean);
   const bare = entries.filter((e) => /^[^\s<>"]+@[^\s<>"]+$/.test(e));
@@ -182,7 +190,7 @@ async function nameBare(field) {
     if (!name || t.includes("<")) return part;
     changed = true;
     const lead = part.match(/^\s*/)[0];
-    return `${lead}${name.includes(",") ? `"${name}"` : name} <${t}>`;
+    return `${lead}${addressEntry(name, t)}`;
   });
   if (changed) {
     field.value = parts.join("");
@@ -197,7 +205,7 @@ function accept(i) {
   const v = field.value;
   const cut = Math.max(v.lastIndexOf(","), v.lastIndexOf(";"));
   const before = cut >= 0 ? `${v.slice(0, cut + 1).trimEnd()} ` : "";
-  const entry = s.name && s.name !== s.address ? `${s.name.includes(",") ? `"${s.name}"` : s.name} <${s.address}>` : s.address;
+  const entry = addressEntry(s.name, s.address);
   field.value = `${before}${entry}${separator()}`;
   state.dirty = true;
   hideSuggestions();
@@ -260,9 +268,58 @@ function setTitle(subject) {
 }
 
 /** Closes this message: its inner window / box / pane in the main window, or its own window. */
+let closingAsked = false;
 function closeWindow() {
   if (embedded) window.parent.closeCompose?.(frameId);
-  else TAURI.window.getCurrentWindow().close();
+  else {
+    // (asked already: the window goes without asking again)
+    closingAsked = true;
+    TAURI.window.getCurrentWindow().destroy();
+  }
+}
+
+/** Whether this message has changes not saved as a draft (closing Eleonora asks about them). */
+window.composeDirty = () => {
+  const onlyAutosaved = state.autosaved && !state.keptByUser && mode !== "draft";
+  return (state.dirty || onlyAutosaved) && !state.sending;
+};
+
+/** Keeps this message for Eleonora's next start (Eleonora closing to install an upgrade): saved as a draft here if anything isn't saved yet, without asking. Its draft's id,
+ *  or null when there's nothing to keep (a message never typed in, or one being sent). */
+window.composeKeep = async () => {
+  if (state.sending) return null;
+  for (let n = 0; state.autosaving && n < 50; n++) await new Promise((r) => setTimeout(r, 100));
+  if (state.dirty) {
+    state.draftId = await invoke("save_draft", { id: state.draftId, draft: draft(), ai: aiInfo() });
+    state.serverCopy = null;
+    state.dirty = false;
+    state.autosaved = true;
+  }
+  return state.draftId ?? null;
+};
+
+// A message in a window of its own: the window's × asks as Close does, and closing Eleonora
+// asks it what it holds and to save it.
+if (!embedded) {
+  const me = TAURI.window.getCurrentWindow();
+  me.onCloseRequested(async (e) => {
+    if (closingAsked) return;
+    e.preventDefault();
+    await close();
+  });
+  TAURI.event.listen("drafts-check", () => {
+    TAURI.event.emitTo("main", "drafts-dirty", { label: me.label, dirty: window.composeDirty() }).catch(() => {});
+  });
+  TAURI.event.listen("drafts-save", async () => {
+    if (window.composeDirty()) { try { await save(); } catch { /* (said in the window) */ } }
+    state.dirty = false;
+    TAURI.event.emitTo("main", "drafts-saved", { label: me.label }).catch(() => {});
+  });
+  TAURI.event.listen("drafts-keep", async () => {
+    let id = null;
+    try { id = await window.composeKeep(); } catch (err) { say(`The draft wasn't saved: ${err}`, true); }
+    TAURI.event.emitTo("main", "drafts-kept", { label: me.label, id }).catch(() => {});
+  });
 }
 
 function renderFiles() {
@@ -297,8 +354,9 @@ function draft() {
     cc: $("c-cc").value,
     bcc: $("c-bcc").value,
     subject: $("c-subject").value,
-    html: $("c-body").innerHTML,
-    text: state.plain ? plainText($("c-body")) : $("c-body").innerText,
+    html: withFont($("c-body").innerHTML),
+    // (the spaces a Tab put in are no-break ones on screen: plain ones in the text sent)
+    text: (state.plain ? plainText($("c-body")) : $("c-body").innerText).replace(/ /g, " "),
     plain: !!state.plain,
     in_reply_to: state.inReplyTo,
     references: state.references,
@@ -323,7 +381,7 @@ function setPlain(on) {
     b.tabIndex = mine ? 0 : -1;
   }
   document.body.classList.toggle("plain-text", on);
-  for (const b of document.querySelectorAll("#c-bar [data-cmd], #c-link, #c-highlight")) b.disabled = on;
+  for (const b of document.querySelectorAll("#c-bar [data-cmd], #c-link, #c-highlight, #c-font, #c-size, #c-color")) b.disabled = on;
 }
 
 /** The text as sent in plain text: quoted parts (blockquotes) as "> " lines, as Eleonora quotes. */
@@ -433,7 +491,7 @@ function load(d) {
   $("c-bcc").value = d.bcc || "";
   if (d.bcc) $("c-bcc-row").hidden = false;
   $("c-subject").value = d.subject || "";
-  $("c-body").innerHTML = d.html || "";
+  $("c-body").innerHTML = withoutFont(d.html || "");
   linesNotParagraphs($("c-body"));
   state.inReplyTo = d.in_reply_to || null;
   state.references = d.references || [];
@@ -542,7 +600,7 @@ async function send() {
     // into the Out mailbox, going now in the background: the window closes at once (how it went
     // shows in the main window's status bar; one that can't go yet waits in Out and is retried)
     // (the autosaved draft is removed once the message is in Out)
-    await invoke("send_message", { draft: d, draftId: state.draftId ?? null });
+    await invoke("send_message", { draft: d, draftId: state.draftId ?? null, ai: aiInfo() });
     state.dirty = false;
     if (embedded) window.parent.mainStatus?.(`Sending from ${d.from}…`);
     closeWindow();
@@ -550,6 +608,8 @@ async function send() {
     say(`Not sent: ${err}`, true);
     $("c-send").disabled = false;
     state.sending = false;
+    // (said in a window of its own too, never only in the status line)
+    tell("The message wasn't sent", `${err}\n\nCorrect it, then Send again.`);
   }
 }
 
@@ -575,11 +635,11 @@ async function queueLater() {
   if (!d.subject.trim() && !(await askYesNo("No subject", "Queue it without a subject?", "Queue without a subject", "Add a subject"))) { $("c-subject").focus(); return; }
   state.sending = true;
   try {
-    await invoke("queue_message", { draft: d, sendAt: Math.floor(when.getTime() / 1000) });
+    await invoke("queue_message", { draft: d, sendAt: Math.floor(when.getTime() / 1000), draftId: state.draftId ?? null, ai: aiInfo() });
     if (state.draftId != null) await invoke("delete_draft", { id: state.draftId }).catch(() => {});
     else if (state.serverCopy) await invoke("draft_copy_remove", { copy: state.serverCopy }).catch(() => {});
     state.dirty = false;
-    const at = when.toLocaleString([], { weekday: "short", month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
+    const at = whenText(when, { weekday: "short", month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
     say(`Queued for ${at} (Mailbox ▸ Out).`);
     if (embedded) window.parent.mainStatus?.(`Queued for ${at}: it waits in the Out mailbox.`);
     setTimeout(closeWindow, 600);
@@ -592,11 +652,11 @@ async function queueLater() {
 async function save() {
   try {
     // (Save Draft also keeps it in Drafts on the account's server; autosave keeps it here only)
-    state.draftId = await invoke("save_draft", { id: state.draftId, draft: draft(), server: true });
+    state.draftId = await invoke("save_draft", { id: state.draftId, draft: draft(), server: true, ai: aiInfo() });
     state.serverCopy = null; // (recorded with the draft now)
     state.dirty = false;
     state.keptByUser = true;
-    state.savedAt = new Date().toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+    state.savedAt = dateFormat({ hour: "numeric", minute: "2-digit" }).format(Date.now());
     say(`Draft saved at ${state.savedAt}; putting it in Drafts on the server…`);
   } catch (err) {
     say(`The draft wasn't saved: ${err}`, true);
@@ -607,7 +667,7 @@ async function save() {
  *  other. A click
  *  attaches one and closes the list; Ctrl or Shift + click attaches and keeps it open. */
 const attachMenu = $("c-attach-menu");
-const attachWhen = new Intl.DateTimeFormat("en-US", { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
+const attachWhen = dateFormat({ month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
 let recentList = null; // (read when the window opens, again at each Attach)
 function attachSize(n) {
   return n < 1024 ? `${n} bytes` : n < 1048576 ? `${Math.round(n / 1024)} KB` : `${(n / 1048576).toFixed(1)} MB`;
@@ -807,13 +867,106 @@ document.addEventListener("paste", async (e) => {
   say(pictures.length === 1 ? "Picture pasted into the message." : `${pictures.length} pictures pasted into the message.`);
 });
 
+// ---- Draft with AI (docs/AI.md): the model chosen in Settings ▸ AI models and agents writes a
+// start of the reply where the cursor is, from the message and the user's own earlier messages to
+// this person; the user changes it before sending. What went to the model is in the log, and the
+// message carries the AI mark (only for the user: nothing in what's sent says so).
+
+/** The words a model wrote here, and whether the user changed them (for the AI mark). */
+function aiInfo() {
+  if (!state.ai) return null;
+  const norm = (s) => s.replace(/\s+/g, " ").trim();
+  return { model: state.ai.model, provider: state.ai.provider, log: state.ai.log, edited: !norm($("c-body").innerText).includes(state.ai.words) };
+}
+// (where the cursor was in the text, so the words go there when Write is pressed in the box)
+let aiPlace = null;
+document.addEventListener("selectionchange", () => {
+  const s = getSelection();
+  if (s.rangeCount && $("c-body").contains(s.anchorNode)) aiPlace = s.getRangeAt(0).cloneRange();
+});
+// (shown only when a model is set up: one on this computer, or one with its key)
+if ((mode === "reply" || mode === "replyAll") && sourceId != null) {
+  invoke("ai_providers").then((o) => {
+    const p = o.providers?.[0];
+    $("c-ai").hidden = !(p && (p.local || p.has_key));
+  }).catch(() => {});
+}
+$("c-ai").addEventListener("click", () => {
+  const box = $("c-ai-box");
+  box.hidden = !box.hidden;
+  if (!box.hidden) $("c-ai-say").focus();
+});
+$("c-ai-say").addEventListener("keydown", (e) => {
+  if (e.key === "Enter") { e.preventDefault(); draftWithAi(); }
+  if (e.key === "Escape") { $("c-ai-box").hidden = true; $("c-body").focus(); }
+});
+$("c-ai-go").addEventListener("click", () => draftWithAi());
+
+async function draftWithAi() {
+  if (state.aiBusy) return;
+  state.aiBusy = true;
+  $("c-ai-go").disabled = true;
+  const started = Date.now();
+  // (never a silent wait: the seconds count up while the model writes)
+  const tick = () => say(`Writing a start of the reply… ${Math.round((Date.now() - started) / 1000)} s (a model can take a minute)`);
+  tick();
+  let timer = setInterval(tick, 1000);
+  const ask = () => invoke("ai_draft_reply", { id: sourceId, instruction: $("c-ai-say").value.trim() || null });
+  try {
+    let w;
+    try {
+      w = await ask();
+    } catch (err) {
+      // a model on another company's computers: asked once what goes out (docs/AI.md)
+      const m = /^consent:([^:]+): ([\s\S]*)$/.exec(String(err));
+      if (!m) throw err;
+      clearInterval(timer);
+      const ok = await askYesNo("Send this to the AI model?", m[2], "Allow and Write", "Don't Send");
+      if (!ok) { say("Nothing was sent to the model."); return; }
+      await invoke("ai_consent_set", { id: m[1], allowed: true });
+      timer = setInterval(tick, 1000);
+      w = await ask();
+    }
+    $("c-body").focus();
+    const sel = getSelection();
+    if (aiPlace && $("c-body").contains(aiPlace.startContainer)) {
+      sel.removeAllRanges();
+      sel.addRange(aiPlace);
+    } else {
+      const start = document.createRange();
+      start.setStart($("c-body"), 0);
+      start.collapse(true);
+      sel.removeAllRanges();
+      sel.addRange(start);
+    }
+    // (as typing does: Undo takes it back)
+    if (state.plain) {
+      document.execCommand("insertText", false, `${w.text}\n\n`);
+    } else {
+      const esc = (s) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+      document.execCommand("insertHTML", false, w.text.split(/\n{2,}/).map((p) => `<p>${esc(p).replace(/\n/g, "<br>")}</p>`).join(""));
+    }
+    state.ai = { model: w.model, provider: w.provider, log: w.log, words: w.text.replace(/\s+/g, " ").trim() };
+    state.dirty = true;
+    $("c-ai-box").hidden = true;
+    const words = w.text.split(/\s+/).filter(Boolean).length;
+    say(`${words} words written by ${w.model || w.provider} (${w.provider}${w.local ? ", on this computer" : ""}). Read it and change what you like: words in [brackets] are for you to fill in. It's marked as written by AI, for you only.`);
+  } catch (err) {
+    say(`Draft with AI didn't write anything: ${err}`, true);
+  } finally {
+    clearInterval(timer);
+    state.aiBusy = false;
+    $("c-ai-go").disabled = false;
+  }
+}
+
 /** Saves the message into Drafts every 20 s while it changes, silently. */
 const AUTOSAVE_EVERY = 20_000;
 setInterval(async () => {
   if (!state.dirty || state.sending || state.autosaving) return;
   state.autosaving = true;
   try {
-    state.draftId = await invoke("save_draft", { id: state.draftId, draft: draft() });
+    state.draftId = await invoke("save_draft", { id: state.draftId, draft: draft(), ai: aiInfo() });
     state.serverCopy = null; // (recorded with the draft now)
     state.dirty = false;
     state.autosaved = true;
@@ -945,10 +1098,91 @@ async function spellLanguage() {
   return list.value;
 }
 
+/** Your Always change pairs (wrong word, lowercase → right word), and whether typing fixes them
+ *  (setting `autocorrect`: "on" / "off"; unset = on, except in the Classic Eudora look). Read when the window opens and again whenever it gets the focus. */
+const autoFix = { pairs: new Map(), setting: "" };
+async function loadAutoFix() {
+  try {
+    const [lists, setting, underline] = await Promise.all([invoke("spell_words"), invoke("setting", { key: "autocorrect" }).catch(() => ""), invoke("setting", { key: "spell-underline" }).catch(() => "")]);
+    autoFix.pairs = new Map((lists.changes || []).map(([from, to]) => [from.toLowerCase(), to]));
+    autoFix.setting = String(setting || "").replace(/"/g, "");
+    // (Settings ▸ Writing ▸ Spelling: the red wavy lines on or off)
+    const on = String(underline || "").replace(/"/g, "") !== "off";
+    for (const id of ["c-body", "c-subject", "c-ai-say"]) { const f = $(id); if (f) f.spellcheck = on; }
+  } catch { /* (none) */ }
+}
+loadAutoFix();
+window.addEventListener("focus", loadAutoFix);
+const fixesAsYouType = () => autoFix.pairs.size > 0 && (autoFix.setting ? autoFix.setting === "on" : skin !== "eudora-classic");
+/** What a word is always changed to, in the word's own capitals ("Teh" → "The"); null = none. */
+function alwaysChange(word) {
+  const to = autoFix.pairs.get(word.toLowerCase());
+  if (!to) return null;
+  if (word.length > 1 && word === word.toUpperCase() && word !== word.toLowerCase()) return to.toUpperCase();
+  if (word[0] !== word[0].toLowerCase()) return to[0].toUpperCase() + to.slice(1);
+  return to;
+}
+const WORDS = /[\p{L}\p{M}'’]+/gu;
+/** Check Spelling's first step: every word on the Always change list changed, in the subject and
+ *  the text; how many. */
+function applyAlwaysChanges(nodes, subject) {
+  if (!autoFix.pairs.size) return 0;
+  let n = 0;
+  const fix = (text) => text.replace(WORDS, (w) => { const to = alwaysChange(w); if (to && to !== w) { n += 1; return to; } return w; });
+  const s = fix(subject.value);
+  if (s !== subject.value) subject.value = s;
+  for (const node of nodes) {
+    const t = fix(node.nodeValue);
+    if (t !== node.nodeValue) node.nodeValue = t;
+  }
+  if (n) state.dirty = true;
+  return n;
+}
+
+// Fix as you type: a word on the Always change list is changed as the space or punctuation after
+// it is typed (Ctrl+Z takes it back)
+$("c-body").addEventListener("input", (e) => {
+  if (e.inputType !== "insertText" || !e.data || !/^[\s.,;:!?)\]"”]$/u.test(e.data) || !fixesAsYouType()) return;
+  const sel = getSelection();
+  const node = sel?.anchorNode;
+  if (!sel?.isCollapsed || node?.nodeType !== Node.TEXT_NODE) return;
+  const at = sel.anchorOffset;
+  const before = node.nodeValue.slice(0, at - 1);
+  const word = before.match(/[\p{L}\p{M}'’]+$/u)?.[0];
+  const to = word && alwaysChange(word);
+  if (!to || to === word) return;
+  const start = at - 1 - word.length;
+  const r = document.createRange();
+  r.setStart(node, start);
+  r.setEnd(node, at - 1);
+  sel.removeAllRanges();
+  sel.addRange(r);
+  document.execCommand("insertText", false, to);
+  // the caret back after the space or mark just typed
+  const after = getSelection();
+  if (after?.anchorNode?.nodeType === Node.TEXT_NODE && after.anchorNode.nodeValue.length >= after.anchorOffset + 1) {
+    after.collapse(after.anchorNode, after.anchorOffset + 1);
+  }
+});
+$("c-subject").addEventListener("input", (e) => {
+  if (e.inputType !== "insertText" || !e.data || !/^[\s.,;:!?)\]"”]$/u.test(e.data) || !fixesAsYouType()) return;
+  const f = e.target;
+  const at = f.selectionStart;
+  if (at !== f.selectionEnd) return;
+  const word = f.value.slice(0, at - 1).match(/[\p{L}\p{M}'’]+$/u)?.[0];
+  const to = word && alwaysChange(word);
+  if (!to || to === word) return;
+  f.setRangeText(to, at - 1 - word.length, at - 1, "end");
+  f.selectionStart = f.selectionEnd = at - word.length + to.length;
+});
+
 async function checkSpelling() {
   const nodes = spellNodes();
   const subject = $("c-subject");
   let found;
+  await loadAutoFix();
+  const changed = applyAlwaysChanges(nodes, subject);
+  if (changed) say(`${changed === 1 ? "1 word" : `${changed} words`} changed by your Always change list.`);
   const language = await spellLanguage();
   try { found = await invoke("spell_check", { texts: [subject.value, ...nodes.map((n) => n.nodeValue)], language: language || null }); } catch (err) { say(`Spelling: ${err}`, true); return; }
   spelling.items = [];
@@ -956,7 +1190,7 @@ async function checkSpelling() {
     for (const m of list) spelling.items.push({ ...m, node: i === 0 ? null : nodes[i - 1] });
   });
   spelling.at = -1;
-  if (!spelling.items.length) { if ($("c-spell-box").open) $("c-spell-box").close(); say("No spelling mistakes found."); return; }
+  if (!spelling.items.length) { if ($("c-spell-box").open) $("c-spell-box").close(); say(changed ? `${changed === 1 ? "1 word" : `${changed} words`} changed by your Always change list; no other spelling mistakes.` : "No spelling mistakes found."); return; }
   if (!$("c-spell-box").open) $("c-spell-box").showModal();
   nextMistake();
 }
@@ -1004,6 +1238,18 @@ $("c-spell-change").addEventListener("click", () => {
   state.dirty = true;
   nextMistake();
 });
+// Change Always: this change now, and from now on (in Check Spelling, and as you type when that's on)
+$("c-spell-change-always").addEventListener("click", async () => {
+  const m = spelling.items[spelling.at];
+  const to = $("c-spell-to").value.trim();
+  if (!m || m.action === "delete" || !to || to === m.word) { $("c-spell-change").click(); return; }
+  try {
+    await invoke("spell_change_add", { from: m.word, to });
+    autoFix.pairs.set(m.word.toLowerCase(), to);
+    say(`“${m.word}” is now always changed to “${to}” (Settings ▸ Writing ▸ Spelling ▸ Your Dictionary lists the changes).`);
+  } catch (err) { say(`Keeping the change: ${err}`, true); }
+  $("c-spell-change").click();
+});
 $("c-spell-ignore").addEventListener("click", nextMistake);
 $("c-spell-ignore-all").addEventListener("click", () => {
   const m = spelling.items[spelling.at];
@@ -1017,8 +1263,15 @@ $("c-spell-add").addEventListener("click", async () => {
   spelling.ignored.add(m.word.toLowerCase());
   nextMistake();
 });
+$("c-spell-ignore-always").addEventListener("click", async () => {
+  const m = spelling.items[spelling.at];
+  if (!m) return;
+  try { await invoke("spell_add", { word: m.word, ignore: true }); } catch (err) { say(`Ignoring the word: ${err}`, true); }
+  spelling.ignored.add(m.word.toLowerCase());
+  nextMistake();
+});
 $("c-spell-done").addEventListener("click", () => $("c-spell-box").close());
-// another language: kept for next time (Settings ▸ Mail ▸ Spelling too), then the whole message checked again
+// another language: kept for next time (Settings ▸ Writing ▸ Spelling too), then the whole message checked again
 $("c-spell-lang").addEventListener("change", async (e) => {
   try { await invoke("set_setting", { key: "spell-language", value: e.target.value }); } catch (err) { say(`Spelling language: ${err}`, true); }
   checkSpelling();
@@ -1310,7 +1563,242 @@ function toggleHighlight() {
 $("c-highlight").addEventListener("mousedown", (e) => e.preventDefault()); // keep the selection in the text
 $("c-highlight").addEventListener("click", toggleHighlight);
 
+// ------------------------------------------------------------------ font, size, and color. The
+// buttons change the text chosen (or what's typed next); the defaults (Settings ▸ Font for new
+// messages, setting "compose-font") are what the whole message starts in, sent as one <div>
+// around it, which a draft opened again takes off.
+let fontDefaults = {};
+const FONT_MARK = "data-eleonora-font";
+
+function withFont(html) {
+  html = html.replace(/\u200b/g, "");
+  const css = mailFontCss(fontDefaults);
+  return css && !state.plain ? `<div ${FONT_MARK}="" style="${css.replace(/"/g, "'")}">${html}</div>` : html;
+}
+function withoutFont(html) {
+  const box = document.createElement("div");
+  box.innerHTML = html;
+  const only = box.children.length === 1 && box.firstElementChild;
+  return only && only.hasAttribute(FONT_MARK) ? only.innerHTML : html;
+}
+
+/** The defaults shown in the text being written. */
+function applyFontDefaults() {
+  const body = $("c-body");
+  body.style.fontFamily = fontDefaults.family || "";
+  body.style.fontSize = Number(fontDefaults.size) > 7 ? `${fontDefaults.size}pt` : "";
+  body.style.color = fontDefaults.color || "";
+  showFontAtCaret();
+}
+async function loadFontDefaults() {
+  try { fontDefaults = JSON.parse((await invoke("setting", { key: "compose-font" })) || "{}") || {}; } catch { fontDefaults = {}; }
+  applyFontDefaults();
+}
+
+/** A command on the text chosen, as CSS (spans rather than <font>). The font, size, and color
+ *  menus keep the selection in the text (a press on them never takes it), so this works on
+ *  what's chosen, or on what's typed next. */
+function styleText(command, value) {
+  if (state.plain) return;
+  $("c-body").focus();
+  document.execCommand("styleWithCSS", false, true);
+  document.execCommand(command, false, value);
+  document.execCommand("styleWithCSS", false, false);
+  state.dirty = true;
+  showFontAtCaret();
+}
+
+/** A size in points on the text chosen (the browser's own command knows only sizes 1 to 7: the
+ *  words are given size 7, which is then turned into points). Nothing chosen: what's typed next. */
+function setFontSizePt(pt) {
+  if (state.plain) return;
+  const body = $("c-body");
+  body.focus();
+  const sel = getSelection();
+  if (!sel.rangeCount || !body.contains(sel.anchorNode)) return;
+  if (sel.isCollapsed) {
+    // (a place to type into, at that size; the empty mark is taken out when sending)
+    const span = document.createElement("span");
+    span.style.fontSize = `${pt}pt`;
+    span.textContent = "\u200b";
+    const r = sel.getRangeAt(0);
+    r.insertNode(span);
+    r.setStart(span.firstChild, 1);
+    r.collapse(true);
+    sel.removeAllRanges();
+    sel.addRange(r);
+  } else {
+    document.execCommand("styleWithCSS", false, true);
+    document.execCommand("fontSize", false, "7");
+    document.execCommand("styleWithCSS", false, false);
+    for (const e of body.querySelectorAll('span[style*="xxx-large"], font[size="7"]')) {
+      if (e.tagName === "FONT") { e.removeAttribute("size"); }
+      e.style.fontSize = `${pt}pt`;
+    }
+  }
+  state.dirty = true;
+  showFontAtCaret();
+}
+
+/** The font and size where the cursor is, shown on the two menu buttons. */
+function showFontAtCaret() {
+  const sel = getSelection();
+  const node = sel.rangeCount && $("c-body").contains(sel.anchorNode) ? sel.anchorNode : $("c-body");
+  const at = node.nodeType === 1 ? node : node.parentElement;
+  const cs = getComputedStyle(at);
+  const first = (f) => f.split(",")[0].replace(/['"]/g, "").trim().toLowerCase();
+  const font = MAIL_FONTS.find(([, family]) => family && first(family) === first(cs.fontFamily));
+  const fontLabel = $("c-font").querySelector(".c-menu-label");
+  fontLabel.textContent = font ? font[0] : "Default";
+  fontLabel.style.fontFamily = font ? font[1] : "";
+  const pt = Math.round(parseFloat(cs.fontSize) * 0.75 * 2) / 2;
+  $("c-size").querySelector(".c-menu-label").textContent = String(pt);
+}
+
+/** A toolbar menu (font, size): a button that opens a list; a press never takes the selection
+ *  from the text, so the choice applies to the words chosen. */
+function toolbarMenu(button, items, pick) {
+  const menu = document.createElement("div");
+  menu.className = "c-menu-list";
+  menu.setAttribute("role", "menu");
+  menu.hidden = true;
+  document.body.append(menu);
+  const close = () => { menu.hidden = true; button.setAttribute("aria-expanded", "false"); };
+  for (const it of items) {
+    const b = document.createElement("button");
+    b.type = "button";
+    b.setAttribute("role", "menuitem");
+    b.textContent = it.label;
+    if (it.family) b.style.fontFamily = it.family;
+    b.addEventListener("mousedown", (e) => e.preventDefault());
+    b.addEventListener("click", () => { close(); pick(it.value); });
+    menu.append(b);
+  }
+  button.addEventListener("mousedown", (e) => e.preventDefault());
+  button.addEventListener("click", () => {
+    if (!menu.hidden) { close(); return; }
+    document.querySelectorAll(".c-menu-list").forEach((m) => { m.hidden = true; });
+    menu.hidden = false;
+    button.setAttribute("aria-expanded", "true");
+    const r = button.getBoundingClientRect();
+    menu.style.left = `${Math.max(4, Math.min(r.left, innerWidth - menu.offsetWidth - 8))}px`;
+    menu.style.top = `${r.bottom + 2}px`;
+    menu.style.maxHeight = `${Math.max(120, innerHeight - r.bottom - 12)}px`;
+  });
+  menu.addEventListener("keydown", (e) => {
+    const all = [...menu.querySelectorAll("button")];
+    const at = all.indexOf(document.activeElement);
+    if (e.key === "Escape") { e.preventDefault(); close(); $("c-body").focus(); }
+    else if (e.key === "ArrowDown") { e.preventDefault(); all[(at + 1) % all.length].focus(); }
+    else if (e.key === "ArrowUp") { e.preventDefault(); all[(at - 1 + all.length) % all.length].focus(); }
+  });
+  button.addEventListener("keydown", (e) => {
+    if (e.key === "ArrowDown" && !menu.hidden) { e.preventDefault(); menu.querySelector("button")?.focus(); }
+  });
+  document.addEventListener("mousedown", (e) => { if (!menu.hidden && !menu.contains(e.target) && !button.contains(e.target)) close(); });
+}
+
+toolbarMenu($("c-font"), MAIL_FONTS.map(([label, family]) => ({ label, family, value: family })),
+  (family) => styleText("fontName", family || fontDefaults.family || "inherit"));
+toolbarMenu($("c-size"), MAIL_SIZES.map((pt) => ({ label: String(pt), value: pt })), (pt) => setFontSizePt(pt));
+loadFontDefaults();
+window.__TAURI__?.event?.listen?.("compose-font", () => loadFontDefaults());
+document.addEventListener("selectionchange", () => { if ($("c-body").contains(getSelection().anchorNode)) showFontAtCaret(); });
+
+// the color menu: the usual colors, Automatic, and More Colors… (the system's color picker)
+(() => {
+  const menu = $("c-colors");
+  const button = $("c-color");
+  const close = () => { menu.hidden = true; button.setAttribute("aria-expanded", "false"); };
+  // the words chosen when the menu opened: put back before each color (the color picker's own
+  // window takes the focus, and the text it colors must stay the same)
+  let saved = null;
+  const remember = () => {
+    const sel = getSelection();
+    saved = sel.rangeCount && $("c-body").contains(sel.anchorNode) ? sel.getRangeAt(0).cloneRange() : null;
+  };
+  const color = (c) => {
+    const body = $("c-body");
+    body.focus();
+    if (saved) { const sel = getSelection(); sel.removeAllRanges(); sel.addRange(saved.cloneRange()); }
+    styleText("foreColor", c || fontDefaults.color || "inherit");
+    // (the same words stay chosen for the next color)
+    const sel = getSelection();
+    if (sel.rangeCount && body.contains(sel.anchorNode)) saved = sel.getRangeAt(0).cloneRange();
+    button.querySelector(".c-color-mark").style.borderBottomColor = c || "currentColor";
+  };
+  const pick = (c) => { close(); color(c); };
+  for (const [name, color] of MAIL_COLORS) {
+    const b = document.createElement("button");
+    b.type = "button";
+    b.className = color ? "c-swatch" : "c-swatch c-swatch-auto";
+    b.setAttribute("role", "menuitem");
+    b.title = name;
+    b.setAttribute("aria-label", name);
+    if (color) b.style.background = color; else b.textContent = "Automatic";
+    b.addEventListener("mousedown", (e) => e.preventDefault());
+    b.addEventListener("click", () => pick(color));
+    menu.append(b);
+  }
+  const more = document.createElement("label");
+  more.className = "c-swatch-more";
+  more.textContent = "More Colors… ";
+  const input = document.createElement("input");
+  input.type = "color";
+  input.setAttribute("aria-label", "More colors");
+  // the color shows on the words while it's being chosen in the picker, not only once it closes
+  input.addEventListener("input", () => color(input.value));
+  input.addEventListener("change", () => pick(input.value));
+  more.append(input);
+  menu.append(more);
+  button.addEventListener("mousedown", (e) => e.preventDefault());
+  button.addEventListener("click", () => {
+    menu.hidden = !menu.hidden;
+    button.setAttribute("aria-expanded", String(!menu.hidden));
+    if (menu.hidden) return;
+    remember();
+    const r = button.getBoundingClientRect();
+    menu.style.left = `${Math.max(4, Math.min(r.left, innerWidth - menu.offsetWidth - 8))}px`;
+    menu.style.top = `${r.bottom + 2}px`;
+    menu.querySelector("button")?.focus();
+  });
+  menu.addEventListener("keydown", (e) => { if (e.key === "Escape") { e.preventDefault(); close(); $("c-body").focus(); } });
+  document.addEventListener("mousedown", (e) => { if (!menu.hidden && !menu.contains(e.target) && !button.contains(e.target)) close(); });
+})();
+
 // the keys (Word's and Outlook's have none for these; Gmail's Ctrl+Shift+X is strikethrough)
+// Tab while writing:
+// in a list it indents the item, else it puts in spaces up to the next tab stop (every 4
+// characters on the line), as classic Eudora's message window did, never leaving the text.
+// Shift+Tab outdents a list item, and elsewhere still moves back out of the text, so the
+// keyboard can always leave it (Ctrl+Tab / Ctrl+F6 go to the next window).
+const TAB_STOP = 4;
+$("c-body").addEventListener("keydown", (e) => {
+  if (e.key !== "Tab" || e.ctrlKey || e.metaKey || e.altKey) return;
+  const sel = window.getSelection();
+  const at = sel?.anchorNode;
+  const inList = !state.plain && at && (at.nodeType === 1 ? at : at.parentElement)?.closest?.("li");
+  if (e.shiftKey) {
+    if (inList) { e.preventDefault(); document.execCommand("outdent"); state.dirty = true; }
+    return;
+  }
+  e.preventDefault();
+  if (inList) { document.execCommand("indent"); state.dirty = true; return; }
+  // the column the caret is at on its line, for the next tab stop
+  let column = 0;
+  if (sel && sel.rangeCount) {
+    const r = sel.getRangeAt(0).cloneRange();
+    const block = (at?.nodeType === 1 ? at : at?.parentElement)?.closest?.("div, p, li, blockquote, td") || $("c-body");
+    r.setStart(block, 0);
+    const before = r.toString();
+    column = before.length - (before.lastIndexOf("\n") + 1);
+  }
+  const spaces = TAB_STOP - (column % TAB_STOP);
+  // (no-break spaces where they'd otherwise fold into one)
+  document.execCommand("insertText", false, " ".repeat(spaces));
+  state.dirty = true;
+});
+
 $("c-body").addEventListener("keydown", (e) => {
   if (!(e.ctrlKey || e.metaKey) || !e.shiftKey || e.altKey || state.plain) return;
   const key = e.key.toLowerCase();
@@ -1371,8 +1859,75 @@ async function pasteFromMenu() {
   }
   say("Paste with Ctrl+V: Eleonora wasn't allowed to read the clipboard from the menu.", true);
 }
-$("c-body").addEventListener("contextmenu", (e) => {
+/** The word under the pointer in the message text: its text node and where it starts and ends,
+ *  or null (not on a word). Letters, marks, digits, and apostrophes inside a word count. */
+function wordAt(x, y) {
+  let node, offset;
+  if (document.caretPositionFromPoint) {
+    const p = document.caretPositionFromPoint(x, y);
+    if (p) { node = p.offsetNode; offset = p.offset; }
+  } else if (document.caretRangeFromPoint) {
+    const r = document.caretRangeFromPoint(x, y);
+    if (r) { node = r.startContainer; offset = r.startOffset; }
+  }
+  if (!node || node.nodeType !== Node.TEXT_NODE || !$("c-body").contains(node)) return null;
+  const text = node.nodeValue;
+  const inWord = (c) => /[\p{L}\p{M}\p{N}'’]/u.test(c);
+  let start = offset;
+  let end = offset;
+  while (start > 0 && inWord(text[start - 1])) start -= 1;
+  while (end < text.length && inWord(text[end])) end += 1;
+  // (apostrophes at either end belong to quotes, not the word)
+  while (start < end && /['’]/.test(text[start])) start += 1;
+  while (end > start && /['’]/.test(text[end - 1])) end -= 1;
+  if (end <= start || !/\p{L}/u.test(text.slice(start, end))) return null;
+  return { node, start, end, word: text.slice(start, end) };
+}
+
+/** A right-click on a misspelled word (the red wavy line) offers the spell checker's suggestions
+ *  first,
+ *  then the usual menu; a suggestion replaces the word, and Undo takes it back. */
+async function spellingAt(e) {
+  const at = wordAt(e.clientX, e.clientY);
+  if (!at || spelling.ignored.has(at.word.toLowerCase())) return null;
+  let found;
+  try {
+    const language = await spellLanguage();
+    [found] = await invoke("spell_check", { texts: [at.word], language: language || null });
+  } catch { return null; }
+  const m = found?.find((f) => f.word === at.word) || found?.[0];
+  if (!m) return null;
+  const replace = (to) => () => {
+    // (the word may have moved if the text changed meanwhile: only replaced while it's still there)
+    if (at.node.nodeValue.slice(at.start, at.end) !== at.word) { say("The word changed before the suggestion was chosen.", true); return; }
+    const r = document.createRange();
+    r.setStart(at.node, at.start);
+    r.setEnd(at.node, at.end);
+    const sel = getSelection();
+    sel.removeAllRanges();
+    sel.addRange(r);
+    document.execCommand("insertText", false, to);
+  };
+  const items = m.suggestions.slice(0, 7).map((w) => {
+    const b = menuItem(w, "", replace(w));
+    b.classList.add("c-menu-suggestion");
+    return b;
+  });
+  if (!items.length) items.push(menuItem("No spelling suggestions", "", () => {}, false));
+  items.push(
+    menuItem(`Ignore “${at.word}”`, "", () => { spelling.ignored.add(at.word.toLowerCase()); say(`“${at.word}” is ignored in this message.`); }),
+    menuItem("Add to Dictionary", "", async () => {
+      try { await invoke("spell_add", { word: at.word }); spelling.ignored.add(at.word.toLowerCase()); say(`“${at.word}” added to the dictionary.`); }
+      catch (err) { say(`Adding the word: ${err}`, true); }
+    }),
+    el("hr"),
+  );
+  return items;
+}
+
+$("c-body").addEventListener("contextmenu", async (e) => {
   e.preventDefault();
+  const suggestions = await spellingAt(e);
   const sel = getSelection();
   const chosen = sel.rangeCount && !sel.isCollapsed;
   const rich = !state.plain;
@@ -1398,6 +1953,7 @@ $("c-body").addEventListener("contextmenu", (e) => {
     menuItem("Check Spelling", "Ctrl+6", () => $("c-spell").click()),
   );
   if (state.plain) textMenu.append(el("hr"), menuItem("Switch to HTML to format…", "", () => chooseFormat(false)));
+  if (suggestions) textMenu.prepend(...suggestions);
   textMenu.hidden = false;
   const { innerWidth, innerHeight } = window;
   textMenu.style.left = `${Math.max(4, Math.min(e.clientX, innerWidth - textMenu.offsetWidth - 8))}px`;
@@ -1419,7 +1975,7 @@ window.addEventListener("blur", () => { textMenu.hidden = true; });
 
 /** Classic Eudora's BossWatch "Speak addresses" (compmsgd.cpp): before a Reply to All, or a
  *  message to more than a few people, who it goes to is said aloud and asked once more, so a
- *  reply meant for one doesn't reach everyone (Settings ▸ General ▸ Speech; this computer only).
+ *  reply meant for one doesn't reach everyone (Settings ▸ Accessibility and sound ▸ Read aloud and voices; this computer only).
  *  True = send. */
 async function bossWatch(d) {
   let when = "off";
@@ -1438,4 +1994,26 @@ async function bossWatch(d) {
   // said by the main window, with the speech chosen there
   window.__TAURI__?.event?.emit("speak-request", text).catch?.(() => {});
   return askYesNo(`Send to ${names.length} ${names.length === 1 ? "person" : "people"}?`, text, "Send", "Don't send");
+}
+
+// Ctrl+F6 / Ctrl+Tab: written inside the main window, the main window's next window tab (its
+// window tabs: Settings ▸ Look); this frame would otherwise keep the keys
+// Ctrl+F4 closes this message (asking first when it has changes), inside the main window or in
+// a window of its own
+document.addEventListener("keydown", (e) => {
+  if (e.key === "F4" && e.ctrlKey && !e.altKey) {
+    e.preventDefault();
+    e.stopPropagation();
+    window.composeAction?.("close");
+  }
+}, true);
+if (frameId) {
+  document.addEventListener("keydown", (e) => {
+    // (Ctrl+1 too: back to the list and preview)
+    if (!((e.key === "F6" || e.key === "Tab" || e.code === "Digit1" || e.code === "Numpad1") && e.ctrlKey && !e.altKey)) return;
+    try {
+      e.preventDefault();
+      window.parent.document.dispatchEvent(new KeyboardEvent("keydown", { key: e.key, code: e.code, ctrlKey: true, shiftKey: e.shiftKey }));
+    } catch { /* (a window of its own) */ }
+  }, true);
 }

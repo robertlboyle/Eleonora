@@ -1,6 +1,6 @@
 //! Attachments kept as files.
 //!
-//! With Settings ▸ Library ▸ **Keep attachments as files** on, each message's attachments are
+//! With Settings ▸ Data Files ▸ **Keep attachments as files** on, each message's attachments are
 //! written once per content into `Attachments/<year>/<month>/<name>` (the message's date), read
 //! only, marked as downloaded from the Internet, and the message's record in the packs keeps the
 //! message with their encoded bodies cut out plus a list of the cuts (`Cut`). Reading the record
@@ -42,7 +42,7 @@ const MAGIC: &[u8; 4] = b"EDT1";
 /// Encoded parts smaller than this stay in the message (the cut list would cost more).
 const MIN_CUT: usize = 512;
 
-/// Settings ▸ Library ▸ Keep attachments as files.
+/// Settings ▸ Data Files ▸ Attachments as files.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Options {
@@ -527,7 +527,7 @@ pub struct Job {
     pub last: String,
 }
 
-/// What Settings ▸ Library shows.
+/// What Settings ▸ Data Files shows.
 #[derive(Clone, Debug, Serialize)]
 pub struct Status {
     pub options: Options,

@@ -301,6 +301,20 @@ struct RecordMeta<'a> {
     folder: &'a str,
 }
 
+/// A classic folder path with ".fol" / ".mbx" taken off each level ("356Stuff.fol/356Ads.mbx" =
+/// "356Stuff/356Ads"); "In" and "Out" keep their names (an account of its own).
+pub(crate) fn without_classic_endings(path: &str) -> String {
+    path.split(['/', '\\'])
+        .map(str::trim)
+        .filter(|p| !p.is_empty())
+        .map(|p| {
+            let lower = p.to_ascii_lowercase();
+            if lower.ends_with(".fol") || lower.ends_with(".mbx") { p[..p.len() - 4].trim() } else { p }
+        })
+        .collect::<Vec<_>>()
+        .join("/")
+}
+
 pub fn import(library: &mut Library, paths: &[PathBuf], options: &ImportOptions, progress: &dyn Progress) -> Result<ImportReport> {
     let started = Instant::now();
     if paths.is_empty() {
@@ -345,6 +359,21 @@ pub fn import(library: &mut Library, paths: &[PathBuf], options: &ImportOptions,
         });
     }
     let total: u64 = per_source.iter().sum();
+    // each mailbox's size, for the time left
+    let size_of = |p: &PathBuf| std::fs::metadata(p).map(|m| m.len()).unwrap_or(0);
+    let source_bytes: Vec<Vec<u64>> = sources.iter().map(|s| s.files.iter().map(size_of).collect()).collect();
+    let bytes_total: u64 = source_bytes.iter().flatten().sum();
+    // bytes read once a checkpoint is reached: whole mailboxes before it, then the part of this
+    // one (an mbox's offset in bytes, a folder of .eml files the files before the next)
+    let bytes_at = |source: usize, offset: usize| -> u64 {
+        let before: u64 = source_bytes.iter().take(source).flatten().sum();
+        let here = match (sources.get(source).map(|s| &s.kind), source_bytes.get(source)) {
+            (Some(SourceKind::Mbox), Some(b)) => (offset as u64).min(b.iter().sum()),
+            (Some(SourceKind::Eml), Some(b)) => b.iter().take(offset).sum(),
+            _ => 0,
+        };
+        before + here
+    };
 
     // Folders, and the import row (new, or the unfinished one being resumed).
     let source_key = serde_json::to_string(&(
@@ -382,14 +411,19 @@ pub fn import(library: &mut Library, paths: &[PathBuf], options: &ImportOptions,
             Some(id) => id,
             None => db::import_account(&tx, kind, address.as_deref(), &account_name, &account_source, separate, now())?,
         };
+        // Classic folders are named without ".fol" / ".mbx" either way, and a mailbox already in the
+        // account under either spelling is used, so importing again never splits a mailbox in two.
+        let existing: Vec<(i64, String)> = {
+            let mut stmt = tx.prepare("SELECT id, path FROM folders WHERE account = ?1")?;
+            let rows = stmt.query_map(params![account], |r| Ok((r.get(0)?, r.get(1)?)))?;
+            rows.collect::<std::result::Result<_, _>>()?
+        };
         let mut folder_ids = Vec::with_capacity(sources.len());
         for source in &sources {
-            let plain;
             let source_folder = if options.into_account.is_some() {
-                plain = if source.folder.is_empty() { "Inbox".to_string() } else { crate::rules::plain_folder_path(&source.folder) };
-                &plain
+                if source.folder.is_empty() { "Inbox".to_string() } else { crate::rules::plain_folder_path(&source.folder) }
             } else {
-                &source.folder
+                without_classic_endings(&source.folder)
             };
             let path = match (destination.is_empty(), source_folder.is_empty()) {
                 (true, true) => "Imported".to_string(),
@@ -397,7 +431,15 @@ pub fn import(library: &mut Library, paths: &[PathBuf], options: &ImportOptions,
                 (false, true) => destination.clone(),
                 (false, false) => format!("{destination}/{}", source_folder),
             };
-            folder_ids.push((db::ensure_folder(&tx, account, &path)?, path));
+            let same = crate::rules::plain_folder_path(&path).to_lowercase();
+            let id = match existing.iter().find(|(_, p)| *p == path).or_else(|| existing.iter().find(|(_, p)| crate::rules::plain_folder_path(p).to_lowercase() == same)) {
+                Some((id, p)) => {
+                    folder_ids.push((*id, p.clone()));
+                    continue;
+                }
+                None => db::ensure_folder(&tx, account, &path)?,
+            };
+            folder_ids.push((id, path));
         }
         let earlier: Option<(i64, Option<String>)> = if options.restart {
             None
@@ -470,6 +512,9 @@ pub fn import(library: &mut Library, paths: &[PathBuf], options: &ImportOptions,
         let mut result = Ok(());
         let mut last_commit = Instant::now();
         let mut since_commit = 0u64;
+        // (the pace measured from here, on this computer: a resumed import counts only this run)
+        let reading_from = Instant::now();
+        let bytes_from = bytes_at(start.0, start.1);
         for batch in ready_rx.iter() {
             if progress.canceled() {
                 stop.store(true, Ordering::SeqCst);
@@ -493,21 +538,37 @@ pub fn import(library: &mut Library, paths: &[PathBuf], options: &ImportOptions,
                 break;
             }
             since_commit += n;
+            // which mailbox, how far into it, and how far overall
+            let at = state.checkpoint.source.min(sources.len().saturating_sub(1));
+            let before: u64 = per_source[..at].iter().sum();
+            let in_box = state.checkpoint.done.saturating_sub(before).min(per_source.get(at).copied().unwrap_or(0));
+            let name = folder_ref.get(at).map(|f| f.1.as_str()).filter(|f| !f.is_empty()).unwrap_or(sources[at].folder.as_str());
+            let bytes_done = bytes_at(state.checkpoint.source, state.checkpoint.offset);
+            let left = crate::progress::time_left(bytes_done.saturating_sub(bytes_from), bytes_total.saturating_sub(bytes_from), reading_from.elapsed())
+                .map(|t| format!(", {t}"))
+                .unwrap_or_default();
             progress.report(
                 state.checkpoint.done,
                 total,
                 &format!(
-                    "Importing message {} of {} (mailbox {} of {})",
+                    "Mailbox {} of {}: {name}, message {} of {} · all mailboxes: {} of {} messages ({} of {} MB){left}",
+                    at + 1,
+                    sources.len(),
+                    thousands(in_box),
+                    thousands(per_source.get(at).copied().unwrap_or(0)),
                     thousands(state.checkpoint.done),
                     thousands(total),
-                    (state.checkpoint.source + 1).min(sources.len()),
-                    sources.len()
+                    thousands(bytes_done / 1_000_000),
+                    thousands(bytes_total / 1_000_000)
                 ),
             );
             if need_samples.load(Ordering::Relaxed) && (samples.len() >= DICT_SAMPLES || sample_bytes >= DICT_SAMPLE_BYTES) {
                 progress.report(0, 0, &format!("Training the compression dictionary on {} messages…", thousands(samples.len() as u64)));
                 match pack::train_dictionary(&samples).and_then(|bytes| library.packs.add_dictionary(&bytes, crate::library::ZSTD_LEVEL)) {
-                    Ok(dict) => *compression.write().unwrap() = Compression { level: crate::library::ZSTD_LEVEL, dict: Some(dict) },
+                    Ok(dict) => {
+                        let store = compression.read().unwrap().store;
+                        *compression.write().unwrap() = Compression { level: crate::library::ZSTD_LEVEL, dict: Some(dict), store }
+                    }
                     Err(e) => eprintln!("compression dictionary not trained: {e}"),
                 }
                 need_samples.store(false, Ordering::Relaxed);
@@ -1286,6 +1347,52 @@ mod tests {
         library.set_search_scope(&format!("account:{account}"), Some(true)).unwrap();
         assert!(!library.search_scope().unwrap().contains_key(&format!("account:{account}")));
         assert!(library.set_search_scope("folder:x", Some(true)).is_err());
+    }
+
+    /// `in:` finds every account's mailbox of a kind whatever it's called (Inbox and classic's In,
+    /// Sent Items, Sent, and classic's Out…), where messages are now (after a move too), and
+    /// `from:me` / `to:me` are the user's own addresses.
+    #[test]
+    fn in_finds_every_mailbox_of_a_kind_and_from_me_is_your_own_mail() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut library = Library::open(&dir.path().join("lib"), Access::Write, &Silent).unwrap();
+        let src = dir.path().join("src");
+        std::fs::create_dir_all(&src).unwrap();
+        let mail = |from: &str, to: &str, id: &str| format!("From: {from}\r\nTo: {to}\r\nSubject: roof {id}\r\nMessage-ID: <{id}@x>\r\nDate: Fri, 1 Dec 1999 12:00:00 +0000\r\n\r\nroof\r\n");
+        import_files(&mut library, &src, &[("1.eml", mail("ann@a.com", "me@x.com", "1"))], "Inbox");
+        import_files(&mut library, &src, &[("2.eml", mail("bob@b.com", "me@x.com", "2"))], "In");
+        import_files(&mut library, &src, &[("3.eml", mail("me@x.com", "ann@a.com", "3"))], "Sent Items");
+        import_files(&mut library, &src, &[("4.eml", mail("me@x.com", "bob@b.com", "4"))], "Out");
+        import_files(&mut library, &src, &[("5.eml", mail("spam@s.com", "me@x.com", "5"))], "Junk Email");
+        import_files(&mut library, &src, &[("6.eml", mail("carol@c.com", "me@x.com", "6"))], "Clients/Acme");
+        library.conn.execute("UPDATE accounts SET address = 'me@x.com'", []).unwrap();
+        let found = |l: &Library, q: &str| {
+            let (_, rows) = l.search(q, 10, crate::SortOrder::Newest).unwrap();
+            let mut ids: Vec<String> = rows.into_iter().map(|r| r.message_id.trim_matches(['<', '>']).split('@').next().unwrap().to_string()).collect();
+            ids.sort();
+            ids.join(",")
+        };
+        assert_eq!(found(&library, "in:inbox roof"), "1,2", "Inbox and classic's In");
+        assert_eq!(found(&library, "in:In"), "1,2");
+        assert_eq!(found(&library, "in:sent roof"), "3,4", "Sent Items and classic's Out");
+        assert_eq!(found(&library, r#"in:"Sent Items""#), "3,4");
+        assert_eq!(found(&library, "folder:spam"), "5");
+        assert_eq!(found(&library, "in:acme"), "6", "a folder inside another, by its own name");
+        assert_eq!(found(&library, "in:clients/acme"), "6");
+        assert_eq!(found(&library, "-in:junk roof"), "1,2,3,4,6");
+        assert_eq!(found(&library, "in:inbox OR in:junk"), "1,2,5");
+        assert_eq!(found(&library, "in:nothing-called-this"), "");
+        assert_eq!(found(&library, "from:me roof"), "3,4");
+        assert_eq!(found(&library, "to:me in:inbox"), "1,2");
+        assert_eq!(found(&library, "recipient:me"), "1,2,5,6");
+        // a message moved is found where it is now
+        let junk = library.find_folder("Junk Email").unwrap().unwrap();
+        let acme = library.find_folder("Clients/Acme").unwrap().unwrap();
+        let five = library.search("roof 5", 1, crate::SortOrder::Newest).unwrap().1[0].id;
+        library.move_messages(&[five], junk, acme).unwrap();
+        assert_eq!(found(&library, "in:acme"), "5,6");
+        assert_eq!(found(&library, "in:junk"), "");
+        assert_eq!(super::super::search_marks::folder_kind("Sent.mbx"), Some("sent"));
     }
 
     #[test]

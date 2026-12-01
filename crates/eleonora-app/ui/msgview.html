@@ -6,6 +6,7 @@
   <title>Message – Eleonora</title>
   <link rel="stylesheet" href="msgview.css">
   <script src="icons/set.js"></script>
+  <script src="l10n.js"></script>
 </head>
 <!-- The .msg viewer (msgview.rs): one Outlook message file, in a program of its own. -->
 <body>
@@ -24,10 +25,10 @@
     <div id="v-pictures" hidden><span id="v-pictures-text"></span> <button id="v-pictures-show">Show pictures</button></div>
     <div id="v-attachments" hidden></div>
     <div id="v-views" role="tablist">
-      <button data-view="message" class="on">Message</button>
-      <button data-view="text">Text</button>
-      <button data-view="headers">Headers</button>
-      <button data-view="source">Source</button>
+      <button data-view="message" class="on" title="The message as its sender formatted it, pictures and all">Message</button>
+      <button data-view="text" title="Only the words of the message, without its formatting or pictures (what a plain-text mail program shows)">Plain Text</button>
+      <button data-view="headers" title="The lines at the top of the message: who sent it, who it went to, when, and through which servers">Headers</button>
+      <button data-view="source" title="The whole message exactly as it arrived, in its raw internet form">Source</button>
     </div>
   </div>
   <div id="v-body"></div>

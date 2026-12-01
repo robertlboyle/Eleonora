@@ -56,12 +56,16 @@ pub const MORE: &[Method] = &[
     m("v1.library.background", P::LibraryManage, true, "{options?: {on, archive, shared}}", "The window's background download: its state, or new options"),
     m("v1.library.backup_info", P::LibraryManage, false, "{}", "What a backup would hold (sizes by kind)"),
     m("v1.library.backup", P::LibraryManage, true, "{dest, password?, indexes?: bool, part_gb?: number}", "Backs up the whole library to a file (never with passwords through the API)"),
+    m("v1.library.move_check", P::LibraryManage, false, "{dest}", "What moving the library to a folder would do: refused (a sync service's folder, the program's folder, one with other files, inside the library) or its size, the free space there, and whether it's the same drive (renamed) or another (copied)"),
+    m("v1.library.move", P::LibraryManage, true, "{dest}", "Moves the library to another folder, which Eleonora opens from then on: with the window open, the window does it and starts again (same drive: renamed as it starts; another drive: copied and checked first, the old one deleted after); without it, at once (eleonora-cli). A failure leaves it where it was"),
     m("v1.library.restore_describe", P::LibraryManage, false, "{path}", "What a backup holds"),
     m("v1.library.restore_destination", P::LibraryManage, false, "{dest}", "What a restore's folder holds: empty, an Eleonora library (replace: true replaces it), or other files"),
     m("v1.library.restore", P::LibraryManage, true, "{path, dest?, password?, replace?: bool}", "Restores a backup into an empty folder (else the usual place), or in place of the Eleonora library there (replace); it becomes the library Eleonora opens from then on; never inside Dropbox, OneDrive or another sync folder"),
     m("v1.accounts.classic_import", P::AccountsManage, true, "{path, …the choices of classic_settings_apply, mail?, mailboxes?: [folder..], mail_into_personality?, merge_account?, marks?, attachments?, signatures?, labels?, check_every?}", "Imports what's chosen of a classic Eudora folder, all in one: personalities as accounts, mailboxes (each by its folder as classic_settings lists it; none = all), each message's status / priority / label from the .toc files, the attachments in Attach / Embedded, filters, nicknames, signatures, labels, and the check interval"),
     m("v1.library.import", P::LibraryManage, true, "{paths: [..], into?, account?, merge?: bool}", "Imports mailbox files, messages or a classic Eudora folder"),
     m("v1.library.optimize", P::LibraryManage, true, "{vacuum?: bool}", "Optimize Library: gives back the space of deleted mail"),
+    m("v1.library.recompress_plan", P::StatusRead, false, "{}", "What rewriting the stored messages to match Compress messages would do: the form wanted, the messages and message files in the other form, the room they take now and about what they'll take after, and the disk's free space (nothing changed)"),
+    m("v1.library.recompress", P::LibraryManage, true, "{}", "Rewrites the stored messages compressed or uncompressed, as Compress messages says (v1.settings.set compress-messages \"on\" / \"off\" first); stops before a message file that wouldn't fit, keeping 2 GB free; every message reads the same after"),
     m("v1.library.export_classic", P::LibraryManage, true, "{dest, accounts?: [ids], folders?: [ids], rules?: bool, contacts?: bool}", "Export to Classic Eudora: a folder classic Eudora 7 opens as its mail folder (.mbx / .toc mailboxes, descmap.pce, Filters.pce, NNdbase.txt, eudora.ini, Attach); an earlier export there is brought up to date. A report of what was left out is written beside the mail"),
     m("v1.library.attachment_files", P::StatusRead, false, "{}", "Keep attachments as files: the options, how many messages and files, and the job moving older mail (progress)"),
     m("v1.library.attachment_files_set", P::LibraryManage, true, "{on?: bool, min_kb?, pictures?: bool, programs?: bool, folder?, embedded_folder?, delete_on_empty?: bool}", "Keep attachments as files (new mail from then on): the smallest size, whether pictures shown in messages and programs go too, whether Empty Trash moves files no message uses any more to the Recycle Bin, the folder inside the library, and a folder of their own for pictures shown in messages (embedded_folder; empty = with the attachments), both, with variables (%year% %month% %day% %week% %account% %mailbox% %sender% %recipient% %filetype%)"),
@@ -87,6 +91,8 @@ pub const MORE: &[Method] = &[
     m("v1.accounts.identities", P::AccountsRead, false, "{}", "Every address mail can be sent from"),
     m("v1.accounts.sign_ins", P::AccountsRead, false, "{}", "Which sign-ins and passwords this computer keeps (names only, never the secrets)"),
     m("v1.accounts.missing_sign_ins", P::AccountsRead, false, "{}", "Accounts this computer has no sign-in or password for yet (after a restore): [{address, kind: microsoft | google | password, kind_name}]"),
+    m("v1.accounts.health", P::AccountsRead, false, "{}", "Each account's last check for mail: {accounts: {address: {ok, kind: sign-in | network | other, error, at, since}}, ignored: [addresses the user ignores until they work], offline: Work Offline}"),
+    m("v1.accounts.health_ignore", P::AccountsManage, true, "{address, on}", "Ignore Until It Works for an account's failed checks (on), or say them again (off); an account that works again is no longer ignored"),
     m("v1.accounts.check_every", P::AccountsRead, false, "{}", "How often each account is checked for new mail: {accounts: {address: minutes} (those not at the default), default, choices}"),
     m("v1.accounts.check_every_set", P::AccountsManage, true, "{address, minutes}", "How often an account is checked for new mail (1, 5, 10, 15, 30 or 60 minutes)"),
     m("v1.accounts.local_only", P::AccountsManage, false, "{}", "Which accounts keep their mail, calendar (with To Do), or contacts on this computer only, never changing the server: [{account, address, kind, services, local: {mail, calendar, contacts}}]"),
@@ -126,6 +132,14 @@ pub const MORE: &[Method] = &[
     m("v1.views.groups", P::HeadersRead, false, "{view, accounts?: [..]}", "A view's groups by sender"),
     m("v1.views.why", P::BodiesRead, false, "{id}", "Why a message is (or isn't) in each view: every view's points and reasons (2 points puts it in)"),
     m("v1.subscriptions.list", P::HeadersRead, false, "{}", "Mailing lists, notifications and marketing the user gets (proven senders only, no spam or fraud), with how often"),
+    m("v1.subscriptions.list_kind", P::SettingsWrite, true, "{list_id, is_list: true | false | null}", "Says a List-Id is (true) or isn't (false) a mailing list, or lets its behavior decide (null)"),
+    m("v1.subscriptions.block", P::Delete, true, "{key, address, newest, accounts?: [address], list_address?}", "Blocks a subscription in the accounts named (none: every account): its sender, a mailing list by its List-Id, or one by its own address (list_address), to Spam from now on, its last year's mail there moved to Spam"),
+    m("v1.subscriptions.count_lists", P::HeadersRead, true, "{}", "Counts the mailing lists again (each list address and List-Id: messages, people, replies) and keeps the numbers the spam filter and Mailing Lists and Subscriptions use"),
+    m("v1.subscriptions.auto_sort_sender", P::Change, true, "{key, name, kind: \"notifications\" | \"marketing\" | \"cat:<name>\", accounts?: [address]}", "Auto-Sort a sender (key: its address or domain) into <that kind's top folder>/<name>: a rule of yours made or changed, its mail moved there now"),
+    m("v1.subscriptions.auto_sort_folders", P::SettingsRead, false, "{}", "The top folders Auto-Sort files into: {list, notifications, marketing}"),
+    m("v1.subscriptions.auto_sort_folders_set", P::SettingsWrite, true, "{list, notifications, marketing, custom: [{name, folder}]}", "Sets the top folders Auto-Sort files into (empty = the usual name) and your own categories (newsletters, blogs…)"),
+    m("v1.subscriptions.auto_sort", P::Change, true, "{list, name, accounts?: [address], kind?: \"list\" | \"cat:<name>\"}", "Auto-Sort a mailing list (list: its address or List-Id) into Lists/<name>: a rule of yours made or changed, its mail moved there now"),
+    m("v1.subscriptions.kind", P::SettingsWrite, true, "{key, list_id?, kind: \"list\" | \"notifications\" | \"marketing\" | null}", "Says what a subscription is (list_id: its List-Id, or the list's own address; a mailing list needs one), or lets its mail decide again (null); the spam filter files its mail by it"),
     m("v1.subscriptions.unsubscribe", P::Change, true, "{key, newest}", "Unsubscribes: Eleonora does a one-click unsubscribe itself, else answers with the page to open or the address to write"),
     m("v1.mail.attachment_save", P::AttachmentsRead, true, "{id, part, dir}", "Saves one attachment into a folder (marked as downloaded from the Internet); returns where"),
     m("v1.mail.attachments_save_all", P::AttachmentsRead, true, "{id, dir}", "Saves every attachment of a message into a folder; returns where, and any classic Eudora file never found"),
@@ -193,6 +207,7 @@ pub const MORE: &[Method] = &[
     m("v1.folders.mark_read", P::Change, true, "{folders: [..]}", "Marks every unread message in these folders read (the servers told in the background)"),
     m("v1.folders.create", P::Change, true, "{account, path}", "Makes a new mailbox, here and on the server"),
     m("v1.folders.rename", P::Change, true, "{folder, name}", "Renames a mailbox (the folders inside go with it), here and on the server; the special folders and the Online Archive can't be"),
+    m("v1.folders.move", P::Change, true, "{folder, parent?}", "Moves a mailbox (the folders inside go with it) into another folder of its account, or to its top level without parent, here and on the server; rules follow it. The special folders and the Online Archive can't be"),
     m("v1.folders.delete", P::Delete, true, "{folder}", "Deletes a mailbox as Outlook does: into Deleted Items with its mail and folders, here and on the server (an empty one already in the Trash is removed)"),
     m("v1.rules.run", P::Change, true, "{folder, ids?, dry_run?: bool}", "Runs the rules (those for running by hand) on a folder or some of its messages"),
     m("v1.rules.run_items", P::Change, true, "{items: [[id, folder]..], dry_run?: bool}", "Runs the rules on messages from several folders"),
@@ -201,7 +216,11 @@ pub const MORE: &[Method] = &[
     m("v1.compose.start", P::Compose, false, "{mode: new | reply | replyAll | forward | redirect | again | forwardMany, id?, ids?, quoting?: classic | modern | swap}", "What a new message, reply, forward… starts with"),
     m("v1.compose.spell", P::Compose, false, "{texts: [..], language?}", "Spelling mistakes in these texts, with suggestions (in an installed language; none = the system's default)"),
     m("v1.compose.spell_languages", P::Compose, false, "{}", "The spell checker's default language and the installed ones"),
-    m("v1.compose.spell_add", P::Compose, true, "{word}", "Adds a word to the user's dictionary"),
+    m("v1.compose.spell_add", P::Compose, true, "{word, ignore?}", "Adds a word to your own dictionary (ignore: true = ignored always, in any case)"),
+    m("v1.compose.spell_words", P::SettingsRead, false, "{}", "Your own dictionary: {words, ignored}"),
+    m("v1.compose.spell_words_set", P::SettingsWrite, true, "{words: [..], ignored: [..], changes: [[wrong, right], ..]}", "Replaces your own dictionary (returned tidied)"),
+    m("v1.compose.spell_change_add", P::Compose, true, "{from, to}", "Change Always: a word changed to another from now on"),
+    m("v1.compose.spell_import_classic", P::SettingsWrite, true, "{folder, typos?}", "Adds classic Eudora's dictionary words and change pairs (its folder's u*.tlx; typos: its AUTOCORR.TLX list too): {added, added_pairs, found, pairs, typos, files}"),
     m("v1.compose.directory", P::Compose, false, "{typed}", "People in the organization's directory (Microsoft 365) whose name or address starts with what's typed"),
     m("v1.compose.complete", P::Compose, false, "{typed}", "People matching what's typed in an address field"),
     m("v1.compose.completion_list", P::SettingsRead, false, "{query?, limit?}", "The people address completion suggests (name, address, messages each way, latest), and how many match: {people, total}"),
@@ -212,7 +231,13 @@ pub const MORE: &[Method] = &[
     m("v1.compose.full_names", P::Compose, false, "{addresses: [..]}", "The full name known for each address (from the suggestions, the mail, or the Address Book): [[address, name]..]"),
     m("v1.compose.rebuild_contacts", P::Compose, true, "{}", "Rebuilds the address suggestions from the mail"),
     m("v1.drafts.list", P::Compose, false, "{}", "The saved drafts"),
-    m("v1.drafts.save", P::Compose, true, "{id?, draft, server?: bool}", "Saves a draft (new, or over draft id); with server, also in its account's Drafts folder on the server (the copy there replaced): {id, server_copy}"),
+    m("v1.drafts.save", P::Compose, true, "{id?, draft, server?: bool, ai?: {model, provider, task, app}}", "Saves a draft (new, or over draft id); with server, also in its account's Drafts folder on the server (the copy there replaced): {id, server_copy}. An AI agent's draft goes to Replies to review with the AI mark"),
+    m("v1.mailboxes.mode", P::SettingsRead, false, "{}", "Mailboxes mode (one set of mailboxes on this computer for every account, as classic Eudora): {on, asked}, and each account's choice for the server's copy of mail filed here"),
+    m("v1.mailboxes.mode_set", P::SettingsWrite, true, "{on}", "Turns Mailboxes mode on or off"),
+    m("v1.mailboxes.server_copy_set", P::SettingsWrite, true, "{address, remove}", "An account's choice: its server's copy of mail filed into this computer's mailboxes is removed (true) or kept (false)"),
+    m("v1.drafts.reply", P::Compose, true, "{id, text, html?, all?: bool, ai?: {model, provider, task, app}}", "Writes a reply to message id as a draft (Reply, or Reply to All with all): the words given above the quoted original as the user's replies are quoted, from the address it came to, with that address's signature; an AI agent's goes to Replies to review with the AI mark: {id}"),
+    m("v1.drafts.review", P::Compose, false, "{}", "Replies to review: drafts AI agents wrote, each with its AI mark (who, model, when)"),
+    m("v1.mail.ai_mark", P::HeadersRead, false, "{id}", "A message's AI mark (written by an AI agent: who, model, when, edited), or null"),
     m("v1.drafts.delete", P::Compose, true, "{id}", "Deletes a draft, and its copy in Drafts on the server"),
     m("v1.outbox.list", P::Send, false, "{}", "The Out mailbox: messages waiting to be sent"),
     m("v1.outbox.unqueue", P::Send, true, "{id}", "Takes a message out of Out, back into Drafts"),
@@ -244,6 +269,9 @@ pub const MORE: &[Method] = &[
     m("v1.settings.prefix", P::SettingsRead, false, "{prefix}", "Settings whose keys start with prefix"),
     m("v1.signatures.get", P::SettingsRead, false, "{}", "The signatures and each address's default"),
     m("v1.views.accounts", P::SettingsRead, false, "{}", "The mailboxes the combined Views show"),
+    m("v1.views.config", P::SettingsRead, false, "{}", "The Views as set: each built-in View shown or not, its name, its extra words and senders, words that keep mail out; the user's own Views (name, search, AI sentence); and the gallery to pick from"),
+    m("v1.views.config_set", P::SettingsWrite, true, "{config: {builtin: {key: {shown, name, words, senders, not_words}}, own: [{id?, name, search, ai, shown}]}}", "Keeps the Views as set (changed words and searches are tagged again in the background)"),
+    m("v1.views.try", P::Search, false, "{search}", "How many messages a View's search finds"),
     m("v1.settings.set", P::SettingsWrite, true, "{key, value}", "Changes a setting (not the API's own)"),
     m("v1.signatures.set", P::SettingsWrite, true, "{signatures}", "Replaces the signatures"),
     m("v1.labels.set_list", P::SettingsWrite, true, "{list: [{name, color}], renamed?: [[old, new]..]}", "The labels to choose from"),
@@ -497,6 +525,16 @@ impl Library {
                 })?;
                 (r, format!("backed up the library to {}", dest.display()))
             }
+            "v1.library.move_check" => {
+                whole()?;
+                let dest = PathBuf::from(p.str("dest")?.trim());
+                (to(crate::library_move::check(&root, &dest)?)?, format!("looked at moving the library to {}", dest.display()))
+            }
+            "v1.library.move" => {
+                whole()?;
+                let dest = PathBuf::from(p.str("dest")?.trim());
+                (host.move_library(&root, &dest)?, format!("moved the library to {}", dest.display()))
+            }
             "v1.library.restore_describe" => {
                 let (h, parts) = crate::backup::describe(std::path::Path::new(p.str("path")?.trim()))?;
                 (json!({ "header": h, "parts": parts.len() }), "described a backup".into())
@@ -608,6 +646,16 @@ impl Library {
                 })?;
                 (r, "optimized the library".into())
             }
+            "v1.library.recompress_plan" => (to(self.recompress_plan(&crate::Silent)?)?, "measured the stored messages' compression".into()),
+            "v1.library.recompress" => {
+                let r = host.exclusive(&mut || {
+                    let l = open_writer(&root)?;
+                    let r = l.recompress(&crate::Silent);
+                    l.close(&crate::Silent)?;
+                    Ok(serde_json::to_value(r?)?)
+                })?;
+                (r, "rewrote the stored messages".into())
+            }
             "v1.library.old_attachments" => {
                 let folders: Vec<PathBuf> = p.strings("folders").into_iter().map(PathBuf::from).collect();
                 let r = host.exclusive(&mut || {
@@ -625,7 +673,7 @@ impl Library {
                 }
                 let key = SyncKey::generate()?;
                 key.store()?;
-                (json!({ "key": key.id(), "note": "the recovery phrase is shown only in Eleonora's window (Settings ▸ Downloading and sync)" }), "set up sync".into())
+                (json!({ "key": key.id(), "note": "the recovery phrase is shown only in Eleonora's window (Settings ▸ Sync)" }), "set up sync".into())
             }
             "v1.sync.join" => {
                 let key = crate::sync_envelope::SyncKey::from_phrase(&p.str("phrase")?)?;
@@ -698,6 +746,16 @@ impl Library {
 
             // ── accounts ──
             "v1.accounts.identities" => (to(self.identities()?)?, "identities".into()),
+            "v1.accounts.health" => (
+                json!({ "accounts": crate::account_health::read(&self.root), "ignored": crate::account_health::ignored(&self.root), "offline": crate::graph_sync::is_offline(&self.root) }),
+                "each account's last check".into(),
+            ),
+            "v1.accounts.health_ignore" => {
+                let address = p.str("address")?;
+                let on = p.bool("on", true);
+                crate::account_health::set_ignored(&self.root, &address, on);
+                (json!({ "address": address, "ignored": on }), format!("{address}: failed checks {}", if on { "ignored until it works" } else { "said again" }))
+            }
             "v1.accounts.check_every" => (
                 json!({ "accounts": crate::graph_sync::check_intervals(self), "default": crate::graph_sync::DEFAULT_CHECK_MINUTES, "choices": crate::graph_sync::CHECK_CHOICES }),
                 "check intervals".into(),
@@ -950,6 +1008,15 @@ impl Library {
                     (to(self.view_groups(&view, &accounts)?)?, format!("groups of {view}"))
                 }
             }
+            "v1.views.config" => (json!({ "config": self.views_config()?, "gallery": crate::views_config::gallery() }), "the Views as set".into()),
+            "v1.views.config_set" => {
+                let config: crate::views_config::ViewsConfig = p.de("config")?;
+                (to(self.set_views_config(config)?)?, "the Views changed".into())
+            }
+            "v1.views.try" => {
+                let search = p.str("search")?;
+                (json!({ "messages": self.views_try(&search)? }), "tried a View's search".into())
+            }
             "v1.views.why" => {
                 let id = p.i64("id")?;
                 messages(&[id])?;
@@ -958,6 +1025,53 @@ impl Library {
             "v1.subscriptions.list" => {
                 whole()?;
                 (to(self.subscriptions()?)?, "subscriptions".into())
+            }
+            "v1.subscriptions.list_kind" => {
+                let list_id = p.str("list_id")?;
+                let is_list = p.0.get("is_list").and_then(|v| v.as_bool());
+                self.set_list_kind(&list_id, is_list)?;
+                (json!({}), format!("{list_id}: {}", match is_list { Some(true) => "a mailing list", Some(false) => "not a mailing list", None => "decided by its mail" }))
+            }
+            "v1.subscriptions.block" => {
+                whole()?;
+                let key = p.str("key")?;
+                let accounts: Vec<String> = p.0.get("accounts").and_then(|v| v.as_array()).map(|a| a.iter().filter_map(|x| x.as_str().map(str::to_string)).collect()).unwrap_or_default();
+                let list_address = p.0.get("list_address").and_then(|v| v.as_str()).map(str::to_string);
+                let (notes, moved) = self.block_subscription(&key, &p.str("address")?, p.i64("newest")?, &accounts, list_address.as_deref())?;
+                (json!({"done": notes, "moved": moved}), format!("blocked {key}: {moved} moved to Spam"))
+            }
+            "v1.subscriptions.count_lists" => {
+                whole()?;
+                let v = self.recount_lists(&|_| {})?;
+                (json!({"list_ids": v.lists.len(), "addresses": v.addresses.len()}), "counted the mailing lists".into())
+            }
+            "v1.subscriptions.auto_sort_folders" => (to(self.auto_sort_folders()?)?, "Auto-Sort's top folders".into()),
+            "v1.subscriptions.auto_sort_folders_set" => {
+                let f: crate::subscriptions::AutoSortFolders = serde_json::from_value(p.0.clone()).map_err(|e| crate::error::Error::Other(format!("folders: {e}")))?;
+                (to(self.set_auto_sort_folders(&f)?)?, "Auto-Sort's top folders set".into())
+            }
+            "v1.subscriptions.auto_sort_sender" => {
+                whole()?;
+                let key = p.str("key")?;
+                let accounts: Vec<String> = p.0.get("accounts").and_then(|v| v.as_array()).map(|a| a.iter().filter_map(|x| x.as_str().map(str::to_string)).collect()).unwrap_or_default();
+                let kind = p.0.get("kind").and_then(|v| v.as_str()).unwrap_or("notifications").to_string();
+                let (folder, moved, made) = self.auto_sort_sender(&key, &p.str("name")?, &kind, &accounts)?;
+                (json!({"folder": folder, "moved": moved, "rule_made": made}), format!("{key} moved into {folder}: {moved}"))
+            }
+            "v1.subscriptions.auto_sort" => {
+                whole()?;
+                let list = p.str("list")?;
+                let accounts: Vec<String> = p.0.get("accounts").and_then(|v| v.as_array()).map(|a| a.iter().filter_map(|x| x.as_str().map(str::to_string)).collect()).unwrap_or_default();
+                let kind = p.0.get("kind").and_then(|v| v.as_str()).map(str::to_string);
+                let (folder, moved, made) = self.auto_sort_list(&list, &p.str("name")?, &accounts, kind.as_deref())?;
+                (json!({"folder": folder, "moved": moved, "rule_made": made}), format!("{list} sorted into {folder}: {moved} moved"))
+            }
+            "v1.subscriptions.kind" => {
+                let key = p.str("key")?;
+                let list_id = p.0.get("list_id").and_then(|v| v.as_str()).map(str::to_string);
+                let kind = p.0.get("kind").and_then(|v| v.as_str()).map(str::to_string);
+                self.set_subscription_kind(&key, list_id.as_deref(), kind.as_deref())?;
+                (json!({}), format!("{key}: {}", kind.as_deref().unwrap_or("judged by its mail")))
             }
             "v1.subscriptions.unsubscribe" => {
                 whole()?;
@@ -1357,8 +1471,18 @@ impl Library {
                 let folder = p.i64("folder")?;
                 folders_ok(&[folder])?;
                 let name = p.str("name")?;
-                let to = self.rename_folder(folder, &name)?;
-                (json!({ "path": to }), format!("renamed a mailbox to {to}"))
+                let (to, rules) = self.rename_folder_and_rules(folder, &name)?;
+                (json!({ "path": to, "rules": rules }), format!("renamed a mailbox to {to}"))
+            }
+            "v1.folders.move" => {
+                let folder = p.i64("folder")?;
+                let parent = p.opt_i64("parent");
+                folders_ok(&[folder])?;
+                if let Some(parent) = parent {
+                    folders_ok(&[parent])?;
+                }
+                let (to, rules) = self.move_folder(folder, parent)?;
+                (json!({ "path": to, "rules": rules }), format!("moved a mailbox to {to}"))
             }
             "v1.folders.delete" => {
                 let folder = p.i64("folder")?;
@@ -1435,13 +1559,35 @@ impl Library {
             "v1.compose.spell" => {
                 let texts = p.strings("texts");
                 let language = p.opt_str("language");
-                (to(crate::spell::check_in(&texts, language.as_deref())?)?, format!("checked spelling of {} texts", texts.len()))
+                (to(self.without_own_words(crate::spell::check_in(&texts, language.as_deref())?)?)?, format!("checked spelling of {} texts", texts.len()))
             }
             "v1.compose.spell_languages" => (to(crate::spell::languages()?)?, "listed the spelling languages".to_string()),
             "v1.compose.spell_add" => {
                 let word = p.str("word")?;
-                crate::spell::add_word(&word)?;
-                (json!({}), format!("added \"{word}\" to the dictionary"))
+                let ignore = p.bool("ignore", false);
+                self.add_spell_word(&word, ignore)?;
+                (json!({}), format!("{} \"{word}\"", if ignore { "always ignores" } else { "added to the dictionary" }))
+            }
+            "v1.compose.spell_words" => (to(self.spell_words()?)?, "read your own dictionary".to_string()),
+            "v1.compose.spell_words_set" => {
+                let changes = p.de::<Vec<[String; 2]>>("changes").unwrap_or_default();
+                let words = crate::spell_words::SpellWords { words: p.strings("words"), ignored: p.strings("ignored"), changes };
+                let kept = self.set_spell_words(words)?;
+                let said = format!("kept your own dictionary: {} words, {} ignored, {} always changed", kept.words.len(), kept.ignored.len(), kept.changes.len());
+                (to(kept)?, said)
+            }
+            "v1.compose.spell_change_add" => {
+                let (from, to_word) = (p.str("from")?, p.str("to")?);
+                self.add_spell_change(&from, &to_word)?;
+                (json!({}), format!("always changes \"{from}\" to \"{to_word}\""))
+            }
+            "v1.compose.spell_import_classic" => {
+                let folder = std::path::PathBuf::from(p.str("folder")?);
+                let (added, pairs, found) = self.import_classic_spelling(&folder, p.bool("typos", false))?;
+                (
+                    json!({ "added": added, "added_pairs": pairs, "found": found.words.len(), "pairs": found.pairs.len(), "typos": found.typos.len(), "files": found.files }),
+                    format!("added {added} words and {pairs} change pairs from classic Eudora's dictionary"),
+                )
             }
             "v1.compose.directory" => {
                 let typed = p.str("typed")?;
@@ -1490,6 +1636,10 @@ impl Library {
             "v1.drafts.save" => {
                 let draft: crate::compose::Draft = p.de("draft")?;
                 let id = self.save_draft(p.opt_i64("id"), &serde_json::to_string(&draft).map_err(Error::from)?)?;
+                // an AI agent's draft: a reply to review, with the AI mark (docs/AI.md)
+                if client.kind == "agent" {
+                    self.ai_mark_new(Some(id), None, Some(client.id), &client.name, &p.0["ai"])?;
+                }
                 // (with "server": true, also in its account's Drafts folder on the server)
                 let mut on_server = serde_json::Value::Null;
                 if p.0["server"].as_bool() == Some(true) {
@@ -1509,11 +1659,86 @@ impl Library {
                 }
                 (json!({}), format!("deleted draft {id}"))
             }
+            "v1.mailboxes.mode" => (json!({ "mode": self.mailboxes_mode()?, "accounts": self.mailboxes_server_copies()? }), "Mailboxes mode".into()),
+            "v1.mailboxes.mode_set" => {
+                let on = p.bool("on", false);
+                (to(self.set_mailboxes_mode(on)?)?, format!("Mailboxes mode {}", if on { "on" } else { "off" }))
+            }
+            "v1.mailboxes.server_copy_set" => {
+                let (address, remove) = (p.str("address")?, p.bool("remove", false));
+                self.set_mailboxes_server_copy(&address, remove)?;
+                (json!({}), format!("{address}: mail filed here {} on the server", if remove { "removed" } else { "kept" }))
+            }
+            "v1.drafts.reply" => {
+                let id = p.i64("id")?;
+                scope.require(self, id)?;
+                // the reply holds the original's text
+                if !client.may(Permission::BodiesRead) {
+                    return Err(denied("a reply holds the original's text: this program may not read message text"));
+                }
+                let words = p.opt_str("text").unwrap_or_default();
+                let given_html = p.opt_str("html");
+                if words.trim().is_empty() && given_html.is_none() {
+                    return Err(bad("text: what the reply says"));
+                }
+                let start = self.compose_start(if p.bool("all", false) { "replyAll" } else { "reply" }, Some(id), &[])?;
+                let seed = start.seed;
+                let from = seed
+                    .to_me
+                    .clone()
+                    .or_else(|| start.identities.iter().find(|i| i.can_send).map(|i| i.address.clone()))
+                    .ok_or_else(|| bad("no account here can send mail"))?;
+                if !scope.account_ok(Some(&from)) {
+                    return Err(denied(format!("this program may not write as {from}")));
+                }
+                let from_name = start.identities.iter().find(|i| i.address.eq_ignore_ascii_case(&from)).map(|i| i.name.clone()).unwrap_or_default();
+                let escape = |s: &str| s.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;");
+                let mine = given_html.unwrap_or_else(|| words.split("\n\n").map(|para| format!("<p>{}</p>", escape(para).replace('\n', "<br>"))).collect::<String>());
+                let signature = self.signatures()?.for_address(&from).map(|s| format!("<div class=\"signature\">{}</div>", s.html)).unwrap_or_default();
+                // (as the user's replies are quoted: the words above the original, or below it in
+                // classic Eudora's quoting)
+                let html = if seed.bottom { format!("{}{mine}{signature}", seed.html) } else { format!("{mine}{signature}{}", seed.html) };
+                let text = mail_parser::decoders::html::html_to_text(&html);
+                let draft = crate::compose::Draft {
+                    from,
+                    from_name,
+                    to: seed.to,
+                    cc: seed.cc,
+                    subject: seed.subject,
+                    html,
+                    text,
+                    plain: seed.plain,
+                    in_reply_to: seed.in_reply_to,
+                    references: seed.references,
+                    origin: Some(crate::compose::Origin { message: id, kind: "reply".into() }),
+                    ..Default::default()
+                };
+                let draft_id = self.save_draft(None, &serde_json::to_string(&draft).map_err(Error::from)?)?;
+                if client.kind == "agent" {
+                    self.ai_mark_new(Some(draft_id), None, Some(client.id), &client.name, &p.0["ai"])?;
+                }
+                (json!({ "id": draft_id, "to": draft.to, "subject": draft.subject }), format!("wrote a reply to message {id} as draft {draft_id}"))
+            }
+            "v1.drafts.review" => {
+                let list: Vec<Value> = self
+                    .ai_drafts()?
+                    .into_iter()
+                    .map(|(id, saved, draft, mark)| json!({ "id": id, "saved": saved, "draft": serde_json::from_str::<Value>(&draft).unwrap_or_default(), "ai": mark }))
+                    .collect();
+                let n = list.len();
+                (Value::Array(list), format!("{n} replies to review"))
+            }
+            "v1.mail.ai_mark" => {
+                let id = p.i64("id")?;
+                scope.require(self, id)?;
+                (to(self.ai_mark_of_message(id)?)?, format!("AI mark of message {id}"))
+            }
             "v1.outbox.list" => (to(self.outbox()?)?, "the Out mailbox".into()),
             "v1.outbox.unqueue" => {
                 let id = p.i64("id")?;
                 let draft = self.unqueue(id)?;
                 let draft_id = self.save_draft(None, &serde_json::to_string(&draft).map_err(Error::from)?)?;
+                self.ai_mark_moved(id, draft_id)?;
                 (json!({ "draft": draft_id }), format!("took {id} out of Out"))
             }
             "v1.outbox.reschedule" => {
