@@ -645,7 +645,7 @@ mod tests {
 
     #[test]
     fn a_recipient_refused_after_signing_in_doesn_t_hide_settings_that_work() {
-        // (the beta tester's host refused a made-up outside address after the sign-in worked:
+        // (a host refused a made-up outside address after the sign-in worked:
         // the settings were thrown away and every other port and user name tried in vain)
         let mut fake = Fake::new("PLAIN LOGIN", "ann@example.com", "secret");
         fake.refuse_to = Some("bob@elsewhere.net");

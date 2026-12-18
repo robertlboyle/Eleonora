@@ -182,6 +182,25 @@ impl Pop3 {
         Ok(out)
     }
 
+    /// A message's header block (TOP n 0).
+    pub(crate) fn top(&mut self, number: u32) -> Result<Vec<u8>> {
+        self.conn.command(&format!("TOP {number} 0"))?;
+        answer(&mut self.conn, &format!("reading message {number}'s headers"))?;
+        let mut head = Vec::new();
+        loop {
+            let mut line = Vec::new();
+            self.conn.raw_line(&mut line)?;
+            if line == b".\r\n" || line == b".\n" {
+                break;
+            }
+            if line.starts_with(b"..") {
+                line.remove(0);
+            }
+            head.extend_from_slice(&line);
+        }
+        Ok(head)
+    }
+
     /// Marks a message to be deleted (the server deletes it at QUIT).
     pub(crate) fn dele(&mut self, number: u32) -> Result<()> {
         self.conn.command(&format!("DELE {number}"))?;
@@ -311,5 +330,19 @@ mod tests {
         assert_eq!(ids.len(), 2);
         assert!(ids.iter().all(|(_, id)| id.starts_with("h-") && id.len() == 34));
         assert_ne!(ids[0].1, ids[1].1);
+    }
+
+    #[test]
+    fn top_reads_only_the_headers() {
+        let port = fake_server(|line| match line {
+            l if l.starts_with("USER") || l.starts_with("PASS") => vec!["+OK".into()],
+            "TOP 1 0" => vec!["+OK".into(), "From: Ann <ann@a.com>".into(), "Subject: Big file".into(), "..dotted".into(), "".into(), ".".into()],
+            "QUIT" => vec!["+OK bye".into()],
+            _ => vec!["-ERR".into()],
+        });
+        let mut pop = open(port).unwrap();
+        let head = String::from_utf8(pop.top(1).unwrap()).unwrap();
+        assert_eq!(head, "From: Ann <ann@a.com>\r\nSubject: Big file\r\n.dotted\r\n\r\n");
+        pop.quit();
     }
 }

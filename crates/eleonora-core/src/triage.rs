@@ -117,12 +117,18 @@ impl Library {
     /// Whitelisting someone in a mailbox takes them off that mailbox's blacklist (and the
     /// other way round); entries for every mailbox stay.
     pub fn set_sender_rule_in(&self, pattern: &str, kind: &str, action: Option<&Action>, note: &str, mailbox: &str) -> Result<i64> {
-        if kind != "allow" && kind != "block" {
+        if kind != "allow" && kind != "block" && kind != "vip" {
             return Err(Error::Other(format!("unknown list {kind}")));
         }
         let pattern = normalize_pattern(pattern)?;
         let mailbox = mailbox.trim().to_lowercase();
-        let opposite = if kind == "allow" { "block" } else { "allow" };
+        // a high priority sender is never blacklisted, and a blacklisted one isn't high priority
+        if kind == "vip" {
+            self.conn.execute("DELETE FROM sender_rules WHERE pattern = ?1 AND kind = 'block' AND mailbox = ?2", params![pattern, mailbox])?;
+        } else if kind == "block" {
+            self.conn.execute("DELETE FROM sender_rules WHERE pattern = ?1 AND kind = 'vip' AND mailbox = ?2", params![pattern, mailbox])?;
+        }
+        let opposite = if kind == "allow" || kind == "vip" { "block" } else { "allow" };
         let action = match (kind, action) {
             ("block", Some(a)) => serde_json::to_string(a)?,
             ("block", None) => serde_json::to_string(&Action::default())?,
@@ -209,6 +215,48 @@ impl Library {
         Ok(WhitelistReport { written_to, replied_or_forwarded, added, total })
     }
 
+    /// The high priority senders (addresses or `@domain`s), with the mailboxes each applies in
+    /// (empty = every mailbox).
+    pub fn high_priority_senders(&self) -> Result<Vec<SenderRule>> {
+        // (only these rows: the whitelist can hold tens of thousands)
+        let mut stmt = self.conn.prepare_cached("SELECT id, pattern, kind, action, source, note, added, mailbox FROM sender_rules WHERE kind = 'vip' ORDER BY pattern, mailbox")?;
+        let rows = stmt.query_map([], |r| {
+            Ok(SenderRule { id: r.get(0)?, pattern: r.get(1)?, kind: r.get(2)?, action: None, source: r.get(4)?, note: r.get(5)?, added: r.get(6)?, mailbox: r.get(7)? })
+        })?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
+    /// Marks a sender (an address or `@domain`) as high priority, or takes the mark off: their
+    /// mail always stays in the Inbox (the spam filter, rules, and a server's Junk folder never
+    /// keep it out). On: also on the whitelist (never spam). Off: every mailbox's entry goes.
+    pub fn set_high_priority(&self, pattern: &str, on: bool, mailbox: &str) -> Result<()> {
+        if on {
+            self.set_sender_rule_in(pattern, "vip", None, "high priority", mailbox)?;
+            self.set_sender_rule_in(pattern, "allow", None, "high priority sender", mailbox)?;
+        } else {
+            let pattern = normalize_pattern(pattern)?;
+            self.conn.execute("DELETE FROM sender_rules WHERE pattern = ?1 AND kind = 'vip'", params![pattern])?;
+            self.note_sender_rules()?; // (for settings sync)
+        }
+        Ok(())
+    }
+
+    /// The high priority entry the message's sender is on, in its mailbox (its account's
+    /// address) or every mailbox.
+    pub fn high_priority_sender_of(&self, message: i64, mailbox: &str) -> Result<Option<String>> {
+        let from: Option<String> = self
+            .conn
+            .query_row(
+                "SELECT a.address FROM message_addresses ma JOIN addresses a ON a.id = ma.address WHERE ma.message = ?1 AND ma.role = 0 ORDER BY ma.position LIMIT 1",
+                [message],
+                |r| r.get(0),
+            )
+            .ok();
+        let Some(from) = from else { return Ok(None) };
+        let mailbox = mailbox.to_lowercase();
+        Ok(self.high_priority_senders()?.into_iter().filter(|r| r.mailbox.is_empty() || r.mailbox == mailbox).map(|r| r.pattern).filter(|p| pattern_matches(p, &from)).max_by_key(|p| (!p.starts_with('@'), p.len())))
+    }
+
     /// The whitelist and blacklist, ready for checking messages against.
     /// (Only the entries for every mailbox: `mailbox_lists` has each mailbox's own.)
     pub fn sender_lists(&self) -> Result<SenderLists> {
@@ -244,6 +292,8 @@ pub struct SenderLists {
     pub blocked: Vec<(String, Action, i64)>,
     /// Whitelist entries the user added (not the automatic ones): their mass mailings stay too.
     pub chosen: Vec<String>,
+    /// High priority senders (kind "vip"): their mail always stays in the Inbox.
+    pub vip: Vec<String>,
 }
 
 impl SenderLists {
@@ -260,8 +310,18 @@ impl SenderLists {
                 }
             }
             "block" => self.blocked.push((r.pattern.clone(), r.action.clone().unwrap_or_default(), r.id)),
+            "vip" => self.vip.push(r.pattern),
             _ => {}
         }
+    }
+
+    /// The high priority entry `address` is on: the address itself, else the longest domain.
+    pub fn vip_match(&self, address: &str) -> Option<String> {
+        let a = address.to_lowercase();
+        if a.is_empty() {
+            return None;
+        }
+        self.vip.iter().filter(|p| pattern_matches(p, &a)).max_by_key(|p| (!p.starts_with('@'), p.len())).cloned()
     }
 
     pub fn is_allowed(&self, address: &str) -> bool {
@@ -609,8 +669,11 @@ pub fn signals(headers: &[(String, String)]) -> Signals {
     // Feedback-ID, which only bulk senders set), mail marked spam, or one-click unsubscribe
     // with nowhere to post (a discussion list's software names its posting address)
     let posts = get("list-post").is_some_and(|v| !v.trim().eq_ignore_ascii_case("no") && !v.to_ascii_lowercase().contains("<no>") && v.contains('@'));
+    // (old list software, ListMom's eudora-dev, marks every post "Precedence: bulk": a list that
+    // names where to post, or is written to its own address, stays a list)
+    let to_list = s.discussion_list && addressed_to_list(&get, s.list_id.as_deref().unwrap_or(""));
     if s.discussion_list
-        && (s.esp.is_some() || s.feedback_id.is_some() || s.spam_flag || s.marketer || s.no_reply || (s.one_click && !posts) || s.precedence.as_deref() == Some("bulk") || s.bcl.is_some_and(|b| b >= 7))
+        && (s.esp.is_some() || s.feedback_id.is_some() || s.spam_flag || s.marketer || s.no_reply || (s.one_click && !posts) || (s.precedence.as_deref() == Some("bulk") && !posts && !to_list) || s.bcl.is_some_and(|b| b >= 7))
     {
         s.discussion_list = false;
     }

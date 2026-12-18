@@ -24,7 +24,7 @@ define_class!(
     // The viewer's one file (its data source).
     #[unsafe(super(NSObject))]
     #[thread_kind = MainThreadOnly]
-    #[name = "EudoraQuickLookFile"]
+    #[name = "EleonoraQuickLookFile"]
     #[ivars = Ivars]
     struct Source;
 

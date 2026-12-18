@@ -12,19 +12,19 @@ open, scroll, and search.
   notifications, and mailing lists sorted aside; rules; Views such as Receipts, Invoices, and Red
   Alert.
 - **Calendar, contacts, and To Do**, from Microsoft and Google.
-- **Looks** for every taste: Classic Eudora and Modern, and looks in the style of other popular
+- **Looks** for every taste: Classic Eudora and Eleonora, and looks in the style of other popular
   mail programs, with dark mode.
 - **Scriptable:** a command line for every function, a local API with permissions you grant, and
   plugins that run sandboxed in WebAssembly.
 - **Private:** your mail stays on your computer and your mail servers. Eleonora collects nothing
   about you, has no ads, and sends nothing anywhere you didn't ask it to.
 
-Ready-made versions: [software.planet.net](https://software.planet.net/eudora.html).
+Ready-made versions: [software.planet.net](https://software.planet.net/eleonora.html).
 
 ## Official versions and builds from this source
 
 To use Eleonora day to day, install the official version from
-[software.planet.net](https://software.planet.net/eudora.html): it's always the newest version,
+[software.planet.net](https://software.planet.net/eleonora.html): it's always the newest version,
 and it keeps itself up to date, installing each new version as it comes out. Anything built from this
 repository, including the packages GitHub Actions makes on each commit (a run's page ▸
 Artifacts), is the same program but differs from an official version:

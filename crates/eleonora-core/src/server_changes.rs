@@ -778,15 +778,18 @@ pub fn plan_batch(library: &Library, account: &str, limit: usize, reconcile: Opt
     };
 
     let mark_limit = limit * MARKS_PER;
-    let ops: Vec<(i64, i64, bool)> = {
-        let mut stmt = conn.prepare("SELECT id, json_extract(payload, '$.message'), COALESCE(json_extract(payload, '$.flag'), 0) FROM pending_ops WHERE kind = 'mark' AND attempts < ?1 ORDER BY id LIMIT ?2")?;
-        stmt.query_map(params![GIVE_UP, (mark_limit * 2) as i64], |r| Ok((r.get(0)?, r.get(1)?, r.get::<_, i64>(2)? != 0)))?.collect::<rusqlite::Result<_>>()?
+    let ops: Vec<(i64, i64, bool, bool)> = {
+        let mut stmt = conn.prepare(
+            "SELECT id, json_extract(payload, '$.message'), COALESCE(json_extract(payload, '$.flag'), 0), COALESCE(json_extract(payload, '$.verb'), 0)
+             FROM pending_ops WHERE kind = 'mark' AND attempts < ?1 ORDER BY id LIMIT ?2",
+        )?;
+        stmt.query_map(params![GIVE_UP, (mark_limit * 2) as i64], |r| Ok((r.get(0)?, r.get(1)?, r.get::<_, i64>(2)? != 0, r.get::<_, i64>(3)? != 0)))?.collect::<rusqlite::Result<_>>()?
     };
     let mut places = conn.prepare(
         "SELECT a.kind, a.address, l.server_id FROM locations l JOIN folders f ON f.id = l.folder JOIN accounts a ON a.id = f.account
          WHERE l.message = ?1 AND l.server_id IS NOT NULL AND a.kind LIKE 'graph%' AND f.path NOT LIKE 'Online Archive/%'",
     )?;
-    for (op, message, flag) in ops {
+    for (op, message, flag, verb_cleared) in ops {
         if batch.marks.len() >= mark_limit {
             break;
         }
@@ -823,6 +826,8 @@ pub fn plan_batch(library: &Library, account: &str, limit: usize, reconcile: Opt
         // replied / forwarded in Eleonora: Outlook and phones show it too (Exchange's last action,
         // PidTagLastVerbExecuted, and the icon Outlook draws from it, PidTagIconIndex)
         let verb = if flags & crate::marks::FORWARDED != 0 { Some((104, 262)) } else if flags & crate::marks::REPLIED != 0 { Some((102, 261)) } else { None };
+        // (a mark taken off here: no last action, and the plain read / unread icon)
+        let verb = verb.or_else(|| verb_cleared.then_some((0, if flags & crate::marks::UNREAD != 0 { 257 } else { 256 })));
         if let Some((verb, icon)) = verb {
             patch["singleValueExtendedProperties"] = serde_json::json!([
                 { "id": "Integer 0x1081", "value": verb.to_string() },

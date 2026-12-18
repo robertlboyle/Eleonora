@@ -317,6 +317,16 @@ SKINS["eudora-classic"] = {
   store.set("classicLabelColumn", true);
 })();
 
+// Pandora-style (Pandora is another program carrying on from classic Eudora): Classic Eudora's menus, shortcuts and icons (Pandora's own grew from them), in
+// Pandora's Windows colors (pandora.css, "extra"), window tabs on, and one set of mailboxes for
+// every account, as Pandora has
+SKINS.pandora = { ...SKINS["eudora-classic"], extra: "pandora" };
+
+/** Classic Eudora, or a look built on it (Pandora-style). */
+function classicLook(k = state.skin) {
+  return k === "eudora-classic" || k === "pandora";
+}
+
 function skin() {
   return SKINS[state.skin] || SKINS.eudora;
 }
@@ -402,6 +412,7 @@ function saveColumns(columns) {
   store.set(`columns:${state.skin}`, columns);
   headerCache.clear();
   applySkin();
+  sendListMenus();
 }
 
 function columnTitle(key) {
@@ -641,6 +652,7 @@ function applySkin() {
     if (c.startsWith("skin-") || c.startsWith("reading-") || ["classic", "stacked", "line", "showing-message"].includes(c)) body.remove(c);
   }
   body.add(`skin-${s.css || state.skin}`, `reading-${s.reading}`);
+  if (s.extra) body.add(`skin-${s.extra}`);
   if (s.classic) body.add("classic");
   if (s.stacked) body.add("stacked");
   if (s.line) body.add("line");
@@ -687,10 +699,12 @@ function applySkin() {
 }
 
 function setSkin(key) {
+  requestAnimationFrame(fitToolbar);
   state.skin = key;
   store.set("skin", key);
   applySkin();
   applyMode();
+  followLookOrder();
   offerMailboxesForClassic();
   // every message window takes the new look at once (inside this window and on their own)
   window.__TAURI__.event.emit("skin", key).catch(() => {});
@@ -713,6 +727,81 @@ function redrawOpenPage() {
 }
 
 $("skin").addEventListener("change", () => setSkin($("skin").value));
+
+// The look and the language as one small icon each beside the light / dark and Settings
+// buttons: a click pops out the list, the one in use ticked.
+const pickMenu = el("div", "popup-menu label-menu pick-menu");
+pickMenu.hidden = true;
+pickMenu.setAttribute("role", "menu");
+document.body.append(pickMenu);
+let pickAnchor = null;
+function closePickMenu(focusBack) {
+  if (pickMenu.hidden) return;
+  pickMenu.hidden = true;
+  pickAnchor?.setAttribute("aria-expanded", "false");
+  if (focusBack) pickAnchor?.focus();
+  pickAnchor = null;
+}
+/** Opens the list under `anchor`: items {value, label}, `current` ticked, `pick(value)` on a choice. */
+function openPickMenu(anchor, title, items, current, pick) {
+  if (pickAnchor === anchor) { closePickMenu(false); return; }
+  closePickMenu(false);
+  const rows = items.map((it) => {
+    const b = el("button", "label-menu-item");
+    b.type = "button";
+    b.setAttribute("role", "menuitemradio");
+    b.setAttribute("aria-checked", String(it.value === current));
+    b.append(el("span", "label-menu-mark", it.value === current ? "✓" : ""), el("span", "", it.label));
+    b.addEventListener("click", () => { closePickMenu(true); pick(it.value); });
+    return b;
+  });
+  pickMenu.replaceChildren(el("div", "label-menu-title", title), ...rows);
+  pickMenu.hidden = false;
+  pickAnchor = anchor;
+  anchor.setAttribute("aria-expanded", "true");
+  const box = anchor.getBoundingClientRect();
+  // (right-aligned under the icon: these sit at the window's right edge)
+  pickMenu.style.left = `${Math.max(4, Math.min(box.right - pickMenu.offsetWidth, innerWidth - pickMenu.offsetWidth - 8))}px`;
+  pickMenu.style.top = `${Math.max(4, Math.min(box.bottom + 2, innerHeight - pickMenu.offsetHeight - 8))}px`;
+  (pickMenu.querySelector('[aria-checked="true"]') || pickMenu.querySelector("button"))?.focus();
+}
+pickMenu.addEventListener("keydown", (e) => {
+  const items = [...pickMenu.querySelectorAll("button")];
+  const i = items.indexOf(document.activeElement);
+  if (e.key === "ArrowDown") { e.preventDefault(); items[(i + 1) % items.length]?.focus(); }
+  else if (e.key === "ArrowUp") { e.preventDefault(); items[(i - 1 + items.length) % items.length]?.focus(); }
+  else if (e.key === "Home") { e.preventDefault(); items[0]?.focus(); }
+  else if (e.key === "End") { e.preventDefault(); items.at(-1)?.focus(); }
+  else if (e.key === "Escape" || e.key === "Tab") { e.preventDefault(); closePickMenu(true); }
+});
+document.addEventListener("mousedown", (e) => {
+  if (!pickMenu.contains(e.target) && !e.target.closest?.("#skin-btn, #lang-btn")) closePickMenu(false);
+});
+addEventListener("resize", () => closePickMenu(false));
+$("skin-btn")?.addEventListener("click", () => {
+  const items = [...$("skin").options].map((o) => ({ value: o.value, label: o.textContent }));
+  openPickMenu($("skin-btn"), tx("Look"), items, $("skin").value, (v) => {
+    $("skin").value = v;
+    $("skin").dispatchEvent(new Event("change"));
+  });
+});
+$("lang-btn")?.addEventListener("click", async () => {
+  let l;
+  try { l = await invoke("languages_list"); } catch (err) { status(String(err)); return; }
+  const named = (x) => (x.name === x.english_name ? x.name : `${x.name} (${x.english_name})`);
+  const sys = l.languages.find((x) => x.code === l.active && !l.chosen) || l.languages[0];
+  const items = [{ value: "", label: `${tx("As the computer's language")} (${sys?.name || "English"})` }, ...l.languages.map((x) => ({ value: x.code, label: named(x) }))];
+  const current = l.chosen && l.languages.some((x) => x.code === l.chosen) ? l.chosen : "";
+  openPickMenu($("lang-btn"), tx("Language"), items, current, async (code) => {
+    try {
+      const was = L10N.code;
+      const now = await invoke("language_set", { code });
+      l10nApply(await invoke("l10n_data"));
+      if (now !== was) status(tx("Eleonora is in the new language, in every open window."));
+      if (typeof fillLanguages === "function") fillLanguages();
+    } catch (err) { status(String(err)); }
+  });
+});
 
 // Light or dark: every look has its dark version for the system's dark mode; the button sets what
 // every window takes the system's to be (`theme_set`), kept for next time. The moon shows while
@@ -1033,6 +1122,12 @@ async function loadMailboxesMode() {
 function mailboxesOn() {
   return !!state.mailboxes?.mode?.on && state.organize !== "labels";
 }
+/** The mailboxes a message is in, as the sidebar names them: with one set of mailboxes for every
+ *  account, or in the Classic Eudora look, "In" for an Inbox. */
+function foldersShown(folders) {
+  const names = (folders || []).map((f) => (mailboxesOn() || classicLook() ? joinedPath(f) || f : f));
+  return [...new Set(names)].join(" · ");
+}
 /** A folder's path as the joined tree names it: classic's ".fol" / ".mbx" off each level, and
  *  each server's own names for In, Out, Junk, Trash, and Drafts as classic Eudora's. */
 function joinedPath(path) {
@@ -1136,7 +1231,7 @@ async function askMailboxesFirst() {
 /** The Classic Eudora look starts in Mailboxes mode: by itself when nothing is on a server, else
  *  after asking, once. */
 async function offerMailboxesForClassic() {
-  if (state.skin !== "eudora-classic" || !state.mailboxes || state.mailboxes.mode.asked) return;
+  if (!classicLook() || !state.mailboxes || state.mailboxes.mode.asked) return;
   if (!(state.mailboxes.accounts || []).length) { setMailboxesMode(true); return; }
   setMailboxesMode(await askMailboxesFirst());
 }
@@ -1454,6 +1549,10 @@ function renderSidebar() {
   const box = $("folders");
   box.replaceChildren();
   state.views = new Map();
+  // (Mailbox ▸ In / Junk / Trash, open now or opened last: still a view after the sidebar is drawn)
+  for (const key of new Set([state.list?.key, store.get("lastView", "")])) {
+    if (key?.startsWith("#role:")) roleView(key.slice(6));
+  }
   const total = state.accounts.total;
   // contacts: at the top, above the mail, each account's address books under it;
   // a click opens the Address Book on them
@@ -1616,19 +1715,87 @@ function sharedInactive(accountId) {
   return a?.kind === "graph-shared" && !(state.sharedActive || []).some((s) => s.toLowerCase() === (a.address || "").toLowerCase());
 }
 
+/** The accounts and shared mailboxes checked only when asked (Never / Manual: lowercase
+ *  addresses), read with the check intervals. */
+async function loadCheckManual() {
+  try {
+    const c = await invoke("check_every_get");
+    state.checkManual = Object.entries(c.accounts || {}).filter(([, m]) => m === 0).map(([a]) => a.toLowerCase());
+  } catch { state.checkManual = state.checkManual || []; }
+}
+
+/** Whether an account (or shared mailbox) is checked only when asked: Check Now. */
+function checkManual(accountId) {
+  const a = state.accounts?.accounts.find((x) => x.id === accountId);
+  return Boolean(a?.address) && (state.checkManual || []).includes(a.address.toLowerCase());
+}
+
+/** The accounts a mailbox can be checked in (a server to check). */
+const CHECKED_KINDS = ["graph", "graph-shared", "imap", "pop3", "gmail"];
+
+/** Check Now (a mailbox's right-click menu): the download checks just these folders (or the
+ *  whole account, for an account's own row) at once, whatever their interval; its progress shows
+ *  in the status bar in numbers. */
+async function checkNow(folders, account, label) {
+  if (pauseMode === "all") {
+    status(tx("Downloading is paused: Resume to check for mail."));
+    return;
+  }
+  try {
+    const running = await invoke("check_now", { folders, accounts: account ? [account] : [] });
+    const what = account
+      ? tx("Checking {name} for new mail now… New messages show up as they arrive.", { name: label })
+      : tx("Checking {name} for new mail now ({n} mailboxes)… New messages show up as they arrive.", { name: label, n: number.format(folders.length) });
+    status(running ? what : tx("Check Now is waiting for the download to start; it checks {name} as soon as it runs.", { name: label }));
+    setTimeout(() => refresh(true), 5000);
+    setTimeout(() => refresh(true), 20000);
+  } catch (err) { showError(tx("Check Now"), err); }
+}
+
+/** Never / Manual turned on or off for an account or shared mailbox (off: the interval it had). */
+async function setCheckManual(a, manual) {
+  try {
+    await invoke("check_manual_set", { address: a.address, manual });
+    await loadCheckManual();
+    renderSidebar();
+    status(manual
+      ? tx("{name} is checked only when you ask: right-click it (or one of its mailboxes) and choose Check Now.", { name: a.shown || a.address })
+      : tx("{name} is checked automatically again, at the interval it had.", { name: a.shown || a.address }));
+    if ($("prefs").open) openPrefs();
+  } catch (err) { showError(tx("Check interval"), err); }
+}
+
+/** Settings ▸ Accounts: the accounts and shared mailboxes checked only when asked, listed under
+ *  the accounts (none: nothing shown). */
+function showCheckManualList() {
+  let box = $("p-check-manual");
+  if (!box) {
+    box = el("p", "p-note");
+    box.id = "p-check-manual";
+    $("p-accounts").after(box);
+  }
+  const names = (state.checkManual || []).map((addr) => state.accounts?.accounts.find((a) => (a.address || "").toLowerCase() === addr)?.shown || addr);
+  box.hidden = !names.length;
+  box.textContent = names.length
+    ? tx("Checked only when you ask (Never / Manual): {names}. Right-click one in the sidebar, or one of its mailboxes, and choose Check Now; changes you make in them still go to the server.", { names: listFormat().format(names) })
+    : "";
+}
+
 /** One account in the sidebar: its folder tree (and, for the user's own, its Views). */
 function renderAccount(a, depth, withViews) {
   {
     const tree = folderTree(a);
     const inactive = sharedInactive(a.id);
     const noAccess = sharedNoAccess(a.id);
+    // (checked only when asked: a small "(manual)" after its name)
+    const manual = checkManual(a.id);
     // (an account whose last check failed: red, with why, while it fails; offline excepted)
     const failing = accountFailing(a.address);
     const open = sideItem({
-      key: `#${a.id}`, depth, name: noAccess ? `${a.shown} (no access)` : inactive ? `${a.shown} (inactive)` : a.shown, iconName: "envelope", count: a.messages, children: tree.children.size > 0,
-      cls: `${inactive || noAccess ? "account inactive" : "account"}${failing ? " out-failed" : ""}`,
+      key: `#${a.id}`, depth, name: noAccess ? `${a.shown} (no access)` : inactive ? `${a.shown} (inactive)` : manual ? tx("{name} (manual)", { name: a.shown }) : a.shown, iconName: "envelope", count: a.messages, children: tree.children.size > 0,
+      cls: `${inactive || noAccess ? "account inactive" : "account"}${manual ? " check-manual" : ""}${failing ? " out-failed" : ""}`,
       scope: { keys: [`account:${a.id}`], searched: accountSearched(a) },
-      tip: accountTip(a) + (failing ? `\nCan't be checked since ${whenText(failing.since * 1000)}: ${failing.error}` : "") + (noAccess ? "\nNo access: you can no longer open this mailbox. Its mail already here stays; Eleonora doesn't check it any more. Right-click to remove it." : a.kind === "graph-shared" ? (inactive ? "\nInactive: not downloaded; open a folder and click Check Mail to bring it up to date. Right-click to make it active." : "\nActive: downloaded in the background. Right-click to make it inactive.") : ""),
+      tip: accountTip(a) + (failing ? `\nCan't be checked since ${whenText(failing.since * 1000)}: ${failing.error}` : "") + (noAccess ? "\nNo access: you can no longer open this mailbox. Its mail already here stays; Eleonora doesn't check it any more. Right-click to remove it." : a.kind === "graph-shared" ? (inactive ? "\nInactive: not downloaded; open a folder and click Check Mail to bring it up to date. Right-click to make it active." : "\nActive: downloaded in the background. Right-click to make it inactive.") : "") + (manual ? `\n${tx("Checked only when you ask (Never / Manual): right-click and choose Check Now.")}` : ""),
     });
     if (!open) return;
     const add = (node, depth) => {
@@ -1711,6 +1878,23 @@ $("folders").addEventListener("contextmenu", async (e) => {
   const items = [];
   if (foldersUnder(key).length) items.push(["Mark All as Read", () => markAllRead(key, label)]);
   if (a?.kind === "graph-shared") items.push([sharedInactive(a.id) ? "Make it active…" : "Make it inactive…", () => sharedChoice(a)]);
+  // the Shared Mailboxes heading (and each shared mailbox) opens their page of Settings
+  if (key === "#shared" || a?.kind === "graph-shared") items.push([tx("Shared Mailbox Settings…"), () => openPrefs("shared")]);
+  // Check Now on any mailbox (just its own folders; an account's row, the whole account), and
+  // Never / Manual on an account or shared mailbox
+  {
+    const m = /^#(\d+)(?:\/(.+))?$/.exec(key);
+    const owner = m && !m[2]?.startsWith("#") && state.accounts?.accounts.find((x) => x.id === Number(m[1]));
+    if (owner && owner.address && CHECKED_KINDS.includes(owner.kind)) {
+      const own = m[2] ? (state.views.get(key)?.folders || []) : [];
+      if (!m[2] || own.length) items.push([tx("Check Now"), () => checkNow(own, m[2] ? null : owner.address, m[2] ? `${owner.shown}: ${m[2]}` : owner.shown)]);
+      if (!m[2] && owner.kind === "pop3") items.push([tx("Mail on Server…"), () => mailOnServer(owner.address)]);
+      if (!m[2]) {
+        const on = checkManual(owner.id);
+        items.push([`${on ? "✓ " : ""}${tx("Check Manually Only")}`, () => setCheckManual(owner, !on)]);
+      }
+    }
+  }
   // mailboxes made, renamed and deleted, here and on the server
   const fm = /^#(\d+)(?:\/(.+))?$/.exec(key);
   if (fm && !fm[2]?.startsWith("#")) {
@@ -1869,7 +2053,9 @@ async function sharedChoice(a) {
     await invoke("set_setting", { key: "shared-active", value: JSON.stringify(list) });
     state.sharedActive = list;
     renderSidebar();
-    status(choice === "active" ? `${a.shown} is active: it's downloaded from the next pass on.` : `${a.shown} is inactive: it's no longer downloaded in the background.`);
+    // made active: its folders and mail come in now, ahead of background work
+    if (choice === "active") await invoke("check_now", { folders: [], accounts: [a.address] }).catch(() => {});
+    status(choice === "active" ? tx("{name} is active: its folders and mail are coming in now.", { name: a.shown }) : `${a.shown} is inactive: it's no longer downloaded in the background.`);
   } catch (err) { showError("Changing the shared mailbox", err); }
 }
 
@@ -1936,11 +2122,28 @@ function clearRows() {
 }
 
 function listCount(list) {
-  return list.kind === "search" ? list.rows.size : list.total;
+  return list.kind === "search" && !list.all ? list.rows.size : list.total;
 }
 
+/** Where each list was left, by its key, for this session: how far down it was scrolled and the message chosen in it. */
+const listPlaces = new Map();
+
 function setList(list) {
+  // (a mailbox opened: shown again if one was closed)
+  document.body.classList.remove("mailbox-closed");
+  // the list being left: its place kept for when it's opened again
+  const leaving = state.list;
+  if (leaving?.key && leaving.kind !== "search") {
+    listPlaces.set(leaving.key, { top: $("list").scrollTop, index: state.selected, id: leaving.rows?.get(state.selected)?.id ?? null });
+  }
+  // (another mailbox or a search opened: the quick filter lets go of the one it filtered)
+  if (quickFilter?.base && list.key !== "quick-filter") {
+    quickFilter.base = null;
+    for (const id of ["qf-words", "qf-from", "qf-to"]) $(id).value = "";
+  }
   $("list").setAttribute("aria-label", `Messages${list?.title ? `: ${list.title}` : ""}`);
+  // (another list: its groups are made again when grouping is on)
+  if (typeof grouping !== "undefined" && grouping.by && list.key !== grouping.key) setTimeout(() => groupList(grouping.by), 0);
   const hadChecks = Boolean($("list-head").querySelector('[data-key="check"]'));
   state.list = list;
   window.updateWinTabs?.();
@@ -1957,14 +2160,29 @@ function setList(list) {
   renderOutWaiting();
   showListCount();
   renderList();
+  const place = list.key && list.kind !== "search" ? listPlaces.get(list.key) : null;
+  if (place && listCount(list) > 0) {
+    // opened again this session: where it was left, the same message chosen once its row is read
+    $("list").scrollTop = place.top;
+    if (place.id != null) list.restore = place;
+    renderList(true);
+  } else if (bottomFirst() && listCount(list) > 0) {
+    // (oldest first in a classic look: open at the bottom, its newest message shown once read)
+    list.pickLast = true;
+    scrollListToBottom();
+    renderList(true);
+  }
   renderSidebar();
 }
 
 function showListCount() {
   const list = state.list;
   $("list-count").textContent = list.kind === "search"
-    ? `${number.format(list.total)} found${list.total > list.rows.size ? `, newest ${number.format(list.rows.size)} listed` : ""}`
+    ? `${number.format(list.total)} found${!list.all && list.total > list.rows.size ? `, newest ${number.format(list.rows.size)} listed` : ""}`
     : `${number.format(list.total)} messages`;
+  // (more found than listed: Show All lists every one, a page at a time)
+  const more = $("list-show-all");
+  if (more) more.hidden = !(list.kind === "search" && !list.all && list.total > list.rows.size);
 }
 
 /** Mailbox ▸ Hide Mail I Sent in All Mail: on by default. */
@@ -1996,6 +2214,10 @@ function replaceRows(list, total) {
   // where it is on screen and new mail slots in silently above it; the fresh rows then confirm
   // it, found by id (sorted by another column, new mail isn't at the top: found again by id only)
   const reading = !list.cached && !listSort().custom && (state.selected >= 0 || $("list").scrollTop > 0);
+  // (oldest first in a classic look: new mail comes in at the bottom; at the bottom, the list
+  // stays there and moves up)
+  const box = $("list");
+  if (bottomFirst() && box.scrollTop + box.clientHeight >= box.scrollHeight - rowHeight * 1.5) list.stickBottom = true;
   list.reselect = {
     ids: state.allSel ? null : [...state.sel].map((i) => list.rows.get(i)?.id).filter((id) => id != null),
     shown: list.rows.get(state.selected)?.id ?? state.messageId ?? null,
@@ -2015,6 +2237,10 @@ function replaceRows(list, total) {
   showListCount();
   if (reading) loadPage(0);
   else renderList(true);
+  if (list.stickBottom) {
+    scrollListToBottom();
+    renderList(true);
+  }
 }
 
 /** The first page of a refreshed list is in: the rows on screen, the selection and the scroll
@@ -2043,7 +2269,11 @@ function settleShift(list) {
 /** A folder opened: its newest mail fetched first, unless it's an inactive shared mailbox's
  *  (those only on Check Mail). */
 function lookAtFolders(folders) {
-  const wanted = folders.filter((id) => !sharedInactive(state.folders.find((f) => f.id === id)?.account_id));
+  // (nor one checked only when asked: Check Now brings it up to date)
+  const wanted = folders.filter((id) => {
+    const account = state.folders.find((f) => f.id === id)?.account_id;
+    return !sharedInactive(account) && !checkManual(account);
+  });
   if (wanted.length) invoke("look_now", { folders: wanted }).catch(() => {});
 }
 
@@ -2212,6 +2442,30 @@ function saveCache() {
   } catch { /* (storage full or refused: the next start is simply slower) */ }
 }
 
+/** Opens the sidebar's branches above a mailbox (its account, the folders above it, Accounts or
+ *  Shared Mailboxes), so it's drawn and can be opened; then draws the sidebar, unless `draw` is false. */
+function revealView(key, draw = true) {
+  if (!key?.startsWith("#")) return;
+  const parts = key.split("/");
+  for (let i = 1; i < parts.length; i++) state.open.add(parts.slice(0, i).join("/"));
+  const account = (state.accounts?.accounts || []).find((a) => `#${a.id}` === parts[0]);
+  state.open.add(account?.kind === "graph-shared" ? "#shared" : "#accounts");
+  if (draw) renderSidebar();
+}
+
+/** What the window opens when the last mailbox isn't there (yet): the Inbox, else All Mail - Filtered. */
+function startFallback() {
+  return state.views.has("inbox") ? "inbox" : "filtered";
+}
+
+/** Once the accounts are counted: the last mailbox, if the start had to show another in its
+ *  place and nothing else was chosen meanwhile. */
+function reopenLast(last, shown) {
+  if (last === shown || state.list?.key !== shown) return;
+  revealView(last);
+  if (state.views.has(last)) openView(last).catch((err) => console.warn("reopening the last mailbox", err));
+}
+
 /** The last start's folders, accounts and list, shown at once (true when there was one). */
 function showCached() {
   let cache;
@@ -2224,11 +2478,7 @@ function showCached() {
     state.sharedActive = cache.shared || [];
     for (const [scope, list] of cache.views || []) state.viewCounts.set(scope, list); // (recounted quietly after the start)
     const last = cache.list.key;
-    if (last.startsWith("#")) {
-      const parts = last.split("/");
-      for (let i = 1; i < parts.length; i++) state.open.add(parts.slice(0, i).join("/"));
-      state.open.add("#accounts");
-    }
+    revealView(last, false);
     renderSidebar();
     const view = state.views.get(last);
     if (!view) return false;
@@ -2299,9 +2549,20 @@ if (!READER) {
   setInterval(warmLists, 120_000);
 }
 
-async function openView(key) {
+/** The mailboxes opened before this one, newest last (Ctrl+F4 goes back to them: closeShown),
+ *  and the last one opened (search results close back to it). */
+const mailboxHistory = [];
+let lastOpenedView = null;
+
+async function openView(key, goingBack = false) {
   const view = state.views.get(key);
   if (!view) return;
+  const was = state.list?.key;
+  if (!goingBack && was && was !== key && was !== "search") {
+    mailboxHistory.push(was);
+    if (mailboxHistory.length > 50) mailboxHistory.shift();
+  }
+  lastOpenedView = key;
   window.closeCalendar?.(); // (a mailbox chosen: the mail comes back in place of the calendar)
   window.closeTodo?.();
   window.closeContacts?.();
@@ -2365,7 +2626,32 @@ function reselect(list) {
 const SORT_KEYS = { label: "label", attach: "attachments", status: "status", priority: "priority", from: "from", to: "to", cc: "cc", date: "date", added: "added", size: "size", attachments: "attachments", subject: "subject", preview: "preview", list: "list", msgid: "msgid" };
 /** Sorted first the natural way: numbers and dates biggest / newest first, words A to Z. */
 const SORT_DOWN_FIRST = new Set(["date", "added", "size", "attachments", "status", "priority"]);
-state.sort = store.get("listSort", null) || { column: "date", key: "date", asc: false };
+state.sort = store.get("listSort", null) || { column: "date", key: "date", asc: classicLook() };
+
+/** Until an order is chosen, the classic looks list oldest first, as classic Eudora does (the
+ *  newest at the bottom, where the list opens), the others newest first. */
+function followLookOrder() {
+  if (store.get("listSort", null)) return;
+  const asc = classicLook();
+  if (state.sort.key === "date" && state.sort.column === "date" && state.sort.asc === asc) return;
+  state.sort = { column: "date", key: "date", asc };
+  showSortMark();
+  resort();
+  sendListMenus();
+}
+
+/** Classic Eudora's way with the oldest first: the list opens at its bottom with the newest
+ *  message shown, and new mail comes in at the bottom, the list moving up while you're there
+ *  (the classic looks only; the others open at the top as before). */
+function bottomFirst() {
+  return classicLook() && state.sort?.key === "date" && state.sort.asc;
+}
+
+/** The list scrolled to its last row. */
+function scrollListToBottom() {
+  const box = $("list");
+  box.scrollTop = box.scrollHeight;
+}
 
 /** The open list's order; `custom` when it isn't the usual newest first. */
 function listSort() {
@@ -2394,6 +2680,9 @@ function sortBy(column) {
   store.set("listSort", state.sort);
   showSortMark();
   resort();
+  sendListMenus();
+  // (back to the list, so Ctrl+Home / Ctrl+End and the arrows work at once)
+  $("list").focus({ preventScroll: true });
 }
 
 /** The heading sorted by shows ▲ (ascending) or ▼ (descending). */
@@ -2411,6 +2700,8 @@ function resort() {
   const list = state.list;
   if (!list) return;
   list.gather = null;
+  // (Show All's results in date order: listed again that way)
+  if (list.all) { showAllResults(); return; }
   if (list.kind === "search") {
     // the results are all here: sorted in place
     const rows = [...list.rows.values()].sort(compareRows);
@@ -2433,11 +2724,19 @@ function resort() {
   $("list").scrollTop = 0;
   if (listSort().custom && list.total > 50_000) status(`Sorting ${number.format(list.total)} messages by ${columnTitle(state.sort.column)}…`);
   renderList(true);
+  // (oldest first in a classic look: to the bottom, where the newest is)
+  if (bottomFirst() && listCount(list) > 0) {
+    if (state.messageId == null) list.pickLast = true;
+    scrollListToBottom();
+    renderList(true);
+  }
 }
 
 /** A page of the open list, in its order (newest first, or the column chosen). */
 function readPage(list, page) {
   // gathered by an Alt-click: its own order, until the list's mail changes (as classic's)
+  // (Show All's search: its kept results)
+  if (list.all) return invoke("gathered_page", { key: list.all, page, size: PAGE });
   if (list.gather && list.gather.total !== list.total) list.gather = null;
   if (list.gather) {
     return invoke("gathered_page", { key: list.gather.key, page, size: PAGE }).catch(() => {
@@ -2477,7 +2776,7 @@ function compareRows(a, b) {
 
 async function loadPage(page) {
   const list = state.list;
-  if (list.kind === "search" || list.pending.has(page)) return;
+  if ((list.kind === "search" && !list.all) || list.pending.has(page)) return;
   list.pending.add(page);
   const started = performance.now();
   try {
@@ -2488,6 +2787,27 @@ async function loadPage(page) {
     if (page === 0 && list.reselect?.shift == null && list.reselect) settleShift(list);
     if (list.reselect) reselect(list);
     renderList(true);
+    const last = listCount(list) - 1;
+    if (list.stickBottom) {
+      scrollListToBottom();
+      if (list.rows.has(last)) list.stickBottom = false;
+    }
+    if (list.pickLast && list.rows.has(last)) {
+      list.pickLast = false;
+      if (state.selected < 0) select(last);
+    }
+    // the message chosen when this list was last open: chosen again where it is now (mail may
+    // have come in above it), else left be once its old place has been read
+    if (list.restore) {
+      const want = list.restore;
+      const at = [...list.rows].find(([, row]) => row.id === want.id)?.[0];
+      if (at != null) {
+        list.restore = null;
+        if (state.selected < 0) select(at, at !== want.index);
+      } else if (list.rows.has(Math.max(0, want.index))) {
+        list.restore = null;
+      }
+    }
     if (page === 0 && !list.cached) {
       saveCache();
       rememberView(list);
@@ -2506,7 +2826,11 @@ function labelChips(row) {
   const list = state.list;
   const own = list?.kind === "folder" ? new Set(list.folders) : new Set();
   const names = [];
-  for (const [id, name] of row.labels || []) {
+  // (named as the sidebar names them: "In", not "Inbox", in the classic looks and with one set
+  // of mailboxes)
+  const classicNames = mailboxesOn() || classicLook();
+  for (const [id, raw] of row.labels || []) {
+    const name = classicNames ? joinedPath(raw) || raw : raw;
     if (!own.has(id) && !names.includes(name)) names.push(name);
   }
   const cats = state.labelColumn ? [] : row.categories || [];
@@ -2519,9 +2843,14 @@ function labelChips(row) {
     box.append(chip);
   }
   if (!names.length) return box;
+  // in a mailbox's own list these are the other mailboxes the same message is also in (copies
+  // with one Message-ID are one message; classic Eudora kept a copy in each): said so, not taken
+  // for a label
+  const also = own.size > 0;
+  if (also) box.append(el("span", "label-also", tx("also in")));
   for (const name of names.slice(0, LABELS_SHOWN)) box.append(el("span", "label", name));
   if (names.length > LABELS_SHOWN) box.append(el("span", "label more", `+${names.length - LABELS_SHOWN}`));
-  box.title = `In: ${names.join(", ")}`;
+  box.title = also ? tx("Also in: {names} (one message in each; deleting it here leaves it there)", { names: names.join(", ") }) : `In: ${names.join(", ")}`;
   return box;
 }
 
@@ -2640,7 +2969,7 @@ function makeRow(index, row, stale = false) {
         const mark = key === "status"
           ? (row.flags & UNREAD ? "status-unread" : row.flags & REDIRECTED ? "status-redirected" : row.flags & FORWARDED ? "status-forwarded" : row.flags & REPLIED ? "status-replied" : "")
           : ({ 1: "priority-1", 2: "priority-2", 4: "priority-4", 5: "priority-5" }[priorityOf(row.flags)] || "");
-        if (mark) { const img = document.createElement("img"); img.src = `classic/${mark}.svg`; img.className = "classic-mark"; img.alt = cellText(key, row); cell.append(img); }
+        if (mark) { const img = document.createElement("img"); img.dataset.icon = mark; img.src = `${classicIconFolder()}/${mark}.svg`; img.className = "classic-mark"; img.alt = cellText(key, row); cell.append(img); }
       } else if (key === "label") {
         for (const name of row.categories || []) {
           const chip = el("span", "label cat", name);
@@ -2926,6 +3255,99 @@ $("list").addEventListener("dblclick", (e) => {
   else popOutReader(item.id, item.subject);
 });
 
+/** Dragging messages onto a mailbox in the sidebar moves them there, a pinned one at the top
+ *  included. Inside the window the drag is Eleonora's own: the
+ *  mailbox under the pointer lights up, one with mailboxes inside opens after a moment, the pane
+ *  scrolls at its edges, and Esc calls it off. Only once the pointer leaves the window does it
+ *  become the system's drag of .msg / .eml files (below). */
+function sidebarDropTarget(x, y) {
+  const row = document.elementFromPoint(x, y)?.closest?.("#folders .folder");
+  if (!row) return null;
+  const view = state.views.get(row.dataset.key);
+  return view?.kind === "folder" && view.folders?.length ? { row, view } : null;
+}
+
+function dragMessagesInside(down, eml, click) {
+  const count = state.allSel ? listCount(state.list) : selectionCount();
+  const ghost = el("div", "drag-ghost");
+  // Shift held: a copy, with a + on what's dragged
+  let copying = down.shiftKey;
+  const label = () => {
+    ghost.classList.toggle("copy", copying);
+    document.body.classList.toggle("copying", copying);
+    ghost.textContent = copying
+      ? (count > 1 ? tx("Copy {n} messages", { n: number.format(count) }) : tx("Copy the message"))
+      : (count > 1 ? tx("Move {n} messages", { n: number.format(count) }) : tx("Move the message"));
+  };
+  label();
+  document.body.append(ghost);
+  document.body.classList.add("dragging", "dragging-messages");
+  let target = null, openTimer = null, scrollTimer = null, last = down;
+  const place = (ev) => { ghost.style.left = `${ev.clientX + 14}px`; ghost.style.top = `${ev.clientY + 10}px`; };
+  place(down);
+  const light = (t) => {
+    if (target?.row === t?.row) return;
+    target?.row.classList.remove("drop-target");
+    clearTimeout(openTimer);
+    target = t;
+    if (!t) return;
+    t.row.classList.add("drop-target");
+    // a closed mailbox with mailboxes inside opens after a moment, to reach those
+    const key = t.row.dataset.key;
+    if (t.row.querySelector(".twist svg, .twist i") && !state.open.has(key)) openTimer = setTimeout(() => { toggle(key); target = null; light(sidebarDropTarget(last.clientX, last.clientY)); }, 800);
+  };
+  const edgeScroll = () => {
+    clearInterval(scrollTimer);
+    const pane = $("folders"), r = pane.getBoundingClientRect();
+    const inside = last.clientX >= r.left && last.clientX <= r.right;
+    const step = !inside ? 0 : last.clientY < r.top + 30 ? -12 : last.clientY > r.bottom - 30 ? 12 : 0;
+    if (step) scrollTimer = setInterval(() => { pane.scrollTop += step; light(sidebarDropTarget(last.clientX, last.clientY)); }, 30);
+  };
+  const end = () => {
+    window.removeEventListener("mousemove", move, true);
+    window.removeEventListener("mouseup", up, true);
+    window.removeEventListener("keydown", key, true);
+    window.removeEventListener("keyup", keyUp, true);
+    clearTimeout(openTimer); clearInterval(scrollTimer);
+    target?.row.classList.remove("drop-target");
+    ghost.remove();
+    document.body.classList.remove("dragging", "dragging-messages", "copying");
+  };
+  const move = (ev) => {
+    last = ev;
+    // out of the window: the system's drag of files takes over
+    if (ev.clientX < 0 || ev.clientY < 0 || ev.clientX >= window.innerWidth || ev.clientY >= window.innerHeight) {
+      end();
+      dragMessagesOut(eml || ev.ctrlKey || ev.shiftKey, () => (ev.buttons ?? 1) !== 0 && held);
+      return;
+    }
+    if (ev.shiftKey !== copying) { copying = ev.shiftKey; label(); }
+    place(ev);
+    light(sidebarDropTarget(ev.clientX, ev.clientY));
+    edgeScroll();
+  };
+  let held = true;
+  const up = (ev) => {
+    held = false;
+    const t = sidebarDropTarget(ev.clientX, ev.clientY) || target;
+    end();
+    if (!t) return;
+    const name = t.view.title || t.row.querySelector(".f-name")?.textContent || "";
+    if (ev.shiftKey) copySelected(t.view.folders, name);
+    else moveSelected(t.view.folders, tx("to {name}", { name }));
+  };
+  const key = (ev) => {
+    if (ev.key === "Escape") { ev.preventDefault(); held = false; end(); status("Drag called off."); }
+    else if (ev.key === "Shift" && !copying) { copying = true; label(); }
+  };
+  const keyUp = (ev) => { if (ev.key === "Shift" && copying) { copying = false; label(); } };
+  window.addEventListener("mousemove", move, true);
+  window.addEventListener("mouseup", up, true);
+  window.addEventListener("keydown", key, true);
+  window.addEventListener("keyup", keyUp, true);
+  window.addEventListener("mouseup", () => { held = false; }, { once: true });
+}
+
 /** Dragging messages out of the list into a folder (Explorer, the Finder, the desktop) writes them
  *  there as Outlook .msg files, or, with Ctrl or Shift held, as .eml files: the original bytes
  *  exactly. The files are written by a task of its own while the window carries
@@ -2938,17 +3360,15 @@ function watchMessageDrag(down, click) {
   const move = (ev) => {
     if (Math.abs(ev.clientX - x0) + Math.abs(ev.clientY - y0) < 6) return;
     stop();
-    dragMessagesOut(down.ctrlKey || down.shiftKey || ev.ctrlKey || ev.shiftKey, () => held);
+    dragMessagesInside(ev, down.ctrlKey || down.shiftKey || ev.ctrlKey || ev.shiftKey);
   };
-  const up = () => { held = false; stop(); click?.(); };
+  const up = () => { stop(); click?.(); };
   const stop = () => {
     window.removeEventListener("mousemove", move);
     window.removeEventListener("mouseup", up);
   };
   window.addEventListener("mousemove", move);
   window.addEventListener("mouseup", up);
-  // (once dragging, letting go is no longer a click: it ends the wait instead)
-  window.addEventListener("mouseup", () => { held = false; }, { once: true });
 }
 
 let messageDragBusy = false;
@@ -2999,9 +3419,10 @@ async function saveMessagesAsFiles() {
   if (saveFilesBusy) { status("Still saving the messages from before…"); return; }
   // search results not all chosen: the chosen ones, or every one found
   const list = state.list;
-  if (list?.kind === "search" && !state.allSel && listCount(list) > 1) {
+  if (list?.kind === "search" && !state.allSel && list.total > 1) {
     const chosen = selectionCount();
-    const found = listCount(list);
+    // (every message found, not only the newest 2,000 listed: Show All lists them first)
+    const found = list.total;
     if (chosen < found) {
       const which = await ask({
         title: "Export which messages?",
@@ -3013,7 +3434,10 @@ async function saveMessagesAsFiles() {
         ],
       });
       if (!which) return;
-      if (which === "all") selectAllMessages();
+      if (which === "all") {
+        if (!list.all && list.total > list.rows.size) await showAllResults();
+        selectAllMessages();
+      }
     }
   }
   const ids = [...new Set((await selectedItems()).map((i) => i.id))];
@@ -3075,6 +3499,11 @@ async function selectedItems() {
   const list = state.list;
   if (!list) return [];
   const own = list.kind === "folder" ? list.folders[0] : null;
+  if (state.allSel && list.all && list.rows.size < list.total) {
+    const all = await invoke("kept_ids", { key: list.all });
+    const kept = new Map([...list.rows.values()].map((row) => [row.id, row]));
+    return all.map((id) => ({ id, from: kept.get(id)?.labels?.[0]?.[0] ?? null, row: kept.get(id) }));
+  }
   if (state.allSel && list.kind !== "search" && list.rows.size < list.total) {
     const all = await invoke("list_ids", listArgs(list));
     return all.map(([id, folder]) => ({ id, from: own ?? folder }));
@@ -3261,6 +3690,29 @@ function clearSearchFor(target) {
 }
 window.clearSearchFor = clearSearchFor;
 
+/** Show All: every message the search found, listed a page at a time as the list scrolls (a
+ *  search lists its newest 2,000), so Select All, Export, Transfer, and Delete reach them all. */
+async function showAllResults() {
+  const list = state.list;
+  const query = $("query").value.trim();
+  if (!list || list.kind !== "search" || !query) return;
+  const order = $("order").value === "oldest" || (state.sort?.key === "date" && state.sort.asc) ? "oldest" : "newest";
+  const n = number.format(list.total);
+  const stop = working($("list-count"), tx("Listing all {n} messages found…", { n }));
+  try {
+    const kept = await invoke("search_all", { query, total: list.total, order, everywhere: state.searchEverywhere });
+    if ($("query").value.trim() !== query) return;
+    setList({ kind: "search", key: "search", folders: [], title: `Search: ${query}`, total: kept.total, all: kept.key, rows: new Map(), pending: new Set() });
+    status(tx("All {n} messages found are listed: Select All (Ctrl+A) chooses every one, for Export, Transfer, or Delete.", { n: number.format(kept.total) }));
+  } catch (err) {
+    showError("Listing every message found", err);
+  } finally {
+    stop?.();
+  }
+}
+
+$("list-show-all")?.addEventListener("click", () => showAllResults());
+
 async function runSearch() {
   const query = $("query").value.trim();
   if (searchTarget === "calendar" && calState.on) { calState.query = query; calRender(); return; }
@@ -3290,6 +3742,141 @@ async function runSearch() {
     showError("The search couldn't run", err);
   }
 }
+
+/** The quick filter (Pandora's Quick Search): the open mailbox narrowed as you type, and by a
+ *  range of dates. It's a search of only that mailbox's messages (`mailboxid:`), the results in
+ *  the list; ✕ or Esc shows the whole mailbox again. */
+var quickFilter = { base: null, timer: 0 }; // (var: setList, earlier in the file, may run first)
+function quickFilterOpen(on) {
+  const show = on ?? $("quick-filter").hidden;
+  $("quick-filter").hidden = !show;
+  $("list-filter").setAttribute("aria-expanded", String(show));
+  if (show) $("qf-words").focus();
+  else quickFilterClear();
+}
+function quickFilterClear() {
+  for (const id of ["qf-words", "qf-from", "qf-to"]) $(id).value = "";
+  const base = quickFilter.base;
+  quickFilter.base = null;
+  if (base && state.list?.key === "quick-filter") openView(base);
+}
+function ymd(d) {
+  const pad = (n) => String(n).padStart(2, "0");
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+}
+async function quickFilterRun() {
+  const words = $("qf-words").value.trim();
+  const from = $("qf-from").value;
+  const to = $("qf-to").value;
+  if (!words && !from && !to) { quickFilterClear(); return; }
+  if (!quickFilter.base) {
+    const list = state.list;
+    if (!list || list.kind === "search" || !(list.folders || []).length) { status(tx("Open a mailbox first, then filter it.")); return; }
+    quickFilter.base = list.key;
+    quickFilter.folders = list.folders.filter((f) => f > 0);
+    quickFilter.title = list.title;
+  }
+  let query = `mailboxid:${quickFilter.folders.join(",")}`;
+  if (from && to) query += ` received:${from}..${to}`;
+  else if (from) query += ` received:>=${from}`;
+  else if (to) query += ` received:<=${to}`;
+  if (words) query += ` (${words})`;
+  try {
+    const found = await invoke("search", { query, limit: SEARCH_LIMIT, order: $("order").value, everywhere: true });
+    if (!quickFilter.base) return;
+    const rows = new Map((listSort().custom ? [...found.rows].sort(compareRows) : found.rows).map((row, i) => [i, row]));
+    setList({ kind: "search", key: "quick-filter", folders: [], title: `${quickFilter.title} (${tx("filtered")})`, total: found.total, rows, pending: new Set() });
+    showSearchHelp(found);
+  } catch (err) {
+    showError("Filtering the mailbox", err);
+  }
+}
+$("list-filter").addEventListener("click", () => quickFilterOpen());
+for (const id of ["qf-words", "qf-from", "qf-to"]) {
+  $(id).addEventListener("input", () => { clearTimeout(quickFilter.timer); quickFilter.timer = setTimeout(quickFilterRun, 250); });
+}
+$("quick-filter").addEventListener("keydown", (e) => { if (e.key === "Escape") { e.preventDefault(); quickFilterOpen(false); $("list").focus(); } });
+$("qf-clear").addEventListener("click", () => quickFilterOpen(false));
+for (const b of $("quick-filter").querySelectorAll("[data-days]")) {
+  b.addEventListener("click", () => {
+    $("qf-from").value = ymd(new Date(Date.now() - Number(b.dataset.days) * 86_400_000));
+    $("qf-to").value = "";
+    quickFilterRun();
+  });
+}
+
+/** Group By (Pandora's): the open list's messages under headings by date, sender, or subject,
+ *  each folded until opened (a click or Enter), with its count. A message opens with a click;
+ *  "No groups" shows the list again. */
+const grouping = { by: "", key: null };
+const GROUP_DATE = { today: "Today", yesterday: "Yesterday", "this-week": "This week", "last-week": "Last week", "this-month": "Earlier this month", undated: "No date" };
+function groupLabel(g) {
+  if (grouping.by !== "date") return g.label;
+  if (GROUP_DATE[g.key]) return tx(GROUP_DATE[g.key]);
+  const [kind, value] = g.key.split(":");
+  if (kind === "year") return value;
+  if (kind === "month") { const [y, m] = value.split("-").map(Number); return dateFormat({ month: "long", year: "numeric" }).format(new Date(y, m - 1, 1)); }
+  return g.label;
+}
+async function groupList(by) {
+  grouping.by = by;
+  sendListMenus();
+  const box = $("list-groups");
+  if (!by || !state.list) { box.hidden = true; $("list").hidden = false; return; }
+  const list = state.list;
+  grouping.key = list.key;
+  box.hidden = false;
+  $("list").hidden = true;
+  box.replaceChildren(el("p", "p-note", tx("Grouping {n} messages…", { n: number.format(list.total) })));
+  let ids;
+  try {
+    ids = list.kind === "search" ? [...list.rows.values()].map((r) => r.id) : (await invoke("list_ids", listArgs(list))).map(([id]) => id);
+  } catch (err) { showError("Grouping the list", err); return; }
+  let groups;
+  try { groups = await invoke("group_list", { ids, by }); } catch (err) { showError("Grouping the list", err); return; }
+  if (grouping.key !== list.key || grouping.by !== by) return;
+  const when = dateFormat({ month: "short", day: "numeric", year: "numeric" });
+  box.replaceChildren(...groups.map((g) => {
+    const head = el("div", "lg-head");
+    head.setAttribute("role", "treeitem");
+    head.setAttribute("aria-expanded", "false");
+    head.tabIndex = 0;
+    head.append(el("span", "lg-arrow", "▶"), el("span", "lg-name", groupLabel(g)), el("span", "lg-count", number.format(g.ids.length)));
+    const body = el("div", "lg-body");
+    body.hidden = true;
+    const toggle = async () => {
+      const open = body.hidden;
+      body.hidden = !open;
+      head.setAttribute("aria-expanded", String(open));
+      head.querySelector(".lg-arrow").textContent = open ? "▼" : "▶";
+      if (open && !body.childElementCount) {
+        let rows = [];
+        try { rows = await invoke("rows_of", { ids: g.ids.slice(0, 500) }); } catch (err) { showError("Opening the group", err); return; }
+        const byId = new Map(rows.map((r) => [r.id, r]));
+        for (const id of g.ids.slice(0, 500)) {
+          const r = byId.get(id);
+          if (!r) continue;
+          const line = el("div", "lg-row" + (r.flags & 1 ? " unread" : ""));
+          line.tabIndex = 0;
+          line.setAttribute("role", "treeitem");
+          line.append(el("span", "lg-date", r.date ? when.format(new Date(r.date * 1000)) : ""), el("span", "lg-from", r.from), el("span", "lg-subject", r.subject || tx("(no subject)")));
+          const open_ = () => { for (const x of box.querySelectorAll(".lg-row.on")) x.classList.remove("on"); line.classList.add("on"); showMessage(id); };
+          line.addEventListener("click", open_);
+          line.addEventListener("keydown", (e) => { if (e.key === "Enter") open_(); });
+          body.append(line);
+        }
+        if (g.ids.length > 500) body.append(el("p", "p-note", tx("The newest 500 of {n}: search or filter to see the others.", { n: number.format(g.ids.length) })));
+      }
+    };
+    head.addEventListener("click", toggle);
+    head.addEventListener("keydown", (e) => { if (e.key === "Enter" || e.key === " " || e.key === "ArrowRight" || e.key === "ArrowLeft") { e.preventDefault(); if ((e.key === "ArrowRight") === !body.hidden && e.key !== "Enter" && e.key !== " ") return; toggle(); } });
+    const wrap = el("div", "lg-group");
+    wrap.append(head, body);
+    return wrap;
+  }));
+  if (!groups.length) box.replaceChildren(el("p", "p-note", tx("No messages.")));
+}
+$("list-group").addEventListener("change", () => groupList($("list-group").value));
 
 /** Above the results: what was repaired in the search, corrected searches to try (click one to
  *  run it), or "No results." */
@@ -3357,9 +3944,9 @@ $("order").addEventListener("change", () => {
 });
 
 document.addEventListener("keydown", (e) => {
-  // (Ctrl+F searches the mail, except where the look's program uses it otherwise: Outlook
-  // forwards, Thunderbird finds in the message; their menus carry those)
-  if ((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === "f" && !["outlook", "thunderbird"].includes(state.uiMode?.menus)) {
+  // (Ctrl+F searches the mail, except where the look's program uses it otherwise: Outlook and
+  // Pandora forward, Thunderbird finds in the message; their menus carry those)
+  if ((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === "f" && !["outlook", "thunderbird", "pandora"].includes(state.uiMode?.menus)) {
     // (Classic: Find Messages, the advanced search window, as classic Eudora's Ctrl+F)
     if (document.body.classList.contains("classic")) window.openAdvancedSearch?.();
     else { $("query").focus(); $("query").select(); }
@@ -3381,8 +3968,11 @@ async function showMessage(id) {
   // (the next start opens on it again)
   if (!READER && state.list) store.set("lastMessage", { key: state.list.key, id });
   try {
-    const m = await invoke("message", { id });
+    // (View ▸ Character Encoding: only for the message it was chosen for)
+    if (charsetShown.id !== id) charsetShown = { id, charset: "auto" };
+    const m = await invoke("message", { id, charset: charsetShown.charset === "auto" ? null : charsetShown.charset });
     if (state.messageId !== id) return;
+    sendListMenus();
     current = m;
     markReadSoon(id);
     if (skin().reading === "replace") document.body.classList.add("showing-message");
@@ -3412,8 +4002,37 @@ $("m-back").addEventListener("click", () => {
   $("list").focus();
 });
 
+/** Ctrl+F4 with no message window in front: the message in the reading pane closes (its row stays selected);
+ *  pressed again, the mailbox closes, back to the one open before it (search results: back to
+ *  their mailbox), as closing classic Eudora's front mailbox window showed the one behind. */
+function closeShown() {
+  if (state.messageId != null || document.body.classList.contains("showing-message")) {
+    emptyReader();
+    $("list").focus();
+    return;
+  }
+  const now = state.list?.key;
+  let back = now === "search" && state.views.has(lastOpenedView) ? lastOpenedView : null;
+  while (!back && mailboxHistory.length) {
+    const k = mailboxHistory.pop();
+    if (k !== now && state.views.has(k)) back = k;
+  }
+  if (!back) { status("No other mailbox was open before this one."); return; }
+  openView(back, true).then(() => $("list").focus()).catch((err) => showError("Opening the mailbox", err));
+}
+
 function people(list) {
   return list.map(personText).join(", ");
+}
+
+/** People as text with each address its own span (a right-click on one: addressMenu). */
+function addressSpans(list) {
+  return list.flatMap((p, i) => {
+    const span = el("span", "m-person", personText(p));
+    span.dataset.address = p.address || "";
+    span.dataset.name = p.name || "";
+    return i ? [", ", span] : [span];
+  });
 }
 
 /** Copies `text` to the clipboard and says so ("Copied the email address"). */
@@ -3479,6 +4098,14 @@ function renderFromTools(m) {
   const person = m.from?.[0];
   tools.replaceChildren();
   if (!person?.address) return;
+  const vip = highPriorityOf(person.address);
+  if (vip) {
+    const star = el("span", "m-vip", "★");
+    star.title = tx("High priority sender ({who}): always kept in the Inbox. Right-click the address to change it.", { who: vip });
+    star.setAttribute("role", "img");
+    star.setAttribute("aria-label", star.title);
+    tools.append(star);
+  }
   tools.append(miniButton("copy", `Copy ${person.address}`, () => copyText(person.address, "the email address")));
   // a new message to them, not a reply
   const to = addressEntry(person.name, person.address);
@@ -3511,13 +4138,19 @@ function renderMessage() {
     ...(i ? [", "] : []),
     ...(p.name && p.address ? [el("span", "m-who", p.name), " ", el("span", "m-addr", `<${p.address}>`)] : [el("span", "m-who", p.name || p.address)]),
   ]) : ["(no sender)"]));
+  // (a right-click on the From line is about its first address: addressMenu)
+  $("m-from").dataset.address = m.from?.[0]?.address || "";
+  $("m-from").dataset.name = m.from?.[0]?.name || "";
+  $("m-edited").hidden = !m.edited;
+  smimeBar(m);
   renderFromTools(m);
-  $("m-to").textContent = people(m.to);
+  showSenderPhoto(m);
+  $("m-to").replaceChildren(...addressSpans(m.to));
   $("m-to-line").hidden = !m.to.length;
-  $("m-cc").textContent = people(m.cc);
+  $("m-cc").replaceChildren(...addressSpans(m.cc));
   $("m-cc-line").hidden = !m.cc.length;
   $("m-date").textContent = m.date ? fullFormat.format(new Date(m.date * 1000)) : "No date";
-  $("m-folders").textContent = m.folders.join(" · ");
+  $("m-folders").textContent = foldersShown(m.folders);
   $("m-id").textContent = m.message_id_made ? `(none; made from the content: ${m.message_id})` : `<${m.message_id}>`;
   // every original copy kept: where it came from; a click shows its own bytes (Source)
   state.sourceCopy = null;
@@ -3728,6 +4361,15 @@ function linkify(escaped) {
  *  (javascript:, file:…) is refused. */
 async function openLink(href) {
   const link = (href || "").trim();
+  // a classic Eudora file named in its place in the message: opened (the Mac's WebKit hands the
+  // link over as "about:srcdoc#eleonora-attachment:…")
+  const file = /#eleonora-attachment:(.+)$/.exec(link);
+  if (file && current) {
+    const part = decodeURIComponent(file[1]);
+    const a = (current.attachments || []).find((x) => x.part === part);
+    if (a) openAttachment(current, a);
+    return;
+  }
   if (!link || link.startsWith("#")) return;
   if (current?.warning) { status("Links in a message that looks like a fraud are turned off."); return; }
   if (/^mailto:/i.test(link)) {
@@ -3765,9 +4407,16 @@ async function renderBody() {
     frame.title = `Message: ${m.subject || "(no subject)"}`;
     frame.setAttribute("referrerpolicy", "no-referrer");
     frame.srcdoc = sandboxed(m.html);
+    // a message with pictures is shown once they're drawn, all at once, not its text first with
+    // the pictures filling in after (2 seconds at most, then as it is)
+    const pictures = /<img\b/i.test(m.html);
+    if (pictures) frame.style.visibility = "hidden";
+    const reveal = () => { frame.style.visibility = ""; };
+    if (pictures) setTimeout(reveal, 2000);
     frame.addEventListener("load", () => {
       const doc = frame.contentDocument;
-      if (!doc) return;
+      if (!doc) { reveal(); return; }
+      if (pictures) Promise.allSettled([...doc.images].slice(0, 200).map((img) => img.decode())).then(reveal);
       doc.addEventListener("click", (e) => {
         const a = e.target.closest?.("a[href]");
         if (a) { e.preventDefault(); openLink(a.getAttribute("href")); }
@@ -3778,6 +4427,23 @@ async function renderBody() {
       });
       darkenMessage(doc);
       scrollByWheel(doc);
+      // right-click a picture: Copy Picture puts the picture itself on the clipboard, for Paint
+      // and the like
+      doc.addEventListener("contextmenu", (e) => {
+        const img = e.target.closest?.("img");
+        if (!img?.src) return;
+        e.preventDefault();
+        const box = frame.getBoundingClientRect();
+        const b = el("button", "", tx("Copy Picture"));
+        b.addEventListener("click", () => { folderMenu.hidden = true; copyPicture(img); });
+        const save = el("button", "", tx("Save Picture As…"));
+        save.addEventListener("click", () => { folderMenu.hidden = true; savePicture(img); });
+        folderMenu.replaceChildren(b, save);
+        folderMenu.hidden = false;
+        folderMenu.style.left = `${Math.min(box.left + e.clientX, innerWidth - folderMenu.offsetWidth - 8)}px`;
+        folderMenu.style.top = `${Math.min(box.top + e.clientY, innerHeight - folderMenu.offsetHeight - 8)}px`;
+        b.focus();
+      });
       // the message's own frame runs no scripts, so a key pressed after a click in the text
       // never reached Eleonora: Esc is passed on
       doc.addEventListener("keydown", (e) => {
@@ -3793,6 +4459,11 @@ async function renderBody() {
         } else if ((e.key === "F6" || e.key === "F4" || e.key === "Tab" || e.code === "Digit1" || e.code === "Numpad1") && e.ctrlKey && !e.altKey) {
           e.preventDefault();
           document.dispatchEvent(new KeyboardEvent("keydown", { key: e.key, code: e.code, ctrlKey: true, shiftKey: e.shiftKey, bubbles: true }));
+        } else if (window.menuKeyForwardable?.(e)) {
+          // (the menu bar's other shortcuts, Ctrl+D and the rest: the page takes them, menukeys.js;
+          // one it doesn't take stays the message's)
+          const copy = new KeyboardEvent("keydown", { key: e.key, code: e.code, ctrlKey: e.ctrlKey, shiftKey: e.shiftKey, altKey: e.altKey, bubbles: true, cancelable: true });
+          if (!document.dispatchEvent(copy)) e.preventDefault();
         }
       });
       if (keep) doc.scrollingElement?.scrollTo(keep[0], keep[1]);
@@ -3944,7 +4615,7 @@ const BG_STATES = {
   elsewhere: "Another copy of the download (download.cmd) is keeping your mail up to date; Eleonora takes over when it ends.",
   off: "Not downloading.",
   restarting: "The download stopped; it starts again by itself.",
-  missing: "The download program (eudora-cli) isn't beside Eleonora's own program, so Eleonora can't download by itself.",
+  missing: "The download program (eleonora-cli) isn't beside Eleonora's own program, so Eleonora can't download by itself.",
   starting: "Starting…",
 };
 
@@ -4081,7 +4752,7 @@ async function folderMoveBlocked() {
     "Restart Eleonora",
     "Later",
   );
-  if (go) await invoke("restart_eudora").catch((e) => status(String(e)));
+  if (go) await invoke("restart_eleonora").catch((e) => status(String(e)));
 }
 
 if (!READER) {
@@ -4114,6 +4785,70 @@ function settingsAt(page, then) {
   return () => { openPrefs(page); then?.(); };
 }
 
+/** Settings ▸ Privacy and security ▸ Certificates (S/MIME): yours and the ones kept for others.
+ *  Changes here take effect at once (importing a key isn't something Cancel could take back). */
+async function loadSmime() {
+  let list;
+  try { list = await invoke("smime_certificates"); } catch (err) { showError(tx("Reading the certificates"), err); return; }
+  const until = (t) => dateText(new Date(t * 1000));
+  const row = (text, note, onRemove) => {
+    const r = el("div", "p-row");
+    r.append(el("span", "", text));
+    if (note) r.append(el("span", "p-note", ` ${note}`));
+    const b = el("button", "", tx("Remove…"));
+    b.type = "button";
+    b.addEventListener("click", onRemove);
+    r.append(b);
+    return r;
+  };
+  $("p-smime-own").replaceChildren(...(list.own.length ? list.own.map((c) => row(
+    `${c.address}: ${c.name} (${c.self_signed ? tx("self-signed") : c.issuer}), ${tx("good until {date}", { date: until(c.not_after) })}`,
+    c.key_here ? "" : tx("Its private key isn't on this computer: import it here to sign and open mail."),
+    async () => {
+      if (!(await askYesNo(tx("Remove Your Certificate"), tx("Remove your certificate for {address}? Its private key leaves this computer: mail encrypted to it can't be opened here until you import it again.", { address: c.address }), tx("Remove")))) return;
+      try { await invoke("smime_remove", { address: c.address, own: true }); loadSmime(); } catch (err) { showError(tx("Removing the certificate"), err); }
+    })) : [el("span", "p-note", tx("None yet."))]));
+  $("p-smime-others").replaceChildren(...(list.others.length ? list.others.map(([address, c]) => row(
+    `${address}: ${c.name} (${c.self_signed ? tx("self-signed") : c.issuer}), ${tx("good until {date}", { date: until(c.not_after) })}`, "",
+    async () => {
+      if (!(await askYesNo(tx("Remove the Certificate"), tx("Remove the certificate kept for {address}? You can't encrypt to them until they send another signed message.", { address }), tx("Remove")))) return;
+      try { await invoke("smime_remove", { address, own: false }); loadSmime(); } catch (err) { showError(tx("Removing the certificate"), err); }
+    })) : [el("span", "p-note", tx("None yet: they're kept when people send you signed mail."))]));
+  try {
+    const d = JSON.parse((await invoke("setting", { key: "smime" })) || "{}") || {};
+    $("p-smime-sign").checked = !!d.sign;
+    $("p-smime-encrypt").checked = !!d.encrypt;
+  } catch { /* none chosen */ }
+}
+async function saveSmimeDefaults() {
+  const value = JSON.stringify({ sign: $("p-smime-sign").checked, encrypt: $("p-smime-encrypt").checked });
+  try { await invoke("set_setting", { key: "smime", value }); } catch (err) { showError(tx("Saving the choice"), err); }
+}
+$("p-smime-sign").addEventListener("change", saveSmimeDefaults);
+$("p-smime-encrypt").addEventListener("change", saveSmimeDefaults);
+$("p-smime-import").addEventListener("click", async () => {
+  let chosen;
+  try { chosen = await invoke("pick_paths", { what: "file", title: tx("Import your certificate"), kind: "certificate" }); } catch (err) { showError(tx("Choosing a file"), err); return; }
+  if (!chosen?.length) return;
+  const password = await askText(tx("The File's Password"), tx("The password the certificate file was exported with (leave it empty if it has none). It's used only to open the file and isn't kept."), "", tx("Open"), "password");
+  if (password === null) return;
+  try {
+    const info = await invoke("smime_import", { path: chosen[0], password });
+    status(tx("Imported your certificate for {address}.", { address: info.addresses.join(", ") }));
+    loadSmime();
+  } catch (err) { showError(tx("Importing the certificate"), err); }
+});
+$("p-smime-add").addEventListener("click", async () => {
+  let chosen;
+  try { chosen = await invoke("pick_paths", { what: "file", title: tx("Add a certificate"), kind: "cert" }); } catch (err) { showError(tx("Choosing a file"), err); return; }
+  if (!chosen?.length) return;
+  try {
+    const info = await invoke("smime_add", { path: chosen[0] });
+    status(tx("Kept the certificate for {address}.", { address: info.addresses.join(", ") }));
+    loadSmime();
+  } catch (err) { showError(tx("Adding the certificate"), err); }
+});
+
 function openPrefs(page) {
   prepareSettings(page);
   showUpdates();
@@ -4135,6 +4870,9 @@ function openPrefs(page) {
   showKeep();
   showClassicMirror();
   loadAttachmentFiles();
+  loadSmime();
+  loadSendChecks();
+  loadWritingHelp();
   invoke("setting", { key: "edit-subjects" }).then((v) => {
     $("p-edit-subjects").checked = String(v || "").replace(/"/g, "") === "on";
     document.body.classList.toggle("edit-subjects", $("p-edit-subjects").checked);
@@ -4176,6 +4914,14 @@ function openPrefs(page) {
       change.addEventListener("click", () => openAccount(a.address));
       pics.append(change);
     }
+    // other addresses that reach it
+    if (a.address && a.kind !== "dav") {
+      const aliases = el("button", "p-change p-aliases", "Aliases…");
+      aliases.title = "Other addresses that reach this account: they count as yours, rules and search can sort by them, and you can send from them";
+      aliases.dataset.address = a.address;
+      aliases.addEventListener("click", async () => { if (await editAliases(a.address)) openPrefs(); });
+      pics.append(aliases);
+    }
     // any account can be removed;
     // contacts-and-calendars servers have their own list below, shared mailboxes theirs
     if (a.kind !== "dav") {
@@ -4190,7 +4936,7 @@ function openPrefs(page) {
       const every = el("select", "p-check-every");
       every.title = "How often Eleonora looks for new mail in this account (Check Mail looks at once)";
       every.dataset.address = a.address;
-      pics.append(el("span", "p-note", "Check every "), every);
+      pics.append(el("span", "p-note", `${tx("Check for mail")} `), every);
     }
     // changes on the server, or kept on this computer only (`local_only`; filled in below)
     if (a.address && ["graph", "graph-shared", "imap", "pop3", "gmail", "dav"].includes(a.kind)) {
@@ -4208,7 +4954,7 @@ function openPrefs(page) {
     for (const sel of $("p-accounts").querySelectorAll(".p-check-every")) {
       const now = c.accounts[sel.dataset.address.toLowerCase()] ?? c.default;
       sel.replaceChildren(...c.choices.map((m) => {
-        const o = el("option", "", m === 1 ? "minute" : m === 60 ? "hour" : `${m} minutes`);
+        const o = el("option", "", m === 0 ? tx("never (manual: Check Now)") : m === 1 ? tx("every minute") : m === 60 ? tx("every hour") : tx("every {n} minutes", { n: m }));
         o.value = String(m);
         return o;
       }));
@@ -4216,11 +4962,25 @@ function openPrefs(page) {
       sel.addEventListener("change", async () => {
         try {
           await invoke("check_every_set", { address: sel.dataset.address, minutes: Number(sel.value) });
-          status(`${sel.dataset.address} is checked for new mail every ${sel.selectedOptions[0].textContent} from its next check.`);
+          status(Number(sel.value) === 0
+            ? tx("{name} is checked only when you ask: right-click it (or one of its mailboxes) and choose Check Now.", { name: sel.dataset.address })
+            : tx("{name} is checked for new mail {when} from its next check.", { name: sel.dataset.address, when: sel.selectedOptions[0].textContent }));
+          await loadCheckManual();
+          renderSidebar();
+          showCheckManualList();
         } catch (err) {
           showError("Check interval", err);
         }
       });
+    }
+  }).catch(() => {});
+  // each account's aliases on its button ("Aliases (2)…")
+  invoke("aliases_get").then((all) => {
+    for (const b of $("p-accounts").querySelectorAll(".p-aliases")) {
+      const row = all.find((r) => r.account.toLowerCase() === b.dataset.address.toLowerCase());
+      if (!row || !row.aliases.length) continue;
+      b.textContent = tx("Aliases ({n})…", { n: row.aliases.length });
+      b.setAttribute("aria-label", `${b.dataset.address}: ${row.aliases.map((x) => x.address).join(", ")}`);
     }
   }).catch(() => {});
   invoke("local_only_get").then((list) => {
@@ -4248,6 +5008,7 @@ function openPrefs(page) {
   for (const r of document.querySelectorAll('input[name="p-pic-keep"]')) r.checked = r.value === pictures.keep;
   renderSafeSenders();
   $("p-accounts").replaceChildren(...rows);
+  loadCheckManual().then(showCheckManualList);
   renderDav();
   $("p-web-port").value = store.get("webPort", 443);
   checkFirewall();
@@ -4602,7 +5363,8 @@ async function sharedActive(r, on) {
     await invoke("set_setting", { key: "shared-active", value: JSON.stringify(list) });
     state.sharedActive = list;
     renderSidebar();
-    status(on ? `${r.address} is active: it's downloaded from the next pass on.` : `${r.address} is inactive: it's no longer downloaded in the background.`);
+    if (on) await invoke("check_now", { folders: [], accounts: [r.address] }).catch(() => {});
+    status(on ? tx("{name} is active: its folders and mail are coming in now.", { name: r.address }) : `${r.address} is inactive: it's no longer downloaded in the background.`);
   } catch (err) { showError("Changing the shared mailbox", err); }
 }
 
@@ -5271,7 +6033,7 @@ function showFirewall(s) {
   // the Mac and Linux: Eleonora can't change their firewall (the Mac asks by itself): it explains
   $("p-firewall").hidden = !s.supported;
   if (!s.supported) {
-    $("p-firewall-about").textContent = "Eleonora on the web (eudora-web) answers phones and computers on this network.";
+    $("p-firewall-about").textContent = "Eleonora on the web (eleonora-web) answers phones and computers on this network.";
     $("p-firewall-remove").hidden = true;
     $("p-firewall-status").textContent = s.detail;
     return;
@@ -5374,6 +6136,64 @@ function editLocalOnly(row, asking) {
   });
 }
 
+/** An account's aliases (`aliases`): an address and, if wanted, the name its mail is sent with,
+ * one row each; Save keeps the list (checked in Eleonora: each one address, none another
+ * account's). Resolves true when it was saved. */
+async function editAliases(address) {
+  const box = $("aliases-box");
+  const list = $("aliases-list");
+  let have = [];
+  try {
+    have = ((await invoke("aliases_get")).find((r) => r.account.toLowerCase() === address.toLowerCase()) || {}).aliases || [];
+  } catch (err) {
+    showError("Aliases", err);
+    return false;
+  }
+  $("aliases-title").textContent = tx("Aliases: {address}", { address });
+  const addRow = (alias) => {
+    const row = el("div", "aliases-row");
+    const where = el("input", "aliases-address");
+    where.type = "email";
+    where.placeholder = "alias@example.com";
+    where.value = alias.address || "";
+    where.setAttribute("aria-label", "Alias address");
+    const name = el("input", "aliases-name");
+    name.type = "text";
+    name.placeholder = "Name (optional)";
+    name.value = alias.name || "";
+    name.setAttribute("aria-label", "Name its mail is sent with (empty: the account's)");
+    const remove = el("button", "", "Remove");
+    remove.type = "button";
+    remove.addEventListener("click", () => { row.remove(); });
+    row.append(where, name, remove);
+    list.append(row);
+    return where;
+  };
+  list.replaceChildren();
+  for (const a of have) addRow(a);
+  $("aliases-add").onclick = () => addRow({}).focus();
+  return new Promise((resolve) => {
+    const finish = (saved) => { box.close(); resolve(saved); };
+    $("aliases-save").onclick = async () => {
+      const aliases = [...list.querySelectorAll(".aliases-row")]
+        .map((r) => ({ address: r.querySelector(".aliases-address").value.trim(), name: r.querySelector(".aliases-name").value.trim() }))
+        .filter((a) => a.address);
+      try {
+        const kept = await invoke("aliases_set", { address, aliases });
+        status(tx("{address}: {n} aliases.", { address, n: kept.length }));
+        finish(true);
+      } catch (err) {
+        // (the dialog stays open, so the address can be put right)
+        showError("Aliases", err);
+      }
+    };
+    $("aliases-cancel").onclick = () => finish(false);
+    box.oncancel = (e) => { e.preventDefault(); finish(false); };
+    box.showModal();
+    (list.querySelector(".aliases-address") || addRow({})).focus();
+  });
+}
+
 /** Asks about each account added since the last time (once per account). The first time, the
  * accounts already here count as asked. */
 async function askLocalOnlyForNew() {
@@ -5435,10 +6255,12 @@ async function showDownload() {
     text = s.line.split(" · ")[0];
   } else if (active && s.age > 60 && s.alive) {
     // running, but a long step keeps it from saying so (it holds the library's lock); a check
-    // with nothing coming in stays quiet
-    kind = s.total ? "running" : "done";
+    // with nothing coming in stays quiet (the counts only for a big download: a check's are
+    // every folder's whole count passed over)
+    const big = s.total && s.new >= 1000;
+    kind = big ? "running" : "done";
     const mins = Math.round(s.age / 60);
-    text = s.total ? `Still working at ${progress}: a long step (${mins} min so far)` : `${s.line || "Checking for new mail"} (${mins} min so far)`;
+    text = big ? `Still working at ${progress}: a long step (${mins} min so far)` : `${s.line || "Checking for new mail"} (${mins} min so far)`;
   } else if (active && s.age > 60) {
     kind = "problem";
     text = `The download stopped at ${progress}; Eleonora starts it again by itself in a moment, and it carries on from there.`;
@@ -5464,7 +6286,7 @@ async function showDownload() {
     // (a step before the download proper says what it is: "Converting again archive item …")
     text = !s.total ? s.line
       : arriving ? `Downloading ${s.account}: ${number.format(s.new)} new so far`
-      : `${s.account} is up to date · checking ${where ? `folder ${where[1]} of ${where[2]}` : "for changes"}${percent}`;
+      : `${s.account} is up to date · checking ${where ? `folder ${where[1]} of ${where[2]}` : "for changes"}`;
   } else if (s.state === "done") {
     kind = "done";
     text = s.line;
@@ -5568,7 +6390,8 @@ async function recountLazily(withAccounts = true) {
 const healthSaid = new Map(); // address → the failed check (its time) already said
 let healthAsking = false;
 let healthOfflineSaid = false;
-state.health = { accounts: {}, ignored: [], offline: false };
+let indexTroubleSaid = 0; // the search index's failure (its start) already said
+state.health ={ accounts: {}, ignored: [], offline: false };
 
 /** Whether the computer looks offline: Work Offline, or every account's last check couldn't reach
  *  its server. */
@@ -5602,6 +6425,17 @@ async function checkAccountHealth() {
   if (healthOfflineSaid) {
     healthOfflineSaid = false;
     status("Back online: checking mail again.");
+  }
+  // the search index can't save (core/library.rs save_index): the mail still downloads, so this
+  // is said once in the status bar, not as an account that can't be checked
+  const ix = h.index;
+  if (ix && !ix.ok && indexTroubleSaid !== ix.since) {
+    indexTroubleSaid = ix.since;
+    const since = whenText(ix.since * 1000, { weekday: "short", month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
+    status(tx("Search can't save new messages to its index since {since} ({error}). Your mail still downloads; new messages become searchable once it can, and Eleonora keeps trying by itself.", { since, error: ix.error }));
+  } else if (ix?.ok && indexTroubleSaid) {
+    indexTroubleSaid = 0;
+    status(tx("The search index is saving again: new messages are searchable."));
   }
   const ignored = new Set((h.ignored || []).map((a) => a.toLowerCase()));
   for (const [address, x] of Object.entries(h.accounts || {})) {
@@ -5663,9 +6497,12 @@ async function fixAccount(address, x) {
   openPrefs("accounts");
 }
 
+let startFoldersRead = false; // the start has read the folders (refresh may then find the first ones)
 async function refresh(force = false) {
   if (!force) { showDownload(); showNotices(); checkAccountHealth(); }
-  if ((refreshing && !force) || !state.folders.length) return;
+  // (an empty library too, once the start has read it: mail imported into a new library had
+  // shown no mailboxes until Eleonora was started again)
+  if ((refreshing && !force) || (!state.folders.length && !startFoldersRead)) return;
   refreshing = true;
   try {
     const folders = await invoke("folders", { refresh: true });
@@ -5684,6 +6521,7 @@ async function refresh(force = false) {
     state.folders = folders;
     // the folders' new counts at once; the Views' and accounts' totals lazily
     renderSidebar();
+    sendMenuMailboxes();
     recountLazily();
     const list = state.list;
     if (!force && list && list.kind !== "search") {
@@ -5898,7 +6736,86 @@ async function compose(mode) {
   const s = mode === "new" ? null : needMessage();
   if (mode !== "new" && !s) return;
   if (selectionCount() > 1) status("Replying to the message shown (several are selected).");
+  // text selected in the message: the reply quotes only it, as classic Eudora did
+  if ((mode === "reply" || mode === "replyAll") && s && current?.id === s.row.id) {
+    const excerpt = messageExcerpt();
+    if (excerpt) await invoke("reply_excerpt", { id: s.row.id, text: excerpt.text, html: excerpt.html }).catch(() => {});
+  }
   openComposer(mode, s ? s.row.id : null, null, quoting);
+}
+
+/** A picture of the message on the clipboard as a picture (PNG, which Windows also offers to
+ *  programs as a bitmap). */
+async function copyPicture(img) {
+  try {
+    // drawn from the picture on screen (the window may not fetch a data: address: Copy did nothing)
+    const canvas = document.createElement("canvas");
+    [canvas.width, canvas.height] = [img.naturalWidth, img.naturalHeight];
+    if (!canvas.width || !canvas.height) throw new Error(tx("The picture hasn't loaded."));
+    canvas.getContext("2d").drawImage(img, 0, 0);
+    // (handed to the clipboard as a promise, so the click still counts as the user's)
+    const png = new Promise((done, fail) => canvas.toBlob((b) => (b ? done(b) : fail(new Error(tx("The picture couldn't be copied.")))), "image/png"));
+    await navigator.clipboard.write([new ClipboardItem({ "image/png": png })]);
+    status(tx("The picture is on the clipboard."));
+  } catch (err) {
+    showError(tx("Copying the picture"), err);
+  }
+}
+
+/** Save Picture As…: the picture into a folder chosen with the system's dialog. */
+async function savePicture(img) {
+  let src = img.src || "";
+  if (!src.startsWith("data:")) {
+    // (a picture from the web, shown with Show Pictures: drawn again as a PNG)
+    try {
+      const canvas = document.createElement("canvas");
+      [canvas.width, canvas.height] = [img.naturalWidth, img.naturalHeight];
+      canvas.getContext("2d").drawImage(img, 0, 0);
+      src = canvas.toDataURL("image/png");
+    } catch (err) { showError(tx("Saving the picture"), err); return; }
+  }
+  let chosen;
+  try { chosen = await invoke("pick_paths", { what: "folder", title: tx("Save the picture into…"), kind: null }); } catch (err) { showError("Choosing a folder", err); return; }
+  if (!chosen?.length) return;
+  const name = (img.getAttribute("alt") || "").trim() || "picture";
+  try {
+    const path = await invoke("picture_save", { dir: chosen[0], name, data: src });
+    status(tx("Saved the picture to {path}.").replace("{path}", path));
+  } catch (err) { showError(tx("Saving the picture"), err); }
+}
+
+/** What's selected in the message shown (its words and, from an HTML message, its HTML with the
+ *  email's own colors, not dark mode's), or null when nothing is. */
+function messageExcerpt() {
+  const body = $("m-body");
+  if (!body || (state.view !== "message" && state.view !== "text")) return null;
+  let doc = null;
+  let sel = null;
+  try {
+    const d = body.querySelector("iframe")?.contentDocument;
+    const fs = d?.getSelection();
+    if (fs && !fs.isCollapsed && fs.toString().trim()) [doc, sel] = [d, fs];
+  } catch { /* (its own document) */ }
+  if (!sel) {
+    const own = window.getSelection();
+    if (!own || own.isCollapsed || !own.rangeCount || !body.contains(own.getRangeAt(0).commonAncestorContainer)) return null;
+    [doc, sel] = [document, own];
+  }
+  const text = sel.toString();
+  if (!text.trim()) return null;
+  if (doc === document) return { text, html: null };
+  const box = doc.createElement("div");
+  for (let i = 0; i < sel.rangeCount; i++) box.append(sel.getRangeAt(i).cloneContents());
+  for (const e of box.querySelectorAll("[data-el-style]")) {
+    const was = e.getAttribute("data-el-style");
+    if (was) e.setAttribute("style", was); else e.removeAttribute("style");
+    e.removeAttribute("data-el-style");
+  }
+  for (const e of box.querySelectorAll("[data-el-bgcolor]")) {
+    e.setAttribute("bgcolor", e.getAttribute("data-el-bgcolor"));
+    e.removeAttribute("data-el-bgcolor");
+  }
+  return { text, html: box.innerHTML };
 }
 
 // ------------------------------------------------------------------ where a message is written
@@ -6138,7 +7055,7 @@ function innerHome() {
  *  Classic Eudora and in Eleonora, never in the looks of
  *  other programs. With them on,
  *  a double-click or Enter opens a message maximized inside, and new messages open maximized. */
-const WINDOW_TAB_LOOKS = { "eudora-classic": true, eudora: true };
+const WINDOW_TAB_LOOKS = { "eudora-classic": true, eudora: true, pandora: true };
 let windowTabChoices = {};
 function windowTabs() {
   if (READER || !(state.skin in WINDOW_TAB_LOOKS)) return false;
@@ -6148,6 +7065,158 @@ invoke("setting", { key: "ui:window-tabs" }).then((v) => {
   try { windowTabChoices = JSON.parse(v || "{}") || {}; } catch { windowTabChoices = {}; }
   window.updateWinTabs?.();
 }).catch(() => {});
+/** A mailbox chosen from the Pandora look's Mailbox menu: its folders as one list. */
+function openFolders(ids) {
+  const name = state.folders.find((f) => f.id === ids[0])?.path || "";
+  const key = `#menu:${ids.join(",")}`;
+  state.views.set(key, { kind: "folder", folders: ids, title: (mailboxesOn() ? joinedPath(name) : shownPath(name)) || name });
+  openView(key);
+}
+
+/** What View ▸ Columns / Sort by / Group by offer, sent to the menu bar when it changed. */
+let listMenusSent = "";
+/** View ▸ Character Encoding (Pandora's list, every look): the message shown read in another
+ *  character set, until another message is shown ("auto" = as the message says). */
+const CHARSETS = [["auto", "As the Message Says"], ["windows-1256", "Arabic (windows-1256)"], ["iso-8859-6", "Arabic (iso-8859-6)"],
+  ["gbk", "Chinese Simplified (gbk)"], ["big5", "Chinese Traditional (big5)"], ["iso-8859-5", "Cyrillic (iso-8859-5)"], ["windows-1251", "Cyrillic (windows-1251)"],
+  ["koi8-r", "Cyrillic - Russian (koi8-r)"], ["windows-1253", "Greek (windows-1253)"], ["iso-8859-7", "Greek (iso-8859-7)"],
+  ["windows-1255", "Hebrew (windows-1255)"], ["iso-8859-8", "Hebrew (iso-8859-8)"], ["shift_jis", "Japanese (shift_jis)"], ["iso-2022-jp", "Japanese (iso-2022-jp)"],
+  ["euc-kr", "Korean (euc-kr)"], ["windows-1257", "Latin - Baltic (windows-1257)"], ["iso-8859-13", "Latin - Baltic (iso-8859-13)"],
+  ["iso-8859-2", "Latin - Central European (iso-8859-2)"], ["windows-1250", "Latin - Central European (windows-1250)"],
+  ["iso-8859-4", "Latin - Northern European (iso-8859-4)"], ["iso-8859-3", "Latin - Southern European (iso-8859-3)"],
+  ["windows-1254", "Latin - Turkish (windows-1254)"], ["iso-8859-9", "Latin - Turkish (iso-8859-9)"],
+  ["iso-8859-1", "Latin - Western European (iso-8859-1)"], ["windows-1252", "Latin - Western European (windows-1252)"],
+  ["iso-8859-15", "Latin 9 (iso-8859-15)"], ["windows-874", "Thai (windows-874)"], ["utf-7", "Unicode (utf-7)"], ["utf-8", "Unicode (utf-8)"],
+  ["us-ascii", "US-ASCII (us-ascii)"]];
+let charsetShown = { id: null, charset: "auto" };
+
+/** View ▸ Text Size (Pandora's sizes, every look): the whole window's zoom. */
+const TEXT_SIZES = [[2, "Humongous"], [1.5, "Very Large"], [1.25, "Large"], [1, "Medium"], [0.9, "Small"], [0.8, "Very Small"], [0.7, "Tiny"]];
+const GROUP_CHOICES = [["", "None"], ["date", "Date & Time"], ["from", "Who"], ["subject", "Subject"]];
+function shortColumnTitle(key) {
+  return (COLUMN_CATALOG[key]?.title || columnTitle(key)).replace(/ \(.*\)$/, "");
+}
+function sendListMenus() {
+  if (READER || !state.skin) return;
+  const shown = new Set(ownColumns().map(([k]) => k));
+  const keys = [...new Set([...Object.keys(COLUMN_CATALOG), ...shown])];
+  const menus = {
+    columns: keys.map((key) => ({ key, title: shortColumnTitle(key), on: shown.has(key) })),
+    sort: [{ key: "none", title: "None (newest first)", on: !listSort().custom },
+      ...keys.filter((k) => sortKeyOf(k)).map((key) => ({ key, title: shortColumnTitle(key), on: listSort().custom && state.sort.column === key }))],
+    group: GROUP_CHOICES.map(([key, title]) => ({ key: key || "none", title, on: (grouping.by || "") === key })),
+    textsize: TEXT_SIZES.map(([scale, title]) => ({ key: String(scale), title, on: Math.abs((window.textSizeNow?.() || 1) - scale) < 0.01 })),
+    charset: CHARSETS.map(([key, title]) => ({ key, title, on: (charsetShown.id === current?.id ? charsetShown.charset : "auto") === key })),
+    online: [["all", "Allow All"], ["trusted", "Allow from Trusted Senders"], ["none", "Block All"]].map(([key, title]) => ({ key, title, on: onlineMode === key })),
+  };
+  const json = JSON.stringify(menus);
+  if (json === listMenusSent) return;
+  listMenusSent = json;
+  invoke("list_menus_set", { menus }).catch(() => {});
+}
+
+/** A choice from View ▸ Columns / Sort by / Group by. */
+function listMenuPick(kind, key) {
+  if (kind === "col") {
+    const columns = ownColumns();
+    const at = columns.findIndex(([k]) => k === key);
+    if (at >= 0) {
+      if (columns.length <= 1) { status(tx("The list keeps at least one column.")); return; }
+      columns.splice(at, 1);
+    } else columns.push([key, COLUMN_CATALOG[key]?.width || "120px"]);
+    saveColumns(columns);
+  } else if (kind === "sort") {
+    if (key === "none") {
+      state.sort = { column: "date", key: "date", asc: false };
+      store.set("listSort", state.sort);
+      showSortMark();
+      resort();
+    } else sortBy(key);
+  } else if (kind === "online") {
+    setOnlineContent(key);
+    return;
+  } else if (kind === "charset") {
+    if (current?.id == null) { status(tx("Open a message first.")); return; }
+    charsetShown = { id: current.id, charset: key };
+    showMessage(current.id);
+  } else if (kind === "text") {
+    if (key === "increase") window.stepTextSize?.(1);
+    else if (key === "decrease") window.stepTextSize?.(-1);
+    else window.setTextSize?.(Number(key));
+  } else {
+    const by = key === "none" ? "" : key;
+    $("list-group").value = by;
+    groupList(by);
+  }
+  sendListMenus();
+}
+
+/** View ▸ Online Content (Pandora's, in every look): pictures from the web in messages load by
+ *  themselves for every sender ("all"), the senders chosen ("trusted", at first), or no one
+ *  ("none"); a fraud's never. Kept in the pictures setting (synced). */
+let onlineMode = "trusted";
+invoke("setting", { key: "pictures" }).then((v) => { try { onlineMode = JSON.parse(v || "{}").online || "trusted"; } catch { /* as at first */ } }).catch(() => {});
+async function setOnlineContent(mode) {
+  try {
+    let v = {};
+    try { v = JSON.parse((await invoke("setting", { key: "pictures" })) || "{}") || {}; } catch { v = {}; }
+    v.online = mode;
+    await invoke("set_setting", { key: "pictures", value: JSON.stringify(v) });
+    onlineMode = mode;
+    status({ all: tx("Pictures from the web now load in every message (never in a fraud)."), trusted: tx("Pictures from the web load only from the senders you chose."), none: tx("Pictures from the web no longer load by themselves; Show Pictures still shows one message's.") }[mode]);
+    sendListMenus();
+    const shown = current?.id;
+    if (shown != null) showMessage(shown);
+  } catch (err) { showError(tx("Saving the choice"), err); }
+}
+
+/** Window tabs on or off for the look in use (Pandora's View ▸ Workspace ▸ Classic / Tabbed). */
+async function setWindowTabs(on) {
+  windowTabChoices[state.skin] = on;
+  try { await invoke("set_setting", { key: "ui:window-tabs", value: JSON.stringify(windowTabChoices) }); } catch (err) { showError(tx("Saving window tabs"), err); }
+  window.updateWinTabs?.();
+  status(on ? tx("Tabbed: messages open as tabs inside the window.") : tx("Classic: messages open in windows of their own."));
+}
+
+/** The mailbox tree for the menu bar (the Pandora look's Mailbox and Transfer menus list every
+ *  mailbox, as Pandora's do): sent when it changed. Joined mailboxes when every account shares one
+ *  set, else each account with its folders. Shared mailboxes left out (other people's mail). */
+let menuMailboxesSent = "";
+function sendMenuMailboxes() {
+  if (state.skin !== "pandora" || READER || !state.accounts?.accounts) return;
+  const sortNodes = (nodes) => {
+    const first = ["In", "Out", "Sent", "Junk", "Trash", "Drafts"];
+    return nodes.sort((a, b) => {
+      const ia = first.indexOf(a.name), ib = first.indexOf(b.name);
+      if (ia >= 0 || ib >= 0) return (ia < 0 ? 99 : ia) - (ib < 0 ? 99 : ib);
+      return a.name.localeCompare(b.name);
+    });
+  };
+  const fromMap = (map) => sortNodes([...map.values()].map((n) => ({ name: n.name, folders: n.folders, children: fromMap(n.children) })));
+  let tree;
+  if (mailboxesOn()) tree = fromMap(mailboxesTree().children);
+  else {
+    const shared = new Set(state.accounts.accounts.filter((a) => a.kind === "graph-shared" || a.kind === "dav").map((a) => a.id));
+    tree = state.accounts.accounts.filter((a) => !shared.has(a.id)).map((a) => {
+      const root = { children: new Map() };
+      for (const f of state.folders.filter((f) => f.account_id === a.id)) {
+        let node = root;
+        for (const part of shownPath(f.path).split("/").filter(Boolean)) {
+          const k = part.toLowerCase();
+          if (!node.children.has(k)) node.children.set(k, { name: part, folders: [], children: new Map() });
+          node = node.children.get(k);
+        }
+        if (node !== root) node.folders.push(f.id);
+      }
+      return { name: a.label || a.address, folders: [], children: fromMap(root.children) };
+    }).filter((a) => a.children.length);
+  }
+  const json = JSON.stringify(tree);
+  if (json === menuMailboxesSent) return;
+  menuMailboxesSent = json;
+  invoke("menu_mailboxes_set", { tree }).catch(() => {});
+}
+
 /** Settings ▸ Look: the box shows for the looks that have window tabs, for the look chosen there. */
 function showWindowTabsChoice() {
   const look = $("p-skin").value;
@@ -6195,7 +7264,9 @@ function drawWinTabs() {
     return t;
   };
   const mailbox = state.list?.title || "Mailbox";
-  const tabs = [tab(mailbox, "The mailbox: the message windows step aside (they stay open on their tabs)", !front, () => showMailbox(), null)];
+  // (a closed mailbox has no tab, as in classic Eudora)
+  const closed = document.body.classList.contains("mailbox-closed");
+  const tabs = closed ? [] : [tab(mailbox, "The mailbox: the message windows step aside (they stay open on their tabs)", !front, () => showMailbox(), closeMailbox)];
   for (const w of wins) {
     const title = w.querySelector(".cw-title")?.textContent || "Message";
     const writing = !w.classList.contains("cw-reader");
@@ -6226,12 +7297,13 @@ function drawWinTabs() {
   // Ctrl+F6 (Shift: back) goes to the next window tab, as classic Eudora's windows did; Ctrl+Tab
   // too. A message or a window being written passes the keys on (they're its own frames).
   // Without the tab bar (off in this look) the same keys step through the windows open inside
-  // and the mailbox. Ctrl+F4 closes the message window in front; never the main window
+  // and the mailbox. Ctrl+F4 closes the message window in front; with none, the message in the
+  // reading pane, then the mailbox (closeShown); never the main window
   document.addEventListener("keydown", (e) => {
-    if (!(e.key === "F4" && e.ctrlKey && !e.altKey) || READER) return;
-    const front = frontWindow();
-    if (!front) return;
+    if (!(e.key === "F4" && e.ctrlKey && !e.altKey) || READER || document.querySelector("dialog[open]")) return;
     e.preventDefault();
+    const front = frontWindow();
+    if (!front) { closeShown(); return; }
     [...front.querySelectorAll(".cw-head .cw-btn")].find((b) => b.title.startsWith("Close"))?.click();
   });
   document.addEventListener("keydown", (e) => {
@@ -6261,7 +7333,10 @@ function viewSvg(view) {
  *  over the whole window had shown where the Mailboxes pane belonged). */
 // (kept for the next start)
 function innerView() {
-  try { return localStorage.getItem("innerView") === "beside" ? "beside" : "whole"; } catch { return "whole"; }
+  // classic Eudora kept its Mailboxes window beside its message windows: the Classic Eudora look
+  // starts that way
+  const first = document.body.classList.contains("classic") ? "beside" : "whole";
+  try { const v = localStorage.getItem("innerView"); return v === "beside" || v === "whole" ? v : first; } catch { return first; }
 }
 function setInnerView(view) {
   try { localStorage.setItem("innerView", view); } catch {}
@@ -6355,7 +7430,21 @@ function bringForward(w) {
 }
 /** The mailbox to the front: the windows inside step aside, still open (with window tabs out of
  *  sight until their tab is clicked, else minimized to their title bars). */
+/** Closes the open mailbox, as the × on a classic Eudora mailbox window did: its list and the
+ *  message shown leave the window (messages open inside stay); opening any mailbox brings the
+ *  list back. */
+function closeMailbox() {
+  clearSelection();
+  state.selected = -1;
+  closeMessage();
+  document.body.classList.add("mailbox-closed");
+  window.updateWinTabs?.();
+  $("folders").focus();
+}
+$("list-close").addEventListener("click", closeMailbox);
+
 function showMailbox(focus = true) {
+  document.body.classList.remove("mailbox-closed");
   const wins = innerWindows().filter((w) => !w.classList.contains("min") && !w.classList.contains("wt-behind"));
   // (minimized, a maximized one sits along the bottom edge as a title bar, side by side)
   innerWindows().filter((w) => w.classList.contains("min")).forEach((w, i) => w.style.setProperty("--min-at", i));
@@ -6384,10 +7473,19 @@ function activeReader() {
   const f = document.activeElement;
   return f?.tagName === "IFRAME" && f.dataset.reader ? f : null;
 }
+/** The message window inside Eleonora that's on top and not minimized (its frame), if any. */
+function topReader() {
+  const open = [...document.querySelectorAll(".cw-reader:not(.min):not(.wt-behind)")].filter((b) => b.offsetParent !== null);
+  open.sort((a, b) => (Number(b.style.zIndex) || 0) - (Number(a.style.zIndex) || 0));
+  return open[0]?.querySelector("iframe[data-reader]") || null;
+}
 
 /** A message window takes every command about its message; only what's about a list stays in the main window. */
 const LIST_ONLY = new Set(["select-all", "sort-selected", "filter-messages", "mark-all-read", "next-message", "previous-message"]);
-window.readerAction = (act) => {
+window.readerAction = (act, swap = false, blank = false) => {
+  // (Shift or Ctrl on the main window's Reply / Send Again button)
+  swapQuoting = !!swap && (act === "reply" || act === "reply-all");
+  blankAgain = !!blank && act === "send-again";
   if (act === "close") { closeThisReader(); return; }
   if (labelCommand(act)) return;
   if (LIST_ONLY.has(act)) status("That works in the main window, on the messages selected there.");
@@ -6502,21 +7600,26 @@ async function confirmMany(count, what) {
 
 function afterMove() {
   // (a message window keeps showing its message, now where it was moved to)
-  if (READER) return reloadList().then(() => { if (current) $("m-folders").textContent = (current.folders || []).join(" · "); });
+  if (READER) return reloadList().then(() => { if (current) $("m-folders").textContent = foldersShown(current.folders); });
   state.messageId = null;
   const keep = state.selected;
   clearSelection();
   return reloadList().then(() => select(Math.min(keep, Math.max(0, listCount(state.list) - 1))));
 }
 
+/** `to`: a folder's id, or the ids of a mailbox shown as one (an Online Archive twin, Mailboxes
+ *  mode's mailbox joining every account's): each message goes to the one in its own account. */
 async function moveSelected(to, label) {
   const sel = await selectionByFolder();
   if (!sel || !sel.count || !(await confirmMany(sel.count, "Move"))) return;
+  const choices = Array.isArray(to) ? to : [to];
+  const accountOf = (id) => state.folders.find((f) => f.id === id)?.account_id;
   try {
     let moved = 0;
     const done = [];
     for (const [from, ids] of sel.groups) {
-      if (from === to) continue;
+      if (choices.includes(from)) continue;
+      const to = choices.find((c) => accountOf(c) === accountOf(from)) ?? choices[0];
       moved += await invoke("move_messages", { ids, from, to });
       done.push({ ids, from, to });
     }
@@ -6545,6 +7648,527 @@ async function deleteSelected() {
     recountAfterChange();
   } catch (err) {
     showError("Deleting messages", err);
+  }
+}
+
+/** Find Attachments (Pandora's): every file attached to mail, by name or kind, newest first;
+ *  each opens, saves, or shows its message. */
+async function findAttachments() {
+  const dialog = el("dialog", "ask find-att");
+  dialog.setAttribute("aria-label", tx("Find Attachments"));
+  const x = el("button", "dlg-x", "✕");
+  x.type = "button";
+  x.title = tx("Close");
+  x.setAttribute("aria-label", tx("Close"));
+  x.addEventListener("click", () => dialog.close());
+  const h = el("h2", "", tx("Find Attachments"));
+  const name = el("input");
+  name.type = "search";
+  name.placeholder = tx("Words in the file's name");
+  name.setAttribute("aria-label", tx("Words in the file's name"));
+  const kind = el("select");
+  kind.setAttribute("aria-label", tx("Kind of file"));
+  for (const [v, label] of [["", "Any kind"], ["document", "Documents"], ["pdf", "PDF files"], ["spreadsheet", "Spreadsheets"], ["presentation", "Presentations"], ["image", "Pictures"], ["archive", "Archives (zip)"], ["audio", "Sound"], ["video", "Video"], ["calendar", "Calendar files"], ["contact", "Contact cards"], ["email", "Email messages"], ["program", "Programs"]]) {
+    const o = el("option", "", tx(label));
+    o.value = v;
+    kind.append(o);
+  }
+  const go = el("button", "primary", tx("Find"));
+  go.type = "button";
+  const row = el("div", "find-att-row");
+  row.append(name, kind, go);
+  const said = el("p", "p-note");
+  said.setAttribute("role", "status");
+  const list = el("div", "find-att-list");
+  dialog.append(x, h, row, said, list);
+  const size = (n) => (n < 1024 ? `${n} B` : n < 1048576 ? `${Math.round(n / 1024)} KB` : `${(n / 1048576).toFixed(1)} MB`);
+  const when = dateFormat({ year: "numeric", month: "short", day: "numeric" });
+  async function find() {
+    said.textContent = tx("Looking…");
+    list.replaceChildren();
+    let found;
+    try { found = await invoke("find_attachments", { query: { name: name.value, kind: kind.value, limit: 500 } }); } catch (err) { said.textContent = String(err); return; }
+    said.textContent = found.length ? tx("{n} files, newest first", { n: number.format(found.length) }) + (found.length >= 500 ? ` ${tx("(the first 500: narrow the search to see others)")}` : "") : tx("No files found.");
+    for (const f of found) {
+      const item = el("div", "find-att-item");
+      const what = el("div", "find-att-what");
+      what.append(el("b", "", f.name), el("span", "p-note", ` ${size(f.size)} · ${f.from} · ${f.date ? when.format(f.date * 1000) : ""} · ${f.subject}`));
+      const open = el("button", "", tx("Open"));
+      open.addEventListener("click", () => invoke("attachment_open", { id: f.message, part: f.part }).catch((err) => showError("Opening the attachment", err)));
+      const save = el("button", "", tx("Save…"));
+      save.addEventListener("click", () => saveAttachments({ id: f.message }, { part: f.part, name: f.name }));
+      const show = el("button", "", tx("Show Message"));
+      show.addEventListener("click", () => openInnerReader(f.message, f.subject));
+      for (const b of [open, save, show]) b.type = "button";
+      item.append(what, open, save, show);
+      list.append(item);
+    }
+  }
+  go.addEventListener("click", find);
+  name.addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); find(); } });
+  kind.addEventListener("change", find);
+  dialog.addEventListener("close", () => dialog.remove());
+  document.body.append(dialog);
+  dialog.showModal();
+  name.focus();
+  find();
+}
+
+/** Message ▸ Remind Me… (Pandora's Scheduled mailbox): the message comes back at a time chosen,
+ *  with Open, Snooze, and Done. Reminders sync with your other computers. */
+function localValue(d) {
+  const pad = (n) => String(n).padStart(2, "0");
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
+}
+function at8(daysAhead) {
+  const d = new Date();
+  d.setDate(d.getDate() + daysAhead);
+  d.setHours(8, 0, 0, 0);
+  return d;
+}
+async function remindAbout() {
+  const m = current;
+  if (!m) { status(tx("Open a message first: the reminder is about the message shown.")); return; }
+  const box = el("div", "remind-box");
+  const when = el("input");
+  when.type = "datetime-local";
+  when.value = localValue(new Date(Date.now() + 3600_000));
+  when.setAttribute("aria-label", tx("When"));
+  const quick = el("div", "remind-quick");
+  const monday = (() => { const d = new Date(); const ahead = ((8 - d.getDay()) % 7) || 7; return at8(ahead); })();
+  for (const [label, d] of [["In an hour", new Date(Date.now() + 3600_000)], ["This evening", (() => { const d = new Date(); d.setHours(18, 0, 0, 0); return d; })()], ["Tomorrow 8 AM", at8(1)], ["Next Monday 8 AM", monday], ["In a week", at8(7)]]) {
+    const b = el("button", "", tx(label));
+    b.type = "button";
+    b.addEventListener("click", () => { when.value = localValue(d); });
+    quick.append(b);
+  }
+  const note = el("input");
+  note.type = "text";
+  note.placeholder = tx("A note (optional)");
+  note.setAttribute("aria-label", tx("A note (optional)"));
+  box.append(quick, when, note);
+  const answer = await ask({ title: tx("Remind me about this message"), text: `${m.subject || tx("(no subject)")}`, content: box, buttons: [{ label: tx("Remind Me"), value: "ok", primary: true }, { label: tx("Cancel"), value: null }] });
+  if (answer !== "ok") return;
+  const at = new Date(when.value);
+  if (isNaN(at)) { status(tx("Choose when.")); return; }
+  try {
+    await invoke("remind", { id: m.id, at: Math.floor(at.getTime() / 1000), note: note.value });
+    status(tx("You'll be reminded {when}.", { when: whenText(at, { weekday: "short", month: "short", day: "numeric", hour: "numeric", minute: "2-digit" }) }));
+  } catch (err) {
+    showError("Setting the reminder", err);
+  }
+}
+
+/** Message ▸ Reminders…: every reminder not yet done, soonest first. */
+async function showReminders() {
+  let list;
+  try { list = await invoke("reminders_list"); } catch (err) { showError("Reading the reminders", err); return; }
+  const box = el("div", "reminders-list");
+  if (!list.length) box.append(el("p", "p-note", tx("No reminders. Message ▸ Remind Me… sets one on the message shown.")));
+  const when = { weekday: "short", month: "short", day: "numeric", hour: "numeric", minute: "2-digit" };
+  let dialogClose = null;
+  for (const r of list) {
+    const row = el("div", "find-att-item");
+    const what = el("div", "find-att-what");
+    what.append(el("b", "", r.subject || tx("(no subject)")), el("span", "p-note", ` ${whenText(new Date(r.at * 1000), when)} · ${r.from}${r.note ? ` · ${r.note}` : ""}`));
+    const open = el("button", "", tx("Open"));
+    open.disabled = r.message == null;
+    open.addEventListener("click", () => { dialogClose?.(); openInnerReader(r.message, r.subject); });
+    const done = el("button", "", tx("Done"));
+    done.addEventListener("click", async () => { await invoke("reminder_set", { reminder: r.id, at: null, done: true }).catch((err) => showError("Reminders", err)); row.remove(); });
+    const remove = el("button", "", tx("Delete"));
+    remove.addEventListener("click", async () => { await invoke("reminder_delete", { reminder: r.id }).catch((err) => showError("Reminders", err)); row.remove(); });
+    for (const b of [open, done, remove]) b.type = "button";
+    row.append(what, open, done, remove);
+    box.append(row);
+  }
+  const shown = ask({ title: tx("Reminders"), text: "", content: box, buttons: [{ label: tx("Close"), value: null, primary: true }] });
+  dialogClose = () => document.querySelector("dialog.ask[open]")?.close();
+  await shown;
+}
+
+/** Every half minute the main window looks for reminders whose time has come (each said once
+ *  while it waits: Snooze or Done puts it away). */
+const remindersSaid = new Set();
+async function remindersDue() {
+  if (typeof READER !== "undefined" && READER) return;
+  let due;
+  try { due = await invoke("reminders_due"); } catch { return; }
+  for (const r of due) {
+    if (remindersSaid.has(r.id)) continue;
+    remindersSaid.add(r.id);
+    window.__TAURI__?.window?.getCurrentWindow?.().requestUserAttention?.(2).catch?.(() => {});
+    window.announce?.(tx("Reminder: {subject}", { subject: r.subject }));
+    const answer = await ask({
+      title: tx("Reminder: {subject}", { subject: r.subject || tx("(no subject)") }),
+      text: `${r.from}${r.note ? `\n\n${r.note}` : ""}`,
+      buttons: [{ label: tx("Open"), value: "open", primary: true }, { label: tx("Snooze 10 Minutes"), value: 600 }, { label: tx("Snooze an Hour"), value: 3600 }, { label: tx("Tomorrow 8 AM"), value: "tomorrow" }, { label: tx("Done"), value: "done" }],
+    });
+    try {
+      if (answer === "open" || answer === "done") {
+        await invoke("reminder_set", { reminder: r.id, at: null, done: true });
+        if (answer === "open" && r.message != null) openInnerReader(r.message, r.subject);
+      } else if (answer === "tomorrow") {
+        await invoke("reminder_set", { reminder: r.id, at: Math.floor(at8(1).getTime() / 1000), done: false });
+        remindersSaid.delete(r.id);
+      } else if (typeof answer === "number") {
+        await invoke("reminder_set", { reminder: r.id, at: Math.floor(Date.now() / 1000) + answer, done: false });
+        remindersSaid.delete(r.id);
+      } else {
+        // (closed without an answer: asked again in 10 minutes)
+        await invoke("reminder_set", { reminder: r.id, at: Math.floor(Date.now() / 1000) + 600, done: false });
+        remindersSaid.delete(r.id);
+      }
+    } catch (err) {
+      showError("Reminders", err);
+    }
+  }
+}
+setInterval(remindersDue, 30_000);
+setTimeout(remindersDue, 15_000);
+
+/** Tools ▸ Stationery… (Pandora's and classic Eudora's): messages kept to start from, with
+ *  fill-ins the message window puts in. A list on the left, the one chosen to edit on the right. */
+async function openStationery() {
+  let list;
+  try { list = await invoke("stationery_get"); } catch (err) { showError("Reading the stationery", err); return; }
+  let chosen = list.length ? 0 : -1;
+  const dialog = el("dialog", "ask stationery-box");
+  dialog.setAttribute("aria-label", tx("Stationery"));
+  const x = el("button", "dlg-x", "✕");
+  x.type = "button";
+  x.setAttribute("aria-label", tx("Close"));
+  x.addEventListener("click", () => dialog.close());
+  const names = el("div", "st-names");
+  names.setAttribute("role", "listbox");
+  names.setAttribute("aria-label", tx("Stationery"));
+  const name = el("input");
+  name.setAttribute("aria-label", tx("Name"));
+  name.placeholder = tx("Name");
+  const subject = el("input");
+  subject.setAttribute("aria-label", tx("Subject"));
+  subject.placeholder = tx("Subject (optional)");
+  const body = el("div", "st-body");
+  body.contentEditable = "true";
+  body.setAttribute("role", "textbox");
+  body.setAttribute("aria-multiline", "true");
+  body.setAttribute("aria-label", tx("Text"));
+  const hint = el("p", "p-note", tx("Fill-ins put in when it's used: {to-name}, {to-first}, {my-name}, {date}, {time}, {subject} (the original's), {original-sender}."));
+  const editor = el("div", "st-editor");
+  editor.append(name, subject, body, hint);
+  const save = async () => {
+    try { await invoke("stationery_set", { list }); status(tx("Stationery saved.")); } catch (err) { showError("Saving the stationery", err); }
+  };
+  const keep = () => {
+    if (chosen < 0 || !list[chosen]) return;
+    list[chosen] = { name: name.value.trim() || list[chosen].name, subject: subject.value, html: body.innerHTML };
+  };
+  const draw = () => {
+    names.replaceChildren(...list.map((s, i) => {
+      const o = el("div", "st-name" + (i === chosen ? " on" : ""), s.name);
+      o.setAttribute("role", "option");
+      o.setAttribute("aria-selected", String(i === chosen));
+      o.tabIndex = 0;
+      o.addEventListener("click", () => { keep(); chosen = i; draw(); });
+      return o;
+    }));
+    const s = list[chosen];
+    editor.hidden = !s;
+    if (s) { name.value = s.name; subject.value = s.subject; body.innerHTML = s.html; }
+  };
+  const add = el("button", "", tx("New"));
+  add.addEventListener("click", () => { keep(); list.push({ name: tx("New stationery"), subject: "", html: "" }); chosen = list.length - 1; draw(); name.focus(); name.select(); });
+  const remove = el("button", "", tx("Delete"));
+  remove.addEventListener("click", async () => {
+    if (chosen < 0) return;
+    if (!(await askYesNo(tx("Delete this stationery?"), list[chosen].name, tx("Delete"), tx("Cancel")))) return;
+    list.splice(chosen, 1);
+    chosen = Math.min(chosen, list.length - 1);
+    draw();
+    save();
+  });
+  const classic = el("button", "", tx("Import Classic Stationery…"));
+  classic.addEventListener("click", async () => {
+    let dir;
+    try { dir = await invoke("pick_paths", { what: "folder", title: tx("Classic Eudora's folder (or its Stationery folder)"), kind: null }); } catch (err) { showError("Choosing a folder", err); return; }
+    if (!dir?.length) return;
+    keep();
+    await save();
+    try {
+      const n = await invoke("stationery_classic", { dir: dir[0] });
+      list = await invoke("stationery_get");
+      chosen = list.length ? 0 : -1;
+      draw();
+      status(tx("{n} pieces of classic stationery came in.", { n }));
+    } catch (err) { showError("Importing classic stationery", err); }
+  });
+  const done = el("button", "primary", tx("Save"));
+  done.addEventListener("click", async () => { keep(); await save(); dialog.close(); });
+  for (const b of [add, remove, classic, done]) b.type = "button";
+  const left = el("div", "st-left");
+  const row = el("div", "p-buttons");
+  row.append(add, remove, classic);
+  left.append(names, row);
+  const main = el("div", "st-main");
+  main.append(left, editor);
+  const foot = el("div", "p-buttons");
+  foot.append(done);
+  dialog.append(x, el("h2", "", tx("Stationery")), main, foot);
+  dialog.addEventListener("close", () => dialog.remove());
+  document.body.append(dialog);
+  draw();
+  dialog.showModal();
+}
+
+/** Make Address Book Entry (classic's Ctrl+K; Pandora's contacts from several messages): each
+ *  chosen message's sender into the address book New Contact uses, unless already there. */
+async function makeAddressBookEntries() {
+  let ids = [];
+  try {
+    const sel = await selectionByFolder();
+    if (sel?.groups) for (const [, list] of sel.groups) ids.push(...list);
+  } catch { /* (none chosen) */ }
+  if (!ids.length && current) ids = [current.id];
+  if (!ids.length) { status(tx("Choose the messages whose senders go into the address book.")); return; }
+  try {
+    const [added, known] = await invoke("contacts_from_messages", { ids, account: null });
+    status(tx("{added} added to the address book; {known} already there.", { added: number.format(added), known: number.format(known) }));
+  } catch (err) {
+    showError("Making address book entries", err);
+  }
+}
+
+/** A contact's photo beside the sender of the message shown, when the address book has one. */
+async function showSenderPhoto(m) {
+  $("m-from-photo")?.remove();
+  const address = m.from?.[0]?.address;
+  if (!address) return;
+  let photo = null;
+  try { photo = await invoke("contact_photo", { address }); } catch { return; }
+  if (!photo || current?.id !== m.id) return;
+  const img = el("img", "m-photo");
+  img.id = "m-from-photo";
+  img.src = photo;
+  img.alt = "";
+  $("m-from").before(img);
+}
+
+/** Mail on Server (classic Eudora's and Pandora's, for POP3): the messages waiting on the
+ *  server, which Eleonora has, which were left for their size; Delete from Server, or Fetch a
+ *  big one at the next check. */
+async function mailOnServer(address) {
+  const pops = (state.accounts?.accounts || []).filter((a) => a.kind === "pop3" && a.address);
+  if (!pops.length) { tell(tx("Mail on Server"), tx("This is for POP3 accounts, whose mail waits on the server until it's downloaded. You have none.")); return; }
+  address = address || pops[0].address;
+  const dialog = el("dialog", "ask find-att");
+  dialog.setAttribute("aria-label", tx("Mail on Server"));
+  const x = el("button", "dlg-x", "✕");
+  x.type = "button";
+  x.setAttribute("aria-label", tx("Close"));
+  x.addEventListener("click", () => dialog.close());
+  const which = el("select");
+  which.setAttribute("aria-label", tx("Account"));
+  for (const a of pops) { const o = el("option", "", a.shown || a.address); o.value = a.address; which.append(o); }
+  which.value = address;
+  const said = el("p", "p-note");
+  said.setAttribute("role", "status");
+  const list = el("div", "find-att-list");
+  const del = el("button", "", tx("Delete from Server…"));
+  const fetch = el("button", "", tx("Fetch at the Next Check"));
+  const all = el("button", "", tx("Choose the Ones Eleonora Has"));
+  for (const b of [del, fetch, all]) b.type = "button";
+  const row = el("div", "p-buttons");
+  row.append(all, fetch, del);
+  dialog.append(x, el("h2", "", tx("Mail on Server")), which, said, list, row);
+  const size = (n) => (n < 1048576 ? `${Math.max(1, Math.round(n / 1024))} KB` : `${(n / 1048576).toFixed(1)} MB`);
+  let items = [];
+  const chosen = () => items.filter((i) => i.box.checked).map((i) => i.m.uidl);
+  async function load() {
+    said.textContent = tx("Signing in to the server and reading the list…");
+    list.replaceChildren();
+    let got;
+    try { got = await invoke("pop3_on_server", { address: which.value }); } catch (err) { said.textContent = String(err); return; }
+    const [messages, total] = got;
+    said.textContent = tx("{n} messages on the server", { n: number.format(total) }) + (total > messages.length ? ` ${tx("(the newest {n} listed)", { n: number.format(messages.length) })}` : "");
+    items = messages.map((m) => {
+      const line = el("label", "find-att-item");
+      const box = el("input");
+      box.type = "checkbox";
+      const what = el("div", "find-att-what");
+      const state_ = m.here ? tx("in Eleonora") : m.asked ? tx("comes down at the next check") : m.big ? tx("left for its size") : tx("not downloaded yet");
+      what.append(el("b", "", m.subject || tx("(no subject)")), el("span", "p-note", ` ${m.from} · ${size(m.size)} · ${state_}`));
+      line.append(box, what);
+      list.append(line);
+      return { m, box };
+    });
+  }
+  which.addEventListener("change", load);
+  all.addEventListener("click", () => { for (const i of items) i.box.checked = i.m.here; });
+  del.addEventListener("click", async () => {
+    const uidls = chosen();
+    if (!uidls.length) { said.textContent = tx("Tick the messages first."); return; }
+    const notHere = items.filter((i) => i.box.checked && !i.m.here).length;
+    const text = notHere ? tx("{n} of them aren't in Eleonora: deleting them from the server loses them for good.", { n: number.format(notHere) }) : tx("Eleonora keeps its own copies.");
+    if (!(await askYesNo(tx("Delete {n} messages from the server?", { n: number.format(uidls.length) }), text, tx("Delete from Server"), tx("Cancel")))) return;
+    try {
+      const gone = await invoke("pop3_delete_on_server", { address: which.value, uidls });
+      status(tx("{n} deleted from the server.", { n: number.format(gone) }));
+      load();
+    } catch (err) { showError("Deleting from the server", err); }
+  });
+  fetch.addEventListener("click", async () => {
+    const uidls = items.filter((i) => i.box.checked && !i.m.here).map((i) => i.m.uidl);
+    if (!uidls.length) { said.textContent = tx("Tick messages Eleonora doesn't have yet."); return; }
+    try {
+      await invoke("pop3_fetch_anyway", { address: which.value, uidls });
+      ACTIONS.check?.();
+      status(tx("They come down at the next check (checking now)."));
+      load();
+    } catch (err) { showError("Fetching from the server", err); }
+  });
+  dialog.addEventListener("close", () => dialog.remove());
+  document.body.append(dialog);
+  dialog.showModal();
+  load();
+}
+
+/** Message ▸ Edit Message… (Pandora's; classic Eudora let you change a received message too):
+ *  its text edited in a protected frame (no scripts run, no pictures fetched), attachments
+ *  taken out or added. The original is kept byte for byte; the edit shows within seconds. */
+async function editMessage() {
+  const m = current;
+  if (!m) { status(tx("Open a message first: Edit Message changes the message shown.")); return; }
+  const dialog = el("dialog", "ask edit-message");
+  dialog.setAttribute("aria-label", tx("Edit Message"));
+  const frame = document.createElement("iframe");
+  frame.setAttribute("sandbox", "allow-same-origin");
+  frame.title = tx("The message's text");
+  const esc = (t) => String(t ?? "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+  frame.srcdoc = sandboxed(m.html || `<div style="white-space: pre-wrap; font: 13px 'Segoe UI', sans-serif">${esc(m.text || "")}</div>`);
+  frame.addEventListener("load", () => { if (frame.contentDocument) frame.contentDocument.designMode = "on"; }, { once: true });
+  const files = el("div", "edit-files");
+  const keeps = (m.attachments || []).filter((a) => !a.inline).map((a) => {
+    const l = el("label", "pp-row pp-check");
+    const c = el("input");
+    c.type = "checkbox";
+    c.checked = true;
+    l.append(c, el("span", "", a.name));
+    files.append(l);
+    return { a, c };
+  });
+  const added = [];
+  const pick = el("input");
+  pick.type = "file";
+  pick.multiple = true;
+  pick.hidden = true;
+  const add = el("button", "", tx("Add a File…"));
+  add.type = "button";
+  add.addEventListener("click", () => pick.click());
+  pick.addEventListener("change", async () => {
+    for (const f of pick.files) {
+      const data = await new Promise((ok) => { const r = new FileReader(); r.onload = () => ok(String(r.result).split(",")[1] || ""); r.readAsDataURL(f); });
+      added.push({ name: f.name, mime: f.type || "application/octet-stream", data });
+      const l = el("div", "p-note", `+ ${f.name}`);
+      files.append(l);
+    }
+    pick.value = "";
+  });
+  const save = el("button", "primary", tx("Save the Edit"));
+  const cancel = el("button", "", tx("Cancel"));
+  for (const b of [save, cancel]) b.type = "button";
+  cancel.addEventListener("click", () => dialog.close());
+  save.addEventListener("click", async () => {
+    const doc = frame.contentDocument;
+    if (!doc?.body) return;
+    const edit = { html: doc.body.innerHTML, text: doc.body.innerText, keep: keeps.filter((k) => k.c.checked).map((k) => k.a.part), add: added };
+    try {
+      await invoke("message_edit", { id: m.id, edit });
+      dialog.close();
+      status(tx("Saving the edit: it shows in a few seconds (the original is kept)."));
+      const id = m.id;
+      setTimeout(() => { if (current?.id === id) showMessage(id); }, 6000);
+    } catch (err) { showError("Saving the edit", err); }
+  });
+  const side = el("div", "pp-side");
+  const buttons = el("div", "p-buttons");
+  buttons.append(save, cancel);
+  side.append(el("h2", "", tx("Edit Message")), el("p", "p-note", tx("Change the text as you like. Only the copy in this library changes: the mail server keeps the message as it came, and Show the Original brings it back here.")), el("b", "", tx("Attachments")), files, add, pick, buttons);
+  dialog.append(frame, side);
+  dialog.addEventListener("close", () => dialog.remove());
+  document.body.append(dialog);
+  dialog.showModal();
+}
+/** S/MIME: says whether the message came encrypted and whose signature it carries (checked each
+ *  time it's shown; `smime` in the core). */
+function smimeBar(m) {
+  const bar = $("m-smime");
+  const s = m.smime;
+  bar.hidden = !s;
+  if (!s) return;
+  const parts = [];
+  let warn = false;
+  if (s.encrypted) {
+    if (s.locked) { parts.push(tx("🔒 Encrypted, and it can't be opened here: {why}.", { why: s.locked })); warn = true; }
+    else parts.push(tx("🔒 Encrypted: only you and the people it was sent to can read it."));
+  }
+  const sig = s.signature;
+  let useButton = null;
+  if (sig) {
+    const who = sig.cert ? `${sig.cert.name}${sig.cert.addresses?.length ? ` <${sig.cert.addresses.join(", ")}>` : ""}` : "";
+    if (!sig.cert) {
+      parts.push(tx("Signed, but the signature couldn't be checked: {why}.", { why: sig.problem || "" })); warn = true;
+    } else if (!sig.intact) {
+      parts.push(tx("⚠ The signature doesn't match: {why}.", { why: sig.problem || "" })); warn = true;
+    } else if (!sig.sender_matches) {
+      parts.push(tx("⚠ Signed by {who}, which isn't the address it's from.", { who })); warn = true;
+    } else if (!sig.in_date) {
+      parts.push(tx("⚠ Signed by {who} with a certificate that's out of date.", { who })); warn = true;
+    } else {
+      const until = new Date(sig.cert.not_after * 1000);
+      parts.push(tx("✔ Signed by {who}: it wasn't changed after it was signed. Certificate from {issuer}, good until {date}.", { who, issuer: sig.cert.self_signed ? tx("themself (self-signed)") : sig.cert.issuer, date: dateText(until) }));
+      parts.push(tx("Eleonora doesn't yet check whether a certificate authority vouches for it."));
+      if (sig.differs) {
+        parts.push(tx("Another certificate is kept for this address, and it's the one used when you encrypt to them."));
+        warn = true;
+        useButton = el("button", "", tx("Use This Certificate for Them"));
+        useButton.type = "button";
+        useButton.addEventListener("click", async () => {
+          if (!(await askYesNo(tx("Use This Certificate"), tx("Encrypt to {who} with this message's certificate from now on? Only do this if you know they changed certificates: someone could send a forged signed message to put their own in its place.", { who }), tx("Use It")))) return;
+          try { await invoke("smime_use_signer", { id: m.id }); status(tx("From now on, mail you encrypt to them uses this certificate.")); showMessage(m.id); }
+          catch (err) { showError(tx("Using the certificate"), err); }
+        });
+      }
+    }
+  }
+  bar.classList.toggle("warn", warn);
+  bar.replaceChildren(el("span", "", parts.join(" ")), ...(useButton ? [useButton] : []));
+}
+
+$("m-edited-original").addEventListener("click", async () => {
+  const m = current;
+  if (!m) return;
+  try {
+    await invoke("message_show_original", { id: m.id });
+    status(tx("Showing the original again in a few seconds (your edit is kept)."));
+    setTimeout(() => { if (current?.id === m.id) showMessage(m.id); }, 6000);
+  } catch (err) { showError("Showing the original", err); }
+});
+
+/** Shred (Shift+Delete, Pandora's): the chosen messages leave for good without waiting in the
+ *  Trash, here and on their servers. Always asked first: it can't be undone. */
+async function shredSelected() {
+  const sel = await selectionByFolder();
+  if (!sel || !sel.count) return;
+  const what = sel.count > 1 ? tx("{n} messages", { n: number.format(sel.count) }) : tx("this message");
+  if (!(await askYesNo(tx("Delete permanently?"), tx("Shred {what}? It skips the Trash and is deleted from the mail server too. This can't be undone.", { what }), tx("Shred"), tx("Cancel")))) return;
+  try {
+    let gone = 0;
+    for (const [from, ids] of sel.groups) gone += await invoke("shred_messages", { ids, from });
+    status(tx("Shredded {n}: deleted for good.", { n: number.format(gone) }));
+    await afterMove();
+    recountAfterChange();
+  } catch (err) {
+    showError("Shredding messages", err);
   }
 }
 
@@ -6899,12 +8523,26 @@ async function newMailbox(thenMove) {
 async function copyTo() {
   if (!state.list || selectionCount() === 0) { status("Choose a message first."); return; }
   const f = await pickFolder("Copy To", "Copy");
-  if (!f) return;
+  if (f) copySelected(f.id, f.shown);
+}
+
+/** Copies the chosen messages into a folder (`to`: its id, or the ids of a mailbox shown as one:
+ *  each message to the one in its own account, as moveSelected). */
+async function copySelected(to, shown) {
   try {
-    const ids = (await selectedItems()).map((i) => i.id);
-    if (!(await confirmMany(ids.length, "Copy"))) return;
-    const n = await invoke("copy_messages", { ids, to: f.id });
-    status(n ? `Copied ${ids.length > 1 ? `${number.format(n)} messages ` : ""}to ${f.shown}.` : `Already in ${f.shown}.`);
+    const choices = Array.isArray(to) ? to : [to];
+    const accountOf = (id) => state.folders.find((f) => f.id === id)?.account_id;
+    const items = await selectedItems();
+    if (!items.length || !(await confirmMany(items.length, "Copy"))) return;
+    const groups = new Map();
+    for (const i of items) {
+      const t = choices.find((c) => accountOf(c) === accountOf(i.from)) ?? choices[0];
+      if (!groups.has(t)) groups.set(t, []);
+      groups.get(t).push(i.id);
+    }
+    let n = 0;
+    for (const [t, ids] of groups) n += await invoke("copy_messages", { ids, to: t });
+    status(n ? `Copied ${items.length > 1 ? `${number.format(n)} messages ` : ""}to ${shown}.` : `Already in ${shown}.`);
     refresh(true);
   } catch (err) {
     showError("Copying the message", err);
@@ -7108,9 +8746,9 @@ function viewSource() {
 
 // ------------------------------------------------------------------ filters (rules)
 
-const FIELDS = ["From:", "To:", "Cc:", "Subject:", "Reply-To:", "List-Id:", "«Any Header»", "«Any Recipient»", "«Body»", "«Personality»"];
+const FIELDS = ["From:", "To:", "Cc:", "Subject:", "Reply-To:", "List-Id:", "«Any Header»", "«Any Recipient»", "«From or Any Recipient»", "«Body»", "«Anywhere»", "«Personality»", "«Alias»", "«Age in Days»", "«Status»", "«Attachments»", "«Attachment Name»", "«Mailbox»", "«Spam Filter»", "«Sender in Address Book»"];
 const VERBS = [
-  ["contains", "contains"], ["not_contains", "doesn't contain"], ["is", "is"], ["is_not", "isn't"],
+  ["contains", "contains"], ["not_contains", "doesn't contain"], ["contains_word", "contains the whole word"], ["not_contains_word", "doesn't contain the whole word"], ["is", "is"], ["is_not", "isn't"],
   ["starts_with", "starts with"], ["ends_with", "ends with"], ["appears", "appears"], ["not_appears", "doesn't appear"],
   ["regex", "matches regex"], ["regex_ignore_case", "matches regex (any case)"], ["greater", "greater than"], ["less", "less than"],
 ];
@@ -7127,10 +8765,21 @@ function options(select, pairs, value) {
   select.value = value;
 }
 
+/** A rule's tests in words, its groups in parentheses: "(A and B) or (C and not D)". */
+function testsSummary(all, tests, groups) {
+  const parts = (tests || []).map((x) => `${x.unless ? "unless " : ""}${x.field} ${VERBS.find((v) => v[0] === x.verb)?.[1] || x.verb} “${x.value}”`);
+  for (const g of groups || []) {
+    const inner = testsSummary(g.all, g.tests, g.groups);
+    if (inner) parts.push(`${g.not ? "not " : ""}(${inner})`);
+  }
+  return parts.join(all ? " and " : " or ");
+}
+
 function ruleSummary(r) {
-  const t = r.tests.map((x) => `${x.unless ? "unless " : ""}${x.field} ${VERBS.find((v) => v[0] === x.verb)?.[1] || x.verb} “${x.value}”`).join(r.all ? " and " : " or ");
-  const a = r.actions.map((x) => x.do === "transfer" || x.do === "copy" ? `${x.do} → ${x.folder}` : x.do).join(", ");
-  return `${t || "(no tests)"} → ${a || "(nothing)"}`;
+  const t = testsSummary(r.all, r.tests, r.groups);
+  const said = (list) => (list || []).map((x) => x.do === "transfer" || x.do === "copy" ? `${x.do} → ${x.folder}` : x.do).join(", ");
+  const otherwise = said(r.otherwise);
+  return `${t || "(no tests)"} → ${said(r.actions) || "(nothing)"}${otherwise ? `; otherwise → ${otherwise}` : ""}`;
 }
 
 function renderRuleList() {
@@ -7169,7 +8818,7 @@ function testRows(tests, rerender, withUnless, changed = () => {}) {
     const field = el("input");
     field.setAttribute("list", "f-fields");
     field.value = t.field;
-    field.title = "A header (with its colon), or «Any Header», «Any Recipient», «Body», «Personality»";
+    field.title = "Any header by name, custom ones too (X-Whatever:), or «Any Header», «Any Recipient», «From or Any Recipient», «Body», «Anywhere» (every header and the text), «Personality», «Alias» (the alias it was sent to)";
     field.addEventListener("input", () => { t.field = field.value; changed(); });
     const verb = el("select");
     options(verb, VERBS, t.verb);
@@ -7193,6 +8842,32 @@ function ensureFieldList() {
   document.body.append(dl);
 }
 
+/** Every header the open message carries (custom ones included) joins the field list, after
+ * the usual fields, so a rule can test any of them; any other header can be typed by name. */
+async function fieldsFromMessage(id) {
+  ensureFieldList();
+  const dl = $("f-fields");
+  dl.querySelectorAll("option[data-from-message]").forEach((o) => o.remove());
+  if (!id || id < 0) return;
+  let names = [];
+  try {
+    names = await invoke("header_names", { id });
+  } catch {
+    return;
+  }
+  const have = new Set(FIELDS.map((f) => f.toLowerCase()));
+  for (const n of names) {
+    const value = `${n}:`;
+    if (have.has(value.toLowerCase())) continue;
+    have.add(value.toLowerCase());
+    const o = el("option");
+    o.value = value;
+    o.label = tx("In the open message");
+    o.dataset.fromMessage = "1";
+    dl.append(o);
+  }
+}
+
 function renderEditor() {
   const r = filters.rules[filters.at];
   $("f-edit").hidden = !r;
@@ -7202,8 +8877,88 @@ function renderEditor() {
   $("f-manual").checked = r.manual;
   $("f-outgoing").checked = r.outgoing;
   $("f-all").value = r.all ? "1" : "0";
-  $("f-tests").replaceChildren(...testRows(r.tests, renderEditor, true));
-  $("f-actions").replaceChildren(...r.actions.map((a, i) => {
+  r.groups ||= [];
+  r.otherwise ||= [];
+  $("f-tests").replaceChildren(...testRows(r.tests, renderEditor, true, ruleChanged), ...r.groups.map((g, i) => groupBox(g, r.groups, i, 1)));
+  $("f-actions").replaceChildren(...actionRows(r.actions));
+  $("f-otherwise").replaceChildren(...actionRows(r.otherwise));
+  $("f-otherwise-none").hidden = r.otherwise.length > 0;
+  showRuleText();
+}
+
+/** A group of tests in parentheses: all / any of them, "doesn't match" (NOT), its own tests and
+ *  groups inside it, as deep as wanted. */
+function groupBox(g, list, i, depth) {
+  g.tests ||= [];
+  g.groups ||= [];
+  const box = el("fieldset", `f-group${g.not ? " f-group-not" : ""}`);
+  box.setAttribute("role", "group");
+  const head = el("legend", "f-group-head");
+  const match = el("select");
+  options(match, [["1", "all of these"], ["0", "any of these"]], g.all ? "1" : "0");
+  match.setAttribute("aria-label", tx("Group {n}: matches when", { n: i + 1 }));
+  match.addEventListener("change", () => { g.all = match.value === "1"; ruleChanged(); });
+  const notLabel = el("label", "f-unless");
+  const not = el("input");
+  not.type = "checkbox";
+  not.checked = !!g.not;
+  not.addEventListener("change", () => { g.not = not.checked; box.classList.toggle("f-group-not", g.not); ruleChanged(); });
+  notLabel.append(not, document.createTextNode(" " + tx("Doesn't match (NOT)")));
+  const remove = el("button", "f-x", "×");
+  remove.title = "Remove this group";
+  remove.setAttribute("aria-label", tx("Remove group {n}", { n: i + 1 }));
+  remove.addEventListener("click", () => { list.splice(i, 1); ruleChanged(); renderEditor(); });
+  head.append(document.createTextNode((depth > 1 ? tx("Group inside:") : tx("Group:")) + " "), match, notLabel, remove);
+  const addTest = el("button", "f-small", "+ Test");
+  addTest.addEventListener("click", () => { g.tests.push(newTest()); ruleChanged(); renderEditor(); });
+  const addGroup = el("button", "f-small", "+ Group");
+  addGroup.addEventListener("click", () => { g.groups.push(newGroup()); ruleChanged(); renderEditor(); });
+  const buttons = el("div", "f-group-buttons");
+  buttons.append(addTest, addGroup);
+  box.append(head, ...testRows(g.tests, renderEditor, false, ruleChanged), ...g.groups.map((x, k) => groupBox(x, g.groups, k, depth + 1)), buttons);
+  return box;
+}
+
+const newGroup = () => ({ all: true, not: false, tests: [newTest()], groups: [] });
+
+/** The tests changed: the text form follows (unless it's being typed in). */
+function ruleChanged() {
+  showRuleText();
+}
+
+let ruleTextAsked = 0;
+async function showRuleText() {
+  const r = filters.rules[filters.at];
+  const box = $("f-logic");
+  if (!r || document.activeElement === box) return;
+  const ask = ++ruleTextAsked;
+  try {
+    const t = await invoke("rule_text", { rule: r });
+    if (ask === ruleTextAsked && document.activeElement !== box) { box.value = t; $("f-logic-note").textContent = ""; }
+  } catch { /* (shown again at the next change) */ }
+}
+
+$("f-logic-use").addEventListener("click", async () => {
+  const r = filters.rules[filters.at];
+  if (!r) return;
+  try {
+    const read = await invoke("rule_parse", { text: $("f-logic").value });
+    r.all = read.all;
+    r.tests = read.tests;
+    r.groups = read.groups;
+    $("f-logic").blur();
+    renderEditor();
+    $("f-logic-note").textContent = "The tests above now say this.";
+  } catch (err) {
+    $("f-logic-note").textContent = tx("Couldn't read it: {why}", { why: String(err) });
+  }
+});
+$("f-logic").addEventListener("keydown", (e) => { if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) { e.preventDefault(); $("f-logic-use").click(); } });
+
+/** Rows editing a list of actions (a rule's Then or its Otherwise). */
+function actionRows(list) {
+  const r = filters.rules[filters.at];
+  return list.map((a, i) => {
     const row = el("div", "f-action");
     const does = el("select");
     options(does, DOES, a.do);
@@ -7219,7 +8974,7 @@ function renderEditor() {
       if (next.do === "plugin") { next.plugin = ""; next.command = ""; }
       if (next.do === "speak") { next.who = true; next.subject = true; }
       if (next.do === "sound") next.file = "";
-      r.actions[i] = next;
+      list[i] = next;
       renderEditor();
     });
     row.append(does);
@@ -7257,7 +9012,12 @@ function renderEditor() {
     } else if (a.do === "priority") {
       choose([["1", "Highest"], ["2", "High"], ["3", "Normal"], ["4", "Low"], ["5", "Lowest"], ["-1", "Raise"], ["-2", "Lower"]], String(a.level ?? 3), (v) => { a.level = Number(v); });
     } else if (a.do === "status") {
-      choose([["", "(choose)"], ["unread", "Unread"], ["read", "Read"], ["replied", "Replied"], ["forwarded", "Forwarded"], ["redirected", "Redirected"]], (a.status || "").toLowerCase(), (v) => { a.status = v; });
+      // (Pandora's "Not …" statuses only in its look, or on a rule that already sets one)
+      const statusChoices = [["", "(choose)"], ["unread", "Unread"], ["read", "Read"], ["replied", "Replied"], ["forwarded", "Forwarded"], ["redirected", "Redirected"]];
+      if (state.skin === "pandora" || (a.status || "").toLowerCase().startsWith("not ")) {
+        statusChoices.push(["not replied", "Not Replied"], ["not forwarded", "Not Forwarded"], ["not redirected", "Not Redirected"]);
+      }
+      choose(statusChoices, (a.status || "").toLowerCase(), (v) => { a.status = v; });
     } else if (a.do === "subject") {
       text(a.text, "New subject (^ = the old one)", (v) => { a.text = v; }, "^ stands for the subject it had: \"[Client] ^\"");
     } else if (a.do === "forward" || a.do === "redirect") {
@@ -7285,10 +9045,10 @@ function renderEditor() {
       choose([["", actions.length ? "(choose)" : "(no plugin offers rule actions)"], ...actions], now, (v) => { [a.plugin, a.command] = v.split("|"); });
     }
     const remove = el("button", "f-x", "×");
-    remove.addEventListener("click", () => { r.actions.splice(i, 1); renderEditor(); });
+    remove.addEventListener("click", () => { list.splice(i, 1); renderEditor(); });
     row.append(remove);
     return row;
-  }));
+  });
 }
 
 function saveEditor() {
@@ -7299,6 +9059,7 @@ function saveEditor() {
   r.manual = $("f-manual").checked;
   r.all = $("f-all").value === "1";
 }
+$("f-all").addEventListener("change", () => { saveEditor(); ruleChanged(); });
 
 /** Try / Run name the mailbox they act on: the one open in the main window; none open = off, saying
  *  why. */
@@ -7331,12 +9092,8 @@ async function openFilters(newRule) {
   }
   options($("f-imp-account"), [["", "each message's own account"], ...state.accounts.accounts.filter((a) => a.address).map((a) => [a.address, `${a.shown} (${a.kind_name})`])],
     state.accounts.accounts.find((a) => a.kind === "eudora")?.address || "");
-  if (!$("f-fields")) {
-    const dl = el("datalist");
-    dl.id = "f-fields";
-    dl.append(...FIELDS.map((f) => { const o = el("option"); o.value = f; return o; }));
-    document.body.append(dl);
-  }
+  ensureFieldList();
+  fieldsFromMessage(state.messageId);
   $("f-report").textContent = "";
   try {
     $("f-arriving-on").checked = (await invoke("setting", { key: "incoming-rules" })) === "on";
@@ -7376,7 +9133,7 @@ $("f-make-mailboxes").addEventListener("change", async () => {
 });
 
 function newRule(name = "New rule") {
-  return { name, enabled: true, incoming: true, outgoing: false, manual: true, all: true, tests: [{ field: "From:", verb: "contains", value: "", unless: false }], actions: [{ do: "transfer", account: null, folder: "" }, { do: "stop" }] };
+  return { name, enabled: true, incoming: true, outgoing: false, manual: true, all: true, tests: [{ field: "From:", verb: "contains", value: "", unless: false }], groups: [], actions: [{ do: "transfer", account: null, folder: "" }, { do: "stop" }], otherwise: [] };
 }
 
 $("f-new").addEventListener("click", () => { saveEditor(); filters.rules.push(newRule()); filters.at = filters.rules.length - 1; renderRuleList(); renderEditor(); $("f-name").select(); });
@@ -7399,17 +9156,29 @@ for (const [id, step] of [["f-up", -1], ["f-down", 1]]) {
   });
 }
 $("f-add-test").addEventListener("click", () => { filters.rules[filters.at]?.tests.push({ field: "Subject:", verb: "contains", value: "", unless: false }); renderEditor(); });
+$("f-add-group").addEventListener("click", () => { const r = filters.rules[filters.at]; if (!r) return; (r.groups ||= []).push(newGroup()); renderEditor(); });
 $("f-add-action").addEventListener("click", () => { filters.rules[filters.at]?.actions.push({ do: "transfer", account: null, folder: "" }); renderEditor(); });
+$("f-add-otherwise").addEventListener("click", () => { const r = filters.rules[filters.at]; if (!r) return; (r.otherwise ||= []).push({ do: "label", label: "" }); renderEditor(); });
 $("f-name").addEventListener("input", () => { saveEditor(); renderRuleList(); });
 $("f-imp-go").addEventListener("click", async () => {
   try {
-    const classic = await invoke("rules_import_classic", { path: $("f-imp-path").value, account: $("f-imp-account").value });
+    // classic Eudora's Filters.pce or Pandora's Filters.xml: what couldn't be carried over is said
+    const read = await invoke("rules_import_classic", { path: $("f-imp-path").value, account: $("f-imp-account").value });
+    const classic = read.rules;
     saveEditor();
-    filters.rules.push(...classic);
-    filters.at = filters.rules.length - classic.length;
+    // a filter that does the same as a rule already here isn't added again (its name and whether
+    // it's on don't count), so importing the same Filters.pce twice adds nothing
+    const what = (r) => JSON.stringify([r.tests, r.groups || [], r.actions, r.otherwise || [], r.all, r.incoming, r.outgoing, r.manual]);
+    const have = new Set(filters.rules.map(what));
+    const added = classic.filter((r) => !have.has(what(r)) && have.add(what(r)));
+    filters.rules.push(...added);
+    filters.at = Math.min(filters.rules.length - added.length, Math.max(filters.rules.length - 1, 0));
     renderRuleList();
     renderEditor();
-    $("f-report").textContent = `Read ${classic.length} classic rules (added at the end; Save to keep them).`;
+    $("f-report").textContent = added.length === classic.length
+      ? tx("Read {n} classic rules (added at the end; Save to keep them).", { n: classic.length })
+      : tx("Read {n} classic rules: {m} added at the end (Save to keep them), {k} left out because the same rule is already here.", { n: classic.length, m: added.length, k: classic.length - added.length });
+    if (read.notes.length) $("f-report").textContent += " " + read.notes.join(". ") + ".";
   } catch (err) {
     $("f-report").textContent = `Couldn't read them: ${err}`;
   }
@@ -7484,6 +9253,88 @@ $("f-run").addEventListener("click", async () => {
 });
 $("f-save").addEventListener("click", async () => { if (await saveFilters()) { $("filters").close(); status(`${filters.rules.length} rules saved.`); } });
 $("f-close").addEventListener("click", () => $("filters").close());
+
+/** High priority senders:
+ *  addresses and @domains; their mail stays in the Inbox whatever the spam filter, the rules, or
+ *  a server's Junk folder would do (rules.rs, triage_decide.rs). Synced like the whitelist. */
+state.highPriority = new Set();
+async function loadHighPriority() {
+  try {
+    state.highPriority = new Set((await invoke("high_priority_list")).map((p) => p.toLowerCase()));
+  } catch {
+    // (a library that can't answer: nothing marked)
+  }
+}
+/** The entry `address` is on (itself or its domain), else "". */
+function highPriorityOf(address) {
+  const a = String(address || "").trim().toLowerCase();
+  if (!a) return "";
+  if (state.highPriority.has(a)) return a;
+  const domain = a.split("@")[1] || "";
+  let best = "";
+  for (const p of state.highPriority) {
+    if (!p.startsWith("@")) continue;
+    const d = p.slice(1);
+    if ((domain === d || domain.endsWith(`.${d}`)) && p.length > best.length) best = p;
+  }
+  return best;
+}
+/** Mail providers everyone uses: "everyone at" them would be everyone. */
+const SHARED_DOMAINS = new Set(["gmail.com", "googlemail.com", "outlook.com", "hotmail.com", "live.com", "msn.com", "yahoo.com", "aol.com", "icloud.com", "me.com", "mac.com", "proton.me", "protonmail.com", "gmx.com", "comcast.net", "verizon.net", "att.net"]);
+async function setHighPriority(pattern, on) {
+  try {
+    await invoke("high_priority_set", { pattern, on });
+    await loadHighPriority();
+    status(on
+      ? tx("{who} is a high priority sender: their mail always stays in the Inbox.", { who: pattern })
+      : tx("{who} is no longer a high priority sender.", { who: pattern }));
+    if (current) renderFromTools(current);
+  } catch (err) {
+    showError("Changing high priority senders", err);
+  }
+}
+/** The right-click menu on an address (the message's From, To, and Cc lines). */
+function addressMenu(e, address, name) {
+  if (!address) return;
+  e.preventDefault();
+  e.stopPropagation();
+  const a = address.toLowerCase();
+  const domain = a.split("@")[1] || "";
+  const items = [];
+  if (state.highPriority.has(a)) items.push([tx("Remove {who} from High Priority Senders", { who: address }), () => setHighPriority(a, false)]);
+  else items.push([tx("Mark {who} as a High Priority Sender", { who: address }), () => setHighPriority(a, true)]);
+  if (domain && !SHARED_DOMAINS.has(domain)) {
+    if (state.highPriority.has(`@${domain}`)) items.push([tx("Remove Everyone at {domain} from High Priority Senders", { domain }), () => setHighPriority(`@${domain}`, false)]);
+    else items.push([tx("Mark Everyone at {domain} as High Priority", { domain }), () => setHighPriority(`@${domain}`, true)]);
+  }
+  items.push(["Copy Address", () => copyText(address, "the email address")]);
+  items.push(["New Message To Them", () => invoke("open_compose", { mode: "new", to: addressEntry(name, address) }).catch((err) => showError("Opening a message window", err))]);
+  folderMenu.replaceChildren(...items.map(([text, act]) => {
+    const b = el("button", "", text);
+    b.addEventListener("click", () => { folderMenu.hidden = true; act(); });
+    return b;
+  }));
+  folderMenu.hidden = false;
+  folderMenu.style.left = `${Math.min(e.clientX, innerWidth - folderMenu.offsetWidth - 8)}px`;
+  folderMenu.style.top = `${Math.min(e.clientY, innerHeight - folderMenu.offsetHeight - 8)}px`;
+  folderMenu.querySelector("button")?.focus();
+}
+for (const id of ["m-from", "m-to", "m-cc"]) {
+  $(id).addEventListener("contextmenu", (e) => {
+    const span = e.target.closest("[data-address]");
+    if (span?.dataset.address) addressMenu(e, span.dataset.address, span.dataset.name || "");
+  });
+}
+/** The message list's right-click: its sender high priority, or not any more. */
+async function toggleHighPrioritySender() {
+  const s = needMessage();
+  if (!s) return;
+  const from = String(current?.id === s.row.id ? personText(current.from?.[0] || {}) : s.row.from || "");
+  const address = (from.match(/<([^>]+)>/)?.[1] || from).trim().toLowerCase();
+  if (!address.includes("@")) { status("This message's sender has no address."); return; }
+  const on = highPriorityOf(address);
+  await setHighPriority(on || address, !on);
+}
 
 /** Make Filter: a rule from the selected message (its sender), then choose where it goes. */
 async function makeFilter() {
@@ -7613,6 +9464,10 @@ async function checkMail() {
     if (list?.kind === "folder" && list.folders.some((id) => sharedInactive(state.folders.find((f) => f.id === id)?.account_id))) {
       await invoke("look_now", { folders: list.folders });
     }
+    // a mailbox checked only when asked is open: Check Mail checks it too (the others of its
+    // account stay as they are)
+    const manualHere = list?.kind === "folder" ? list.folders.filter((id) => checkManual(state.folders.find((f) => f.id === id)?.account_id)) : [];
+    if (manualHere.length) await invoke("check_now", { folders: manualHere, accounts: [] });
     const running = await invoke("check_mail");
     status(running
       ? "Checking every account for new mail… New messages show up here as they arrive."
@@ -7949,6 +9804,10 @@ async function openAbout() {
   invoke("app_version").then((v) => {
     const built = v.built ? whenText(v.built * 1000, { dateStyle: "long", timeStyle: "short" }) : "";
     $("about-version").textContent = `Version ${v.version}${built ? `, built ${built}` : ""}`;
+    // where this copy runs from and which library it has open (two copies can be installed)
+    $("about-program").textContent = v.program || "unknown";
+    $("about-library").textContent = v.library || "none open";
+    $("about-own").textContent = v.own_files || "unknown";
     showWhatsNew(v.version);
   }).catch((err) => { $("about-version").textContent = `Version unknown (${err})`; });
   let s;
@@ -8066,7 +9925,7 @@ async function sendQueued() {
 $("out-send").addEventListener("click", sendQueued);
 $("out-close").addEventListener("click", () => $("out-box").close());
 // a link clicked in a message, handed over by the app (the Mac's WebKit runs no click listener
-// inside the message's frame: links_go_to_eudora in lib.rs)
+// inside the message's frame: links_go_to_eleonora in lib.rs)
 window.__TAURI__.webviewWindow.getCurrentWebviewWindow().listen("link-clicked", (e) => openLink(String(e.payload || "")));
 
 window.__TAURI__.webviewWindow.getCurrentWebviewWindow().listen("outbox", (e) => {
@@ -8149,6 +10008,18 @@ $("oa-go").addEventListener("click", async () => {
   }
 });
 $("oa-stop").addEventListener("click", () => invoke("job_cancel"));
+$("oa-list").addEventListener("click", async () => {
+  let chosen;
+  try { chosen = await invoke("pick_paths", { what: "folder", title: tx("Save the list of missing files into…"), kind: null }); } catch (err) { showError(tx("Choosing a folder"), err); return; }
+  if (!chosen?.length) return;
+  try {
+    const [file, n] = await invoke("old_attachments_missing_save", { dir: chosen[0] });
+    const text = n ? tx("Saved {n} paths to {file}.").replace("{n}", number.format(n)).replace("{file}", file)
+      : tx("No attached files are missing (if you haven't looked yet, choose Look first). The file is empty: {file}").replace("{file}", file);
+    const open = await ask({ title: tx("Missing files"), text, buttons: [{ label: tx("Close"), value: false }, { label: tx("Open Folder"), value: true, primary: true }] });
+    if (open) invoke("open_folder", { path: chosen[0] }).catch((err) => showError(tx("Opening the folder"), err));
+  } catch (err) { showError(tx("Saving the list"), err); }
+});
 $("oa-cancel").addEventListener("click", () => $("oa-box").close());
 
 /** Restoring from the Welcome window: into the library just made, without asking to replace it. */
@@ -8256,7 +10127,28 @@ const CLASSIC_ICONS = {
   send: "send", "send-queued": "send-queued", previous: "previous", next: "next", attach: "attach",
   "check-spelling": "spelling", print: "print", about: "help", "mailbox-trash": "trash", "mailbox-junk": "junk",
   transfer: "transfer", "find-text": "find-text", find: "find-messages",
+  // (the Pandora look's toolbar has these too: its own icons, pandora/*.svg)
+  "filter-messages": "filter", "make-address-book-entry": "make-card", "address-book": "address-book",
+  "previous-unread": "previous-unread", "next-unread": "next-unread", "add-account": "new-personality", exit: "quit",
 };
+
+/** Pandora's own toolbar, as it comes (Pandora's main window, default buttons): each button's
+ *  name under its icon, as Pandora shows it. "|" = a gap. */
+const PANDORA_TOOLBAR = [
+  ["check", "Check Mail (Ctrl+M)", "Check Mail"], "|",
+  ["reply", "Reply (Ctrl+R)", "Reply"], ["forward", "Forward (Ctrl+F)", "Forward"], ["redirect", "Redirect", "Redirect"],
+  ["send-again", "Send Again (Ctrl+G)", "Send Again"], ["filter-messages", "Filter Message(s) (Ctrl+Y)", "Filter Message(s)"], ["delete", "Delete (Ctrl+D)", "Delete"], "|",
+  ["new", "New Message (Ctrl+N)", "New Message"], ["attach", "Attach File (Ctrl+H)", "Attach File"], ["send-queued", "Send Queued Messages", "Send Queued"], "|",
+  ["make-address-book-entry", "Make a Card from the sender", "Make a Card"], ["address-book", "Address Book (Ctrl+F1)", "Address Book"], "|",
+  ["previous", "Previous Message", "Previous Message"], ["next", "Next Message", "Next Message"],
+  ["previous-unread", "Previous unread message in this mailbox", "Previous Unread"], ["next-unread", "Next unread message in this mailbox", "Next Unread"], "|",
+  ["add-account", "New Personality (add an account)", "New Personality"], ["exit", "Quit (Ctrl+Q)", "Quit"],
+];
+
+/** The toolbar a classic look starts with: Pandora's in its look, else Classic Eudora's. */
+function classicToolbarSet() {
+  return state.skin === "pandora" ? PANDORA_TOOLBAR : CLASSIC_TOOLBAR;
+}
 
 /** Classic Eudora 7.1's toolbar, in its order (mainfrm.cpp's buttons[]); "|" = a gap, plus Send
  *  Again after Forward. The Address Book button comes with the contacts phase. */
@@ -8272,9 +10164,16 @@ const CLASSIC_TOOLBAR = [
   ["about", "Help"],
 ];
 
+/** The folder a classic-style toolbar's icons and the list's status / priority marks come from: the Pandora look has its own, redrawn
+ *  from Pandora's, the same names as Classic Eudora's. */
+function classicIconFolder() {
+  return state.skin === "pandora" ? "pandora" : "classic";
+}
+
 function classicIcon(act) {
   const img = document.createElement("img");
-  img.src = `classic/${CLASSIC_ICONS[act] || "help"}.svg`;
+  img.dataset.icon = CLASSIC_ICONS[act] || "help";
+  img.src = `${classicIconFolder()}/${img.dataset.icon}.svg`;
   img.alt = "";
   img.className = "classic-icon";
   return img;
@@ -8282,17 +10181,24 @@ function classicIcon(act) {
 
 function buildClassicToolbar() {
   const bar = $("classic-actions");
-  if (!bar || bar.childElementCount) return;
-  for (const b of CLASSIC_TOOLBAR) {
+  // (made again when the look changes between Classic Eudora's and Pandora's: their buttons differ)
+  const kind = state.skin === "pandora" ? "pandora" : "classic";
+  if (!bar || (bar.childElementCount && bar.dataset.kind === kind)) return;
+  bar.replaceChildren();
+  bar.dataset.kind = kind;
+  for (const b of classicToolbarSet()) {
     if (b === "|") { bar.append(el("span", "classic-gap")); continue; }
-    const [act, title] = b;
+    const [act, title, label] = b;
     const button = el("button", "tool classic-tool");
     button.dataset.act = act;
     button.title = title;
     button.append(classicIcon(act));
+    // (Pandora shows each button's name under it)
+    if (label) { button.append(el("span", "classic-label", label)); button.setAttribute("aria-label", label); }
     button.addEventListener("click", () => ACTIONS[act]?.());
     bar.append(button);
   }
+  if (typeof applyToolbarOrder === "function") applyToolbarOrder();
 }
 
 state.uiMode = { classic: false, ctrl_r_all: false, ctrl_j_junk: false, ctrl1_opens_always: false, menus: "eudora" };
@@ -8302,8 +10208,13 @@ state.uiMode = { classic: false, ctrl_r_all: false, ctrl_j_junk: false, ctrl1_op
 async function applyMode() {
   const classic = !!skin().classic;
   // whose menus the menu bar has: Outlook's for the Lookout looks, Thunderbird's, Gmail's, Yahoo's
-  const menus = state.skin.startsWith("lookout") ? "outlook" : ["thunderbird", "gmail", "yahoo", "mac-mail"].includes(state.skin) ? state.skin : "eudora";
+  const menus = state.skin.startsWith("lookout") ? "outlook" : ["thunderbird", "gmail", "yahoo", "mac-mail", "pandora"].includes(state.skin) ? state.skin : "eudora";
   state.uiMode = { ...state.uiMode, classic, menus };
+  menuMailboxesSent = ""; // (a new menu bar: the mailbox tree and the list's menus go again)
+  listMenusSent = "";
+  setTimeout(() => { sendMenuMailboxes(); sendListMenus(); }, 0);
+  // (a toolbar built for one classic look shows the other's icons when the look changes)
+  for (const img of document.querySelectorAll("img.classic-icon[data-icon], img.classic-mark[data-icon]")) img.src = `${classicIconFolder()}/${img.dataset.icon}.svg`;
   try { await invoke("ui_mode_set", { mode: state.uiMode }); } catch { /* the menu stays as it was */ }
   toolbarForLook();
 }
@@ -8339,27 +10250,68 @@ function toolbarForLook() {
 async function loadMode() {
   try { state.uiMode = await invoke("ui_mode_get"); } catch { /* defaults */ }
   // a mode kept from another computer (synced) chooses the matching look here
-  if (state.uiMode.classic && !skin().classic) { state.skin = "eudora-classic"; store.set("skin", state.skin); applySkin(); }
+  if (state.uiMode.classic && !skin().classic) { state.skin = "eudora-classic"; store.set("skin", state.skin); applySkin(); followLookOrder(); }
   await applyMode();
 }
 
 /** Classic's Mailbox ▸ In / Junk / Trash: that mailbox of every account, together. */
 function openRole(role) {
-  const wanted = { in: "inbox", junk: "ban", trash: "trash-can" }[role];
+  const key = roleView(role);
+  if (!key) { status(`No ${{ in: "In", junk: "Junk", trash: "Trash", sent: "Sent" }[role]} mailbox yet.`); return; }
+  openView(key);
+}
+
+/** Classic's In / Junk / Trash as a view ("#role:in"; not in the sidebar, so made again after it's
+ *  drawn and at the start); null when no account has that mailbox. */
+function roleView(role) {
+  const wanted = { in: "inbox", junk: "ban", trash: "trash-can", sent: "paper-plane" }[role];
+  if (!wanted) return null;
   const folders = state.folders.filter((f) => {
     const name = folderName(f);
-    return folderIcon(name) === wanted && !(role === "in" && /^(old|archive)/i.test(name));
+    return folderIcon(name) === wanted && !((role === "in" || role === "sent") && /^(old|archive)/i.test(name)) && !(role === "sent" && /^out$/i.test(name));
   }).map((f) => f.id);
-  if (!folders.length) { status(`No ${role === "in" ? "In" : role === "junk" ? "Junk" : "Trash"} mailbox yet.`); return; }
+  if (!folders.length) return null;
   const key = `#role:${role}`;
-  state.views.set(key, { kind: "label", folders, title: role === "in" ? "In" : role === "junk" ? "Junk" : "Trash" });
-  openView(key);
+  state.views.set(key, { kind: "label", folders, title: { in: "In", junk: "Junk", trash: "Trash", sent: "Sent" }[role] });
+  return key;
+}
+
+/** Quits Eleonora (File ▸ Exit, Ctrl+Q, Pandora's Quit button): every window goes, so every
+ *  message being written is asked about first. */
+let quitting = false;
+async function askToQuit() {
+  if (quitting) return;
+  quitting = true;
+  const drafts = await draftsAllowClosing(true);
+  quitting = false;
+  if (drafts === false) return;
+  invoke("quit_now").catch(() => {});
+}
+
+/** Pandora's Previous / Next Unread: the nearest unread message before or after the one chosen,
+ *  in the open list as far as it's read; said when there's none. */
+function stepUnread(by) {
+  const list = state.list;
+  if (!list) return;
+  const n = listCount(list);
+  for (let i = (state.selected < 0 ? (by > 0 ? -1 : n) : state.selected) + by; i >= 0 && i < n; i += by) {
+    const row = list.rows.get(i);
+    if (!row) break; // (not read yet: the list reads ahead as you go)
+    if (row.flags & UNREAD) { select(i, true, "only"); return; }
+  }
+  status(by > 0 ? tx("No unread message after this one.") : tx("No unread message before this one."));
 }
 
 /** Previous / Next Message (classic's toolbar arrows). */
 function stepMessage(by) {
   const list = state.list;
   if (!list) return;
+  // a message open in a window inside Eleonora (double-clicked, Maximize) shows the one before
+  // or after, as classic's arrows did; they had only moved the list behind it
+  const open = [...document.querySelectorAll(".cw-reader:not(.min)")].sort((a, b) => (+b.style.zIndex || 0) - (+a.style.zIndex || 0))[0];
+  const key = open?.querySelector("iframe[data-reader]")?.dataset.reader;
+  const id = list.rows.get(state.selected)?.id;
+  if (key && id != null) { readerStep(key, id, by); return; }
   const next = Math.min(listCount(list) - 1, Math.max(0, (state.selected < 0 ? -1 : state.selected) + by));
   select(next, true, "only");
 }
@@ -8575,20 +10527,49 @@ function checkSpellingAction() {
   else status("Check Spelling works on a message being written.");
 }
 
-/** File ▸ Print: the message shown, with its header lines, through the system's print dialog. */
-function printMessage() {
+/** How messages print (Pandora's print templates; File ▸ Print Preview ▸ Print Setup…): which
+ *  header lines, the text size, the attachments' names, quoted text shaded, a line at the top
+ *  with the mailbox and when it was printed. Setting `print` (synced). */
+const PRINT_DEFAULT = { headers: "brief", size: 13, attachments: true, shade_quotes: true, top_line: false };
+async function printTemplate() {
+  try { return { ...PRINT_DEFAULT, ...(JSON.parse((await invoke("setting", { key: "print" })) || "{}") || {}) }; } catch { return { ...PRINT_DEFAULT }; }
+}
+
+/** The message as it prints, into `frame` (sandboxed, no scripts); calls `ready` once drawn. */
+function printInto(frame, m, t, ready) {
+  const esc = (s) => String(s ?? "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+  const size = Math.max(8, Math.min(24, Number(t.size) || 13));
+  const lines = [`<div class="eleonora-print-head" style="font:${size}px 'Segoe UI', sans-serif; margin-bottom: 12px">`];
+  if (t.top_line) lines.push(`<div style="font-size: ${size - 2}px; color: #555; border-bottom: 1px solid #999; margin-bottom: 8px">${esc(state.list?.title || "")} · ${esc(tx("Printed"))} ${esc(fullFormat.format(new Date()))}</div>`);
+  if (t.headers !== "none") {
+    lines.push(`<div style="font-size: ${size + 4}px; font-weight: 600; margin-bottom: 6px">${esc(m.subject || tx("(no subject)"))}</div>`);
+    if (t.headers === "all" && m.headers) lines.push(`<pre style="white-space: pre-wrap; font: ${size - 1}px Consolas, monospace; margin: 0">${esc(m.headers)}</pre>`);
+    else {
+      lines.push(`<div><b>${esc(tx("From:"))}</b> ${esc(people(m.from))}</div>`);
+      if (m.to.length) lines.push(`<div><b>${esc(tx("To:"))}</b> ${esc(people(m.to))}</div>`);
+      if (m.cc.length) lines.push(`<div><b>${esc(tx("Cc:"))}</b> ${esc(people(m.cc))}</div>`);
+      lines.push(`<div><b>${esc(tx("Date:"))}</b> ${esc(m.date ? fullFormat.format(new Date(m.date * 1000)) : "")}</div>`);
+    }
+  }
+  const files = (m.attachments || []).filter((a) => !a.inline);
+  if (t.attachments && files.length) lines.push(`<div><b>${esc(tx("Attachments:"))}</b> ${esc(files.map((a) => a.name).join(", "))}</div>`);
+  lines.push(`<hr></div>`);
+  const css = `<style>body{font-size:${size}px}${t.shade_quotes ? "blockquote{background:#f2f2f2;border-left:3px solid #999;margin-left:0;padding-left:8px}" : ""}</style>`;
+  frame.srcdoc = m.html ? sandboxed(m.html) : `<!doctype html><meta charset="utf-8"><style>body{cursor:${IBEAM}}</style><pre style="white-space: pre-wrap; font: ${size}px 'Segoe UI', sans-serif">${esc(m.text || "")}</pre>`;
+  frame.addEventListener("load", () => {
+    const doc = frame.contentDocument;
+    if (!doc?.body) return;
+    doc.head?.insertAdjacentHTML("beforeend", css);
+    doc.body.insertAdjacentHTML("afterbegin", lines.join(""));
+    ready?.(frame);
+  }, { once: true });
+}
+
+/** File ▸ Print: the message shown, as Print Setup says, through the system's print dialog. */
+async function printMessage() {
   const m = current;
   if (!m) { status("Open a message first: Print prints the message shown."); return; }
-  const esc = (t) => String(t ?? "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
-  const head = [
-    `<div style="font:13px 'Segoe UI', sans-serif; margin-bottom: 12px">`,
-    `<div style="font-size: 17px; font-weight: 600; margin-bottom: 6px">${esc(m.subject || "(no subject)")}</div>`,
-    `<div><b>From:</b> ${esc(people(m.from))}</div>`,
-    m.to.length ? `<div><b>To:</b> ${esc(people(m.to))}</div>` : "",
-    m.cc.length ? `<div><b>Cc:</b> ${esc(people(m.cc))}</div>` : "",
-    `<div><b>Date:</b> ${esc(m.date ? fullFormat.format(new Date(m.date * 1000)) : "")}</div>`,
-    `<hr></div>`,
-  ].join("");
+  const t = await printTemplate();
   $("print-frame")?.remove();
   const frame = document.createElement("iframe");
   frame.id = "print-frame";
@@ -8596,14 +10577,58 @@ function printMessage() {
   frame.tabIndex = -1;
   frame.setAttribute("sandbox", "allow-same-origin allow-modals");
   frame.style.cssText = "position: fixed; width: 0; height: 0; border: 0; left: -9999px";
-  frame.srcdoc = m.html ? sandboxed(m.html) : `<!doctype html><meta charset="utf-8"><style>body{cursor:${IBEAM}}</style><pre style="white-space: pre-wrap; font: 13px 'Segoe UI', sans-serif">${esc(m.text || "")}</pre>`;
-  frame.addEventListener("load", () => {
-    const doc = frame.contentDocument;
-    if (!doc?.body) return;
-    doc.body.insertAdjacentHTML("afterbegin", head);
-    frame.contentWindow.print();
-  }, { once: true });
+  printInto(frame, m, t, (f) => f.contentWindow.print());
   document.body.append(frame);
+}
+
+/** File ▸ Print Preview: the page as it prints, with Print Setup beside it (changes show at once). */
+async function printPreview() {
+  const m = current;
+  if (!m) { status("Open a message first: Print Preview shows the message shown."); return; }
+  let t = await printTemplate();
+  const dialog = el("dialog", "ask print-preview");
+  dialog.setAttribute("aria-label", tx("Print Preview"));
+  const frame = document.createElement("iframe");
+  frame.setAttribute("sandbox", "allow-same-origin allow-modals");
+  frame.title = tx("Print Preview");
+  const side = el("div", "pp-side");
+  const field = (label, input) => { const l = el("label", "pp-row"); l.append(el("span", "", tx(label)), input); return l; };
+  const headers = el("select");
+  for (const [v, label] of [["brief", "From, To, Cc, Date, and Subject"], ["all", "Every header line"], ["none", "No header lines"]]) {
+    const o = el("option", "", tx(label));
+    o.value = v;
+    headers.append(o);
+  }
+  const size = el("input");
+  size.type = "number";
+  size.min = "8";
+  size.max = "24";
+  const check = (label) => { const l = el("label", "pp-row pp-check"); const c = el("input"); c.type = "checkbox"; l.append(c, el("span", "", tx(label))); return [l, c]; };
+  const [attRow, att] = check("The attachments' names");
+  const [shadeRow, shade] = check("Quoted text shaded");
+  const [topRow, top] = check("A line at the top: the mailbox and when it was printed");
+  const fill = () => { headers.value = t.headers; size.value = t.size; att.checked = t.attachments; shade.checked = t.shade_quotes; top.checked = t.top_line; };
+  fill();
+  const draw = () => printInto(frame, m, t);
+  const changed = () => {
+    t = { headers: headers.value, size: Number(size.value) || 13, attachments: att.checked, shade_quotes: shade.checked, top_line: top.checked };
+    invoke("set_setting", { key: "print", value: JSON.stringify(t) }).catch((err) => showError("Saving Print Setup", err));
+    draw();
+  };
+  for (const i of [headers, size, att, shade, top]) i.addEventListener("change", changed);
+  const print = el("button", "primary", tx("Print…"));
+  print.addEventListener("click", () => frame.contentWindow?.print());
+  const close = el("button", "", tx("Close"));
+  close.addEventListener("click", () => dialog.close());
+  const buttons = el("div", "p-buttons");
+  buttons.append(print, close);
+  side.append(el("h2", "", tx("Print Setup")), field("Header lines", headers), field("Text size", size), attRow, shadeRow, topRow, buttons);
+  dialog.append(frame, side);
+  dialog.addEventListener("close", () => dialog.remove());
+  document.body.append(dialog);
+  draw();
+  dialog.showModal();
+  print.focus();
 }
 
 document.addEventListener("keydown", (e) => {
@@ -8821,7 +10846,7 @@ function csMailboxTree(mailboxes) {
       tick.dataset.folder = m.folder;
       tick.dataset.bytes = m.bytes;
       tick.addEventListener("change", csMailCount);
-      label.append(tick, ` ${m.name}`, el("span", "p-note", ` ${bigSize(m.bytes)}${m.toc ? "" : " \u00B7 no .toc file"}`));
+      label.append(tick, ` ${m.name}`, el("span", "p-note", ` ${bigSize(m.bytes)}${m.toc || m.loose ? "" : " \u00B7 no .toc file"}`));
       row.append(label);
       into.append(row);
     }
@@ -9005,6 +11030,7 @@ $("cs-go").addEventListener("click", async () => {
     mail_into_account: $("cs-mail-into").value.startsWith("account:") ? Number($("cs-mail-into").value.slice(8)) : null,
     mail_into_address: $("cs-mail-into").value.startsWith("address:") ? $("cs-mail-into").value.slice(8) : null,
     marks: $("cs-marks").checked,
+    ignore_toc: $("cs-unlisted").checked,
     attachments: $("cs-attach").checked,
     signatures: $("cs-sigs").checked,
     labels: $("cs-labels").checked,
@@ -9203,35 +11229,213 @@ $("cs-like").addEventListener("change", () => { for (const id of [...CS_LIKE, "c
 function syncEmbeddedChoice() { $("cs-like-embedded").disabled = !$("cs-like-attach").checked; }
 $("cs-like-attach").addEventListener("change", syncEmbeddedChoice);
 
-function openImport(paths = "") {
+/** The Import window's buttons: off while an import or a look runs, and after an import has
+ *  finished, until other files or another folder are chosen (Import clicked again on a
+ *  finished .pst had said nothing about it being done). */
+const importWindow = { finished: false };
+function importButtons(running) {
+  const stop = running || importWindow.finished;
+  $("im-go").disabled = stop;
+  $("im-look").disabled = stop;
+}
+function importFinished(on) {
+  importWindow.finished = on;
+  $("im-done").hidden = !on;
+  $("im-cancel").classList.toggle("primary", on);
+  $("im-go").classList.toggle("primary", !on);
+  importButtons(false);
+}
+
+async function openImport(paths = "") {
   $("im-progress").hidden = true;
-  $("im-go").disabled = false;
+  $("im-survey").hidden = true;
+  importFinished(false);
   if (paths) $("im-paths").value = paths;
   $("import-box").showModal();
+  // (an import still running from before: shown, its buttons off)
+  const running = await invoke("job_state").catch(() => null);
+  if (running?.running && running.kind === "import") { importButtons(true); followImport([]); }
+}
+// other files or another place: Import and Look Through It again
+for (const id of ["im-paths", "im-account", "im-into", "im-merge", "im-only-new"]) {
+  $(id).addEventListener(id === "im-merge" || id === "im-only-new" ? "change" : "input", () => {
+    if (importWindow.finished) { importFinished(false); $("im-progress").hidden = true; $("im-survey").hidden = true; }
+  });
 }
 $("im-cancel").addEventListener("click", () => $("import-box").close());
 $("im-stop").addEventListener("click", () => invoke("job_cancel"));
+function followImport(paths) {
+  followJob("im", async (j) => {
+    if (!j.failed && !/\bstopped\b|canceled/i.test(j.result || "")) {
+      importFinished(true);
+      $("im-done-title").focus();
+      await refresh(true); await loadAccounts(true); renderSidebar();
+      await offerClassicSettings(paths);
+      offerClassic();
+    } else {
+      importButtons(false);
+      if (/already has an account|AccountExists|merge/i.test(j.result || "")) $("im-merge").focus();
+    }
+  });
+}
 $("im-go").addEventListener("click", async () => {
+  if (importWindow.finished) return;
   const merge = $("im-merge").value;
   const paths = $("im-paths").value.split("|").map((p) => p.trim()).filter(Boolean);
+  if (!paths.length) { status("Choose a folder or files to import first."); $("im-paths").focus(); return; }
+  importButtons(true);
+  $("im-survey").hidden = true;
   try {
     await invoke("import_files", {
       paths,
       into: $("im-into").value || null,
       account: $("im-account").value || null,
       merge: merge === "merge" ? true : merge === "separate" ? false : null,
+      onlyNew: $("im-only-new").checked,
     });
-    followJob("im", async (j) => {
-      if (!j.failed) {
-        await refresh(true); await loadAccounts(true); renderSidebar();
-        await offerClassicSettings(paths);
-        offerClassic();
-      }
-      else if (/already has an account|AccountExists|merge/i.test(j.result || "")) $("im-merge").focus();
-    });
-  } catch (err) { showError("Importing", err); }
+  } catch (err) { importButtons(false); showError("Importing", err); return; }
+  followImport(paths);
 });
 
+
+/** Look Through It: what
+ *  an import of the paths would bring in, and how much of it the library has already. */
+$("im-look").addEventListener("click", async () => {
+  const paths = $("im-paths").value.split("|").map((p) => p.trim()).filter(Boolean);
+  $("im-survey").hidden = true;
+  try {
+    await invoke("import_survey", { paths });
+  } catch (err) { showError("Looking through", err); return; }
+  importButtons(true);
+  followJob("im", (j) => {
+    importButtons(false);
+    if (j.failed) return;
+    let s;
+    try { s = JSON.parse(j.result); } catch { return; }
+    $("im-line").textContent = "";
+    showImportSurvey(s);
+  });
+});
+
+function showImportSurvey(s) {
+  const n = (v) => number.format(v);
+  const box = $("im-survey");
+  const line = (text, strong) => {
+    const p = document.createElement("div");
+    if (strong) p.className = "im-survey-new";
+    p.textContent = text;
+    box.append(p);
+  };
+  box.replaceChildren();
+  line(tx("Found {messages} messages in {mailboxes} mailboxes ({size}).", { messages: n(s.messages), mailboxes: n(s.mailboxes), size: sizeText(s.bytes) }));
+  for (const k of s.kinds) line("• " + tx("{kind}: {messages} messages in {mailboxes} mailboxes", { kind: tx(k.kind), messages: n(k.messages), mailboxes: n(k.mailboxes) }));
+  if (s.classic_owner) line(tx("A classic Eudora folder: {address}'s mail.", { address: s.classic_owner }));
+  line(tx("Already in the library: {n}", { n: n(s.already) }));
+  line(tx("There more than once: {n}", { n: n(s.repeated) }));
+  line(tx("New: {n}", { n: n(s.new) }), true);
+  if (s.without_id) line(tx("{n} of the new ones have no Message-ID: any that are the same as a stored message, byte for byte, are still recognized while importing.", { n: n(s.without_id) }));
+  if (s.skipped.length) {
+    line(tx("Left out, not mail: {n}", { n: n(s.skipped.length) }));
+    box.lastChild.title = s.skipped.slice(0, 40).map(([f, why]) => `${f}: ${why}`).join("\n");
+  }
+  box.hidden = false;
+}
+
+// ------------------------------------------------------------------ Import from an Eleonora backup
+
+/** File ▸ Import from an Eleonora Backup…: another computer's mail merged in (not a restore). Read
+ *  It lists the backup's accounts (from its database alone); Import brings in those ticked. */
+const backupImport = { read: "", finished: false };
+function openBackupImport() {
+  $("bi-progress").hidden = true;
+  backupImport.finished = false;
+  $("bi-go").disabled = !backupImport.read || backupImport.read !== $("bi-path").value.trim();
+  $("bimport-box").showModal();
+  $("bi-path").focus();
+}
+for (const id of ["bi-path", "bi-password"]) {
+  $(id).addEventListener("input", () => {
+    backupImport.read = "";
+    backupImport.finished = false;
+    $("bi-found").hidden = true;
+    $("bi-go").disabled = true;
+  });
+}
+$("bi-close").addEventListener("click", () => $("bimport-box").close());
+$("bi-stop").addEventListener("click", () => invoke("job_cancel"));
+$("bi-read").addEventListener("click", async () => {
+  const path = $("bi-path").value.trim();
+  if (!path) { status("Choose the backup first."); $("bi-path").focus(); return; }
+  $("bi-found").hidden = true;
+  try {
+    await invoke("backup_import_look", { path, password: $("bi-password").value || null });
+  } catch (err) { showError("Reading the backup", err); return; }
+  $("bi-read").disabled = true;
+  followJob("bi", (j) => {
+    $("bi-read").disabled = false;
+    $("bi-go").disabled = true;
+    if (j.failed) return;
+    let look;
+    try { look = JSON.parse(j.result); } catch { return; }
+    $("bi-line").textContent = "";
+    $("bi-progress").hidden = true;
+    showBackupLook(look);
+    backupImport.read = path;
+  });
+});
+
+function showBackupLook(look) {
+  const n = (v) => number.format(v);
+  const about = [tx("Made {when} by {app}.", { when: whenText(look.created * 1000), app: look.app })];
+  if (look.device === "phone") about.push(tx("It was made on a phone, which may have kept only recent mail."));
+  if (look.same_library) about.push(tx("It's a backup of this library: everything in it is here already, unless it was deleted since."));
+  if (look.space_free != null && look.space_free < look.space_needed + 2 ** 30) {
+    about.push(tx("Reading it needs {size} free beside the library; there's {free}.", { size: sizeText(look.space_needed + 2 ** 30), free: sizeText(look.space_free) }));
+  }
+  if (!look.accounts.length) about.push(tx("It holds no mail."));
+  $("bi-about").textContent = about.join(" ");
+  const list = $("bi-accounts");
+  list.replaceChildren();
+  for (const a of look.accounts) {
+    const row = el("label", "p-row");
+    const box = document.createElement("input");
+    box.type = "checkbox";
+    box.value = a.id;
+    box.checked = a.suggested;
+    const name = a.label || a.address || tx(a.kind_name);
+    const where = a.joins ? tx("goes into {account} here", { account: a.joins }) : tx("a new account here");
+    const parts = [tx("{messages} messages in {folders} folders", { messages: n(a.messages), folders: n(a.folders) }), where];
+    if (a.in_trash) parts.push(tx("{n} in Trash, Junk, or Spam", { n: n(a.in_trash) }));
+    if (!a.suggested) parts.push(tx("on a server: its mail comes from there"));
+    row.append(box, ` ${name} (${tx(a.kind_name)}): ${parts.join(" · ")}`);
+    list.append(row);
+    box.addEventListener("change", () => { $("bi-go").disabled = backupImport.finished || !list.querySelector("input:checked"); });
+  }
+  $("bi-found").hidden = false;
+  $("bi-go").disabled = !list.querySelector("input:checked");
+}
+
+$("bi-go").addEventListener("click", async () => {
+  if (backupImport.finished) return;
+  const accounts = [...$("bi-accounts").querySelectorAll("input:checked")].map((b) => Number(b.value));
+  if (!accounts.length) { status("Tick the accounts to import."); return; }
+  $("bi-go").disabled = true;
+  $("bi-read").disabled = true;
+  try {
+    await invoke("backup_import_run", { path: $("bi-path").value.trim(), password: $("bi-password").value || null, accounts, leaveOutTrash: $("bi-trash").checked });
+  } catch (err) { $("bi-go").disabled = false; $("bi-read").disabled = false; showError("Importing from the backup", err); return; }
+  followJob("bi", async (j) => {
+    $("bi-read").disabled = false;
+    if (!j.failed && !/\bstopped\b|canceled/i.test(j.result || "")) {
+      // (finished: Import stays off until another backup is chosen)
+      backupImport.finished = true;
+      $("bi-go").disabled = true;
+      await refresh(true); await loadAccounts(true); renderSidebar();
+    } else {
+      $("bi-go").disabled = false;
+    }
+  });
+});
 
 // ------------------------------------------------------------------ Export to Classic Eudora
 
@@ -9467,6 +11671,32 @@ $("p-spell-language").addEventListener("change", (e) => {
     .catch((err) => showError("Saving the spelling language", err));
 });
 // Settings ▸ Writing ▸ Subjects: Let me edit the subjects of messages (this computer only)
+// Before sending (Pandora's checks): `send-checks` {attachment, spam}, both on at first
+async function loadWritingHelp() {
+  let c = { words: true, emoji: true, blank_lines: true };
+  try { c = { ...c, ...(JSON.parse((await invoke("setting", { key: "writing-help" })) || "{}") || {}) }; } catch { /* (the defaults) */ }
+  $("p-help-words").checked = c.words !== false;
+  $("p-help-emoji").checked = c.emoji !== false;
+  $("p-blank-lines").checked = c.blank_lines !== false;
+}
+for (const id of ["p-help-words", "p-help-emoji", "p-blank-lines"]) {
+  $(id).addEventListener("change", () => {
+    const value = JSON.stringify({ words: $("p-help-words").checked, emoji: $("p-help-emoji").checked, blank_lines: $("p-blank-lines").checked });
+    invoke("set_setting", { key: "writing-help", value }).catch((err) => showError("Saving word completion", err));
+  });
+}
+async function loadSendChecks() {
+  let c = { attachment: true, spam: true };
+  try { c = { ...c, ...(JSON.parse((await invoke("setting", { key: "send-checks" })) || "{}") || {}) }; } catch { /* (the defaults) */ }
+  $("p-check-attachment").checked = c.attachment !== false;
+  $("p-check-spam").checked = c.spam !== false;
+}
+for (const id of ["p-check-attachment", "p-check-spam"]) {
+  $(id).addEventListener("change", () => {
+    const value = JSON.stringify({ attachment: $("p-check-attachment").checked, spam: $("p-check-spam").checked });
+    invoke("set_setting", { key: "send-checks", value }).catch((err) => showError("Saving the checks before sending", err));
+  });
+}
 $("p-edit-subjects").addEventListener("change", (e) => {
   invoke("set_setting", { key: "edit-subjects", value: e.target.checked ? "on" : "off" })
     .then(() => document.body.classList.toggle("edit-subjects", e.target.checked))
@@ -9594,6 +11824,19 @@ async function runAttachmentFiles(kind) {
     if (kind !== "stop") status(kind === "out" ? "Moving attachments out of older mail: Settings ▸ Data Files and Tools ▸ Activity show how far it is." : "Putting attachments back: Settings ▸ Data Files and Tools ▸ Activity show how far it is.");
   } catch (err) { showError("Attachments as files", err); }
 }
+// the folder in the system's file manager: the part of the setting before its first variable,
+// inside the library
+$("p-files-open").addEventListener("click", async () => {
+  const root = state.libraryPath || "";
+  if (!root) return;
+  const sep = root.includes("\\") ? "\\" : "/";
+  const fixed = ($("p-files-folder").value || "Attachments").split(/[\\/]/).filter(Boolean);
+  const at = fixed.findIndex((p) => p.includes("%"));
+  const parts = at < 0 ? fixed : fixed.slice(0, at);
+  const dir = [root.replace(/[\\/]+$/, ""), ...parts].join(sep);
+  try { await invoke("open_folder", { path: dir }); }
+  catch { status(tx("There's no attachments folder yet: it's made when the first attachment is kept as a file.")); }
+});
 $("p-files-out").addEventListener("click", async () => {
   const sure = await askYesNo(
     "Move attachments out of older mail?",
@@ -10557,9 +12800,11 @@ async function changeStatus(name) {
     const before = shown.filter((r) => r.flags & UNREAD);
     const n = await invoke("set_status", { ids, status: name });
     const bits = { unread: UNREAD, replied: REPLIED, forwarded: FORWARDED, redirected: REDIRECTED };
+    const off = { "not replied": REPLIED, "not forwarded": FORWARDED, "not redirected": REDIRECTED, "clear all": REPLIED | FORWARDED | REDIRECTED }[name];
     if (name === "unread") adjustUnread(shown.filter((r) => !before.includes(r)), +1);
     else if (name === "read") adjustUnread(before, -1);
-    patchRows(ids, (r) => { r.flags = name === "unread" ? r.flags | UNREAD : (r.flags & ~UNREAD) | (bits[name] || 0); });
+    // (a "Not …" takes its mark off and leaves read / unread as it was)
+    patchRows(ids, (r) => { r.flags = off ? r.flags & ~off : name === "unread" ? r.flags | UNREAD : (r.flags & ~UNREAD) | (bits[name] || 0); });
     status(`${number.format(n)} ${n === 1 ? "message" : "messages"} marked ${name}.`);
   } catch (err) { showError("Changing the status", err); }
 }
@@ -10580,6 +12825,21 @@ async function changePriority(level, shift = null) {
 
 /** Shown messages are marked read after a moment on screen (as Outlook's reading pane does). */
 function markReadSoon(id) {
+  // a message window (inside Eleonora or of its own) has no list: it marks its message read
+  // itself and tells the main window, whose list row loses its unread mark
+  if (READER) {
+    if (!current?.unread) return;
+    setTimeout(async () => {
+      if (state.messageId !== id || !current?.unread) return;
+      try {
+        await invoke("set_status", { ids: [id], status: "read" });
+        current.unread = false;
+        if (READER_FRAME) window.parent.messageRead?.(id);
+        else window.__TAURI__.event.emit("message-read", { id }).catch(() => {});
+      } catch { /* tried again next time it's shown */ }
+    }, 1200);
+    return;
+  }
   // (with the reading pane off nothing is on screen: selecting doesn't read it)
   if (document.body.classList.contains("no-preview")) return;
   const row = [...(state.list?.rows.values() || [])].find((r) => r.id === id);
@@ -10593,6 +12853,14 @@ function markReadSoon(id) {
     } catch { /* tried again next time it's shown */ }
   }, 1200);
 }
+/** A message window marked its message read: its row here shows it, and the counts follow. */
+window.messageRead = (id) => {
+  const row = [...(state.list?.rows.values() || [])].find((r) => r.id === id);
+  if (!row || !(row.flags & UNREAD)) return;
+  adjustUnread([row], -1);
+  patchRows([id], (r) => { r.flags &= ~UNREAD; });
+};
+if (!READER) window.__TAURI__.event.listen("message-read", (e) => window.messageRead(e.payload?.id)).catch?.(() => {});
 
 async function openLabelPicker() {
   const ids = await selectedIds();
@@ -10642,7 +12910,7 @@ function labelWords() {
   if (k === "thunderbird") return { verb: "Tag", none: "Remove All Tags", edit: "Manage Tags…" };
   if (k === "gmail") return { verb: "Label as", none: "Remove all labels", edit: "Manage labels" };
   if (k === "yahoo") return { verb: "Label", none: "Remove all labels", edit: "Manage labels" };
-  if (k === "eudora-classic") return { verb: "Label", none: "None", edit: "Edit Labels…" };
+  if (classicLook(k)) return { verb: "Label", none: "None", edit: "Edit Labels…" };
   return { verb: "Label", none: "No labels", edit: "Edit Labels…" };
 }
 
@@ -11594,6 +13862,12 @@ function showCard(r) {
   const c = r.card;
   const box = $("ab-card");
   box.replaceChildren(el("h3", "", r.shown || "(no name)"));
+  if (c.photo) {
+    const img = el("img", "ab-photo");
+    img.src = c.photo;
+    img.alt = tx("Photo of {name}", { name: r.shown || "" });
+    box.prepend(img);
+  }
   const what = [c.title, c.department, c.company].filter(Boolean).join(", ");
   if (what) box.append(el("div", "ab-what", what));
   const field = (kind, content) => {
@@ -11699,6 +13973,40 @@ async function editCard(r, person = null) {
   head.append(title);
   if (r) head.append(el("div", "ce-sub", `Editing · ${r.account_address || "address book"}`));
   form.append(head);
+  // the photo (Pandora's contact photos): chosen from a file, made small (160 pixels at most)
+  const photoBox = el("div", "ce-photo");
+  const photoImg = el("img", "ab-photo");
+  photoImg.alt = tx("Photo");
+  const photoPick = el("button", "", tx("Choose a Photo…"));
+  const photoRemove = el("button", "", tx("Remove the Photo"));
+  const photoFile = el("input");
+  photoFile.type = "file";
+  photoFile.accept = "image/*";
+  photoFile.hidden = true;
+  for (const b of [photoPick, photoRemove]) b.type = "button";
+  const photoShow = () => { photoImg.hidden = !c.photo; photoImg.src = c.photo || ""; photoRemove.hidden = !c.photo; };
+  photoPick.addEventListener("click", () => photoFile.click());
+  photoRemove.addEventListener("click", () => { c.photo = ""; photoShow(); });
+  photoFile.addEventListener("change", () => {
+    const f = photoFile.files?.[0];
+    if (!f) return;
+    const url = URL.createObjectURL(f);
+    const img = new Image();
+    img.onload = () => {
+      const scale = Math.min(1, 160 / Math.max(img.width, img.height));
+      const canvas = document.createElement("canvas");
+      canvas.width = Math.round(img.width * scale);
+      canvas.height = Math.round(img.height * scale);
+      canvas.getContext("2d").drawImage(img, 0, 0, canvas.width, canvas.height);
+      c.photo = canvas.toDataURL("image/jpeg", 0.85);
+      URL.revokeObjectURL(url);
+      photoShow();
+    };
+    img.src = url;
+  });
+  photoShow();
+  photoBox.append(photoImg, photoPick, photoRemove, photoFile);
+  form.append(photoBox);
 
   // a field: label above, the control full width
   const field = (label, control, wide = false) => {
@@ -12357,11 +14665,122 @@ $("list-subs").addEventListener("click", openSubscriptions);
 
 const ACTIONS = {
   "send-later": () => activeComposer()?.contentWindow.composeAction?.("send-later"),
+  // (the Pandora look's Edit ▸ Format…: for the message being written inside this window)
+  "insert-line": () => activeComposer()?.contentWindow.composeAction?.("insert-line"),
+  "insert-signature": () => activeComposer()?.contentWindow.composeAction?.("insert-signature"),
+  "insert-date": () => activeComposer()?.contentWindow.composeAction?.("insert-date"),
+  "case-upper": () => activeComposer()?.contentWindow.composeAction?.("case-upper"),
+  "case-lower": () => activeComposer()?.contentWindow.composeAction?.("case-lower"),
+  "case-word": () => activeComposer()?.contentWindow.composeAction?.("case-word"),
+  "case-invert": () => activeComposer()?.contentWindow.composeAction?.("case-invert"),
+  "decode-qp": () => activeComposer()?.contentWindow.composeAction?.("decode-qp"),
+  "decode-base64": () => activeComposer()?.contentWindow.composeAction?.("decode-base64"),
+  "emoticon-smile": () => activeComposer()?.contentWindow.composeAction?.("emoticon-smile"),
+  "emoticon-wink": () => activeComposer()?.contentWindow.composeAction?.("emoticon-wink"),
+  "emoticon-frown": () => activeComposer()?.contentWindow.composeAction?.("emoticon-frown"),
+  "emoticon-grin": () => activeComposer()?.contentWindow.composeAction?.("emoticon-grin"),
+  "emoticon-tongue": () => activeComposer()?.contentWindow.composeAction?.("emoticon-tongue"),
+  "emoticon-surprised": () => activeComposer()?.contentWindow.composeAction?.("emoticon-surprised"),
+  "emoticon-neutral": () => activeComposer()?.contentWindow.composeAction?.("emoticon-neutral"),
+  "emoticon-cry": () => activeComposer()?.contentWindow.composeAction?.("emoticon-cry"),
+  "emoji-angry": () => activeComposer()?.contentWindow.composeAction?.("emoji-angry"),
+  "emoji-blush": () => activeComposer()?.contentWindow.composeAction?.("emoji-blush"),
+  "emoji-confused": () => activeComposer()?.contentWindow.composeAction?.("emoji-confused"),
+  "emoji-cry": () => activeComposer()?.contentWindow.composeAction?.("emoji-cry"),
+  "emoji-expressionless": () => activeComposer()?.contentWindow.composeAction?.("emoji-expressionless"),
+  "emoji-flushed": () => activeComposer()?.contentWindow.composeAction?.("emoji-flushed"),
+  "emoji-frowning": () => activeComposer()?.contentWindow.composeAction?.("emoji-frowning"),
+  "emoji-grimacing": () => activeComposer()?.contentWindow.composeAction?.("emoji-grimacing"),
+  "emoji-grin": () => activeComposer()?.contentWindow.composeAction?.("emoji-grin"),
+  "emoji-heart_eyes": () => activeComposer()?.contentWindow.composeAction?.("emoji-heart_eyes"),
+  "emoji-innocent": () => activeComposer()?.contentWindow.composeAction?.("emoji-innocent"),
+  "emoji-joy": () => activeComposer()?.contentWindow.composeAction?.("emoji-joy"),
+  "emoji-kiss": () => activeComposer()?.contentWindow.composeAction?.("emoji-kiss"),
+  "emoji-laughing": () => activeComposer()?.contentWindow.composeAction?.("emoji-laughing"),
+  "emoji-neutral": () => activeComposer()?.contentWindow.composeAction?.("emoji-neutral"),
+  "emoji-open_mouth": () => activeComposer()?.contentWindow.composeAction?.("emoji-open_mouth"),
+  "emoji-pensive": () => activeComposer()?.contentWindow.composeAction?.("emoji-pensive"),
+  "emoji-rage": () => activeComposer()?.contentWindow.composeAction?.("emoji-rage"),
+  "emoji-relieved": () => activeComposer()?.contentWindow.composeAction?.("emoji-relieved"),
+  "emoji-sleeping": () => activeComposer()?.contentWindow.composeAction?.("emoji-sleeping"),
+  "emoji-sleepy": () => activeComposer()?.contentWindow.composeAction?.("emoji-sleepy"),
+  "emoji-smile": () => activeComposer()?.contentWindow.composeAction?.("emoji-smile"),
+  "emoji-sunglasses": () => activeComposer()?.contentWindow.composeAction?.("emoji-sunglasses"),
+  "emoji-wink": () => activeComposer()?.contentWindow.composeAction?.("emoji-wink"),
+  "emoji-thumbsup": () => activeComposer()?.contentWindow.composeAction?.("emoji-thumbsup"),
+  "emoji-heart": () => activeComposer()?.contentWindow.composeAction?.("emoji-heart"),
+  // (Find ▸ Previous: in the message being written, else the message shown)
+  "find-previous": () => { const w = activeComposer(); if (w) w.contentWindow.composeAction?.("find-previous"); else messageFind.again(-1); },
+  "format-plain": () => activeComposer()?.contentWindow.composeAction?.("format-plain"),
+  "format-html": () => activeComposer()?.contentWindow.composeAction?.("format-html"),
+  "format-switch": () => activeComposer()?.contentWindow.composeAction?.("format-switch"),
+  "format-bold": () => activeComposer()?.contentWindow.composeAction?.("format-bold"),
+  "format-italic": () => activeComposer()?.contentWindow.composeAction?.("format-italic"),
+  "format-underline": () => activeComposer()?.contentWindow.composeAction?.("format-underline"),
+  "format-strike": () => activeComposer()?.contentWindow.composeAction?.("format-strike"),
+  "format-subscript": () => activeComposer()?.contentWindow.composeAction?.("format-subscript"),
+  "format-superscript": () => activeComposer()?.contentWindow.composeAction?.("format-superscript"),
+  "format-clear": () => activeComposer()?.contentWindow.composeAction?.("format-clear"),
+  "list-bulleted": () => activeComposer()?.contentWindow.composeAction?.("list-bulleted"),
+  "list-numbered": () => activeComposer()?.contentWindow.composeAction?.("list-numbered"),
+  "align-left": () => activeComposer()?.contentWindow.composeAction?.("align-left"),
+  "align-center": () => activeComposer()?.contentWindow.composeAction?.("align-center"),
+  "align-right": () => activeComposer()?.contentWindow.composeAction?.("align-right"),
+  "align-justify": () => activeComposer()?.contentWindow.composeAction?.("align-justify"),
+  "indent-more": () => activeComposer()?.contentWindow.composeAction?.("indent-more"),
+  "indent-less": () => activeComposer()?.contentWindow.composeAction?.("indent-less"),
+  "quote-text": () => activeComposer()?.contentWindow.composeAction?.("quote-text"),
+  "unquote-text": () => activeComposer()?.contentWindow.composeAction?.("unquote-text"),
+  "insert-link": () => activeComposer()?.contentWindow.composeAction?.("insert-link"),
+  "text-color-none": () => activeComposer()?.contentWindow.composeAction?.("text-color-none"),
+  "text-color-black": () => activeComposer()?.contentWindow.composeAction?.("text-color-black"),
+  "text-color-maroon": () => activeComposer()?.contentWindow.composeAction?.("text-color-maroon"),
+  "text-color-plum": () => activeComposer()?.contentWindow.composeAction?.("text-color-plum"),
+  "text-color-green": () => activeComposer()?.contentWindow.composeAction?.("text-color-green"),
+  "text-color-olive": () => activeComposer()?.contentWindow.composeAction?.("text-color-olive"),
+  "text-color-purple": () => activeComposer()?.contentWindow.composeAction?.("text-color-purple"),
+  "text-color-teal": () => activeComposer()?.contentWindow.composeAction?.("text-color-teal"),
+  "text-color-gray": () => activeComposer()?.contentWindow.composeAction?.("text-color-gray"),
+  "text-color-silver": () => activeComposer()?.contentWindow.composeAction?.("text-color-silver"),
+  "text-color-red": () => activeComposer()?.contentWindow.composeAction?.("text-color-red"),
+  "text-color-lime": () => activeComposer()?.contentWindow.composeAction?.("text-color-lime"),
+  "text-color-yellow": () => activeComposer()?.contentWindow.composeAction?.("text-color-yellow"),
+  "text-color-blue": () => activeComposer()?.contentWindow.composeAction?.("text-color-blue"),
+  "text-color-fuchsia": () => activeComposer()?.contentWindow.composeAction?.("text-color-fuchsia"),
+  "text-color-aqua": () => activeComposer()?.contentWindow.composeAction?.("text-color-aqua"),
+  "text-color-white": () => activeComposer()?.contentWindow.composeAction?.("text-color-white"),
+  "text-color-moccasin": () => activeComposer()?.contentWindow.composeAction?.("text-color-moccasin"),
+  "text-color-lemonchiffon": () => activeComposer()?.contentWindow.composeAction?.("text-color-lemonchiffon"),
+  "text-color-lavender": () => activeComposer()?.contentWindow.composeAction?.("text-color-lavender"),
+  "text-color-navy": () => activeComposer()?.contentWindow.composeAction?.("text-color-navy"),
+  "text-color-skyblue": () => activeComposer()?.contentWindow.composeAction?.("text-color-skyblue"),
+  "text-color-turquoise": () => activeComposer()?.contentWindow.composeAction?.("text-color-turquoise"),
+  "text-color-khaki": () => activeComposer()?.contentWindow.composeAction?.("text-color-khaki"),
+  "text-color-gold": () => activeComposer()?.contentWindow.composeAction?.("text-color-gold"),
+  "text-color-firebrick": () => activeComposer()?.contentWindow.composeAction?.("text-color-firebrick"),
+  "text-color-brown": () => activeComposer()?.contentWindow.composeAction?.("text-color-brown"),
+  "text-color-orange": () => activeComposer()?.contentWindow.composeAction?.("text-color-orange"),
+  "text-color-tomato": () => activeComposer()?.contentWindow.composeAction?.("text-color-tomato"),
   "status-unread": () => changeStatus("unread"),
   "status-read": () => changeStatus("read"),
   "status-replied": () => changeStatus("replied"),
   "status-forwarded": () => changeStatus("forwarded"),
   "status-redirected": () => changeStatus("redirected"),
+  // (Pandora's; only its look's menus and rules offer them)
+  "status-not-replied": () => changeStatus("not replied"),
+  "status-not-forwarded": () => changeStatus("not forwarded"),
+  "status-not-redirected": () => changeStatus("not redirected"),
+  "status-clear": () => changeStatus("clear all"),
+  // (Pandora's View ▸ Workspace: Classic = messages in windows of their own, Tabbed = window tabs)
+  "workspace-classic": () => setWindowTabs(false),
+  "workspace-tabbed": () => setWindowTabs(true),
+  // (Pandora's View ▸ Style: Tablet = roomier rows and larger buttons)
+  "style-desktop": () => { window.setTabletStyle?.(false); status(tx("Desktop style.")); },
+  "style-tablet": () => { window.setTabletStyle?.(true); status(tx("Tablet style: roomier rows and larger buttons.")); },
+  "mailbox-sent": () => openRole("sent"),
+  // (Pandora's Message ▸ Security: the message being written signed / encrypted, S/MIME)
+  "security-sign": () => activeComposer()?.contentWindow.composeAction?.("security-sign"),
+  "security-encrypt": () => activeComposer()?.contentWindow.composeAction?.("security-encrypt"),
   "priority-1": () => changePriority(1),
   "priority-2": () => changePriority(2),
   "priority-3": () => changePriority(3),
@@ -12379,6 +14798,15 @@ const ACTIONS = {
   "find-again": () => findText(true),
   "check-spelling": checkSpellingAction,
   print: printMessage,
+  "print-preview": printPreview,
+  // (Pandora's Settings menu: arrange the toolbar; the panes back to their first sizes)
+  "toolbar-arrange": () => arrangeToolbar(true),
+  "reset-panes": () => {
+    Object.assign(sizes, { folders: 260, list: 0.42, listBeside: 0.4 });
+    store.set("sizes", sizes);
+    applySizes();
+    status(tx("The panes are back to their usual sizes."));
+  },
   "read-aloud": readAloud,
   "stop-reading": () => { stopSpeaking(); status("Stopped reading."); },
   signatures: settingsAt("signatures", openSignatures),
@@ -12388,10 +14816,16 @@ const ACTIONS = {
   "mailbox-trash": () => openRole("trash"),
   previous: () => stepMessage(-1),
   next: () => stepMessage(1),
+  // (Pandora's Previous / Next Unread: the nearest unread message in the open list)
+  "previous-unread": () => stepUnread(-1),
+  "next-unread": () => stepUnread(1),
+  // (File ▸ Exit's own way: messages being written are asked about first)
+  exit: () => askToQuit(),
   "show-headers": toggleHeaders,
   "open-file": openFile,
   import: () => openImport(),
   "import-classic": () => openClassicSettings(),
+  "import-backup": () => openBackupImport(),
   optimize: openOptimize,
   "forget-sign-ins": forgetSignIns,
   "work-offline": toggleOffline,
@@ -12411,9 +14845,22 @@ const ACTIONS = {
   "remove-account": () => openMailboxDo("remove"),
   "transfer-new": () => newMailbox(true),
   delete: deleteSelected,
+  shred: shredSelected,
+  "edit-message": () => editMessage(),
+  "mail-on-server": () => mailOnServer(),
+  "make-address-book-entry": () => makeAddressBookEntries(),
+  stationery: () => openStationery(),
+  remind: () => remindAbout(),
+  reminders: () => showReminders(),
+  "find-attachments": () => findAttachments(),
   "to-trash": deleteSelected,
   filters: settingsAt("rules", () => openFilters()),
   "make-filter": makeFilter,
+  "high-priority-sender": toggleHighPrioritySender,
+  "high-priority-domain": () => {
+    const domain = rowMenu.querySelector('[data-act="high-priority-domain"]')?.dataset.domain;
+    if (domain) setHighPriority(`@${domain}`, !state.highPriority.has(`@${domain}`));
+  },
   "filter-messages": filterMessages,
   "sort-selected": sortSelected,
   "sort-why": sortWhy,
@@ -12468,9 +14915,30 @@ const ACTIONS = {
   preview: togglePreview,
   about: () => openAbout(),
   "check-updates": () => checkUpdates(true),
+  "manual-pdf": () => openManualPdf(),
 };
 
-for (const b of document.querySelectorAll(".actions [data-act]")) b.addEventListener("click", () => ACTIONS[b.dataset.act]?.());
+/** Help ▸ The Manual as a PDF…:
+ *  the copy on the website, made with each release (scripts/manual_pdf.py), opened in the browser,
+ *  which offers to save it. */
+const MANUAL_PDF_URL = "https://software.planet.net/eleonora-manual/Eleonora-Manual.pdf";
+async function openManualPdf() {
+  try {
+    await invoke("open_link", { url: MANUAL_PDF_URL });
+    status(tx("The manual as a PDF opens in your browser, from software.planet.net; save it there to read it offline."));
+  } catch (err) { showError(tx("The Manual as a PDF"), err); }
+}
+
+// a toolbar button about the message goes to the message window open over the list (Classic
+// Eudora opens messages that way), not to the list behind it: the click takes the keyboard from
+// that window, so it's found by being on top
+const ABOUT_THE_MESSAGE = new Set(["reply", "reply-all", "forward", "redirect", "send-again", "print"]);
+for (const b of document.querySelectorAll(".actions [data-act]")) b.addEventListener("click", () => {
+  const act = b.dataset.act;
+  const reading = ABOUT_THE_MESSAGE.has(act) ? topReader() : null;
+  if (reading?.contentWindow?.readerAction) { reading.contentWindow.readerAction(act, swapQuoting, blankAgain); swapQuoting = blankAgain = false; return; }
+  ACTIONS[act]?.();
+});
 
 // ------------------------------------------------------------------ the spam filter
 
@@ -13096,6 +15564,23 @@ $("list").addEventListener("contextmenu", (e) => {
   e.preventDefault();
   if (!isSelected(Number(row.dataset.index))) select(Number(row.dataset.index), false);
   fillPluginMenu();
+  const vipButton = rowMenu.querySelector('[data-act="high-priority-sender"]');
+  if (vipButton) {
+    const from = String(state.list?.rows.get(Number(row.dataset.index))?.from || "");
+    const vip = highPriorityOf((from.match(/<([^>]+)>/)?.[1] || from).trim());
+    vipButton.textContent = vip ? "Remove Sender from High Priority" : "Mark Sender as High Priority";
+  }
+  // the sender's whole company (never a shared provider such as Gmail, where it would be everyone)
+  const domainButton = rowMenu.querySelector('[data-act="high-priority-domain"]');
+  if (domainButton) {
+    const from = String(state.list?.rows.get(Number(row.dataset.index))?.from || "");
+    const domain = ((from.match(/<([^>]+)>/)?.[1] || from).trim().toLowerCase().split("@")[1] || "").trim();
+    domainButton.hidden = !domain || SHARED_DOMAINS.has(domain);
+    domainButton.dataset.domain = domain;
+    if (domain) domainButton.textContent = state.highPriority.has(`@${domain}`)
+      ? tx("Remove Everyone at {domain} from High Priority Senders", { domain })
+      : tx("Mark Everyone at {domain} as High Priority", { domain });
+  }
   rowMenu.hidden = false;
   const { innerWidth, innerHeight } = window;
   rowMenu.style.left = `${Math.min(e.clientX, innerWidth - rowMenu.offsetWidth - 8)}px`;
@@ -13130,7 +15615,7 @@ document.addEventListener("click", (e) => { if (!rowMenu.contains(e.target)) row
 }
 
 $("list").addEventListener("keydown", (e) => {
-  if (e.key === "Delete") { e.preventDefault(); deleteSelected(); }
+  if (e.key === "Delete" && e.shiftKey) { e.preventDefault(); shredSelected(); } else if (e.key === "Delete") { e.preventDefault(); deleteSelected(); }
   if (e.key === "Insert") { e.preventDefault(); flagAsTodo(); } // (Outlook's key for a flag)
 });
 
@@ -13152,6 +15637,10 @@ document.addEventListener("keydown", (e) => {
   e.preventDefault();
   runMenu(ctrlOneCommand());
 });
+// Every other shortcut on the menu bar taken by the page too, for the same reason (menukeys.js).
+// A message open inside the main window hands its keys to the main page, which sends them on to
+// it (runMenu: activeReader).
+window.watchMenuKeys?.((id) => (READER_FRAME ? window.parent.runMenu?.(id) : runMenu(id)));
 function runMenu(payload) {
   const e = { payload };
   // the same command twice within half a second is one click
@@ -13169,10 +15658,23 @@ function runMenu(payload) {
   // Ctrl+1 (In, All Mail, Mail, Go to Inbox: each look's) with messages open over the list
   // brings back the list and preview as they were; again, it opens its mailbox
   if (["mailbox-in", "all-mail", "go-mail"].includes(e.payload) && !state.uiMode.ctrl1_opens_always && showMailbox()) return;
-  const reading = activeReader();
+  const reading = activeReader() || (ABOUT_THE_MESSAGE.has(e.payload) ? topReader() : null);
   if (reading) { reading.contentWindow.readerAction?.(e.payload); return; }
   if (e.payload === "close") return; // (Close never closes the main window)
   if (labelCommand(e.payload)) return;
+  // View ▸ Columns / Sort by / Group by (every look): "col:<key>", "sort:<key>", "group:<key>"
+  const pick = /^(col|sort|group|online|text|charset):(.+)$/.exec(e.payload);
+  if (pick) { listMenuPick(pick[1], pick[2]); return; }
+  if (e.payload === "col-reset") { store.set(`columns:${state.skin}`, null); headerCache.clear(); applySkin(); sendListMenus(); return; }
+  // the Pandora look's mailbox tree in the Mailbox and Transfer menus: "mbx-open:12,40" opens
+  // that mailbox, "mbx-move:12,40" moves the messages chosen there
+  const mbx = /^mbx-(open|move):([\d,]+)$/.exec(e.payload);
+  if (mbx) {
+    const ids = mbx[2].split(",").map(Number);
+    if (mbx[1] === "move") moveSelected(ids.length === 1 ? ids[0] : ids);
+    else openFolders(ids);
+    return;
+  }
   ACTIONS[e.payload]?.();
 }
 
@@ -13237,6 +15739,7 @@ The library you had opens as it was.`);
       document.body.classList.add("reader-window");
       await loadPictureSettings();
       await loadLabels();
+      await loadHighPriority();
       try { state.uiMode = await invoke("ui_mode_get"); } catch { /* defaults */ } // (read only: the menu bar is the main window's)
       toolbarForLook();
       // the look changed in the main window: this window's toolbar follows
@@ -13267,11 +15770,13 @@ The library you had opens as it was.`);
     }
     if (!fromCache) status("Reading the folders…");
     state.folders = await invoke("folders");
+    startFoldersRead = true;
     mark("folders");
     // the window and the mail first; exact counts once that's on screen
     await loadAccounts(true);
     try { state.sharedActive = JSON.parse((await invoke("setting", { key: "shared-active" })) || "[]"); } catch { state.sharedActive = []; }
     loadSharedNoAccess();
+    loadCheckManual().then(() => { if (state.checkManual.length) renderSidebar(); });
     // the list of shared mailboxes the user can open: looked at again daily, two minutes after
     // start when it's due, then hourly to see whether it's due
     setTimeout(sharedDailyCheck, 120_000);
@@ -13279,6 +15784,7 @@ The library you had opens as it was.`);
     mark("accounts");
     await loadPictureSettings();
     await loadLabels();
+    loadHighPriority().then(() => { if (current) renderFromTools(current); });
     await loadRecentPrefs();
     recentTotal();
     // its window moves with the clock: recounted every 5 minutes, and redrawn when it's open
@@ -13297,18 +15803,15 @@ The library you had opens as it was.`);
       if (store.get("lastView", "all") === "all") store.set("lastView", "filtered");
     }
     const last = store.get("lastView", "filtered");
-    // open the account and folders above the last folder shown, so it's in view
-    if (last.startsWith("#")) {
-      const parts = last.split("/");
-      for (let i = 1; i < parts.length; i++) state.open.add(parts.slice(0, i).join("/"));
-      state.open.add("#accounts");
-      renderSidebar();
-    }
-    const key = state.views.has(last) ? last : "filtered";
+    revealView(last);
+    // (the mailbox open when Eleonora closed)
+    const key = state.views.has(last) ? last : startFallback();
     // shown from the cache: brought up to date in place (rows redrawn as they come, the selection
     // kept); else opened
     if (fromCache && state.list?.key === key) await catchUpList(state.list);
     else await openView(key);
+    // (still the one to reopen, should Eleonora close before it's found)
+    if (key !== last) store.set("lastView", last);
     mark("list");
     // the sidebar's contacts (the address books come in with the download, hourly)
     loadCardCounts();
@@ -13324,7 +15827,7 @@ The library you had opens as it was.`);
     if (!state.accounts.accounts.length) showWelcome();
     else checkSignIns();
     // the exact totals in the background, quietly
-    loadAccounts().then(renderSidebar).catch((err) => console.warn("counting", err)).finally(() => recountLazily(false));
+    loadAccounts().then(renderSidebar).catch((err) => console.warn("counting", err)).finally(() => { reopenLast(last, key); recountLazily(false); });
     setInterval(refresh, REFRESH_EVERY);
     setInterval(syncShownFlags, 3000);
     setInterval(async () => { if (await pullChoices()) applyChoices(); }, 60_000);
@@ -13390,7 +15893,7 @@ function toolbarBar() {
 /** The order a look starts with: Eleonora's in classic Eudora's (Delete first, then Check Mail,
  *  then the writing buttons), Classic Eudora's 7.1's own, the others as they're laid out. */
 function factoryToolbar() {
-  if (skin().classic) return CLASSIC_TOOLBAR.map((b) => (b === "|" ? "|" : b[0]));
+  if (skin().classic) return classicToolbarSet().map((b) => (b === "|" ? "|" : b[0]));
   applyToolbarOrder.html ??= [...document.querySelectorAll("#toolbar .actions:not(.classic-actions) [data-act]")].map((b) => b.dataset.act);
   if (state.skin === "eudora") {
     return ["delete", "|", "check", "|", "new", "reply", "reply-all", "forward", "send-again", "|", "transfer", "label-menu", "flag-todo", "mark-spam", "|", "address-book", "go-calendar"];
@@ -13517,11 +16020,21 @@ function fitToolbar() {
   const bar = $("toolbar");
   if (!bar) return;
   document.body.classList.remove("toolbar-tight");
-  if (bar.scrollWidth > bar.clientWidth + 1) document.body.classList.add("toolbar-tight");
+  // (the command buttons scroll inside their own row: too wide = that row overflows)
+  const over = (e) => e && e.offsetParent !== null && e.scrollWidth > e.clientWidth + 1;
+  if (over(bar) || [...bar.querySelectorAll(":scope > .actions")].some(over)) document.body.classList.add("toolbar-tight");
 }
 {
   new ResizeObserver(() => requestAnimationFrame(fitToolbar)).observe($("toolbar"));
   window.addEventListener("load", fitToolbar);
+  // the mouse wheel scrolls a command row that doesn't fit sideways
+  for (const row of document.querySelectorAll("#toolbar > .actions")) {
+    row.addEventListener("wheel", (e) => {
+      if (row.scrollWidth <= row.clientWidth + 1 || Math.abs(e.deltaX) > Math.abs(e.deltaY)) return;
+      row.scrollLeft += e.deltaY;
+      e.preventDefault();
+    }, { passive: false });
+  }
 }
 
 // Closing the main window asks first. Message windows close at once; File ▸ Exit (Ctrl+Q) quits
@@ -13621,15 +16134,7 @@ if (!READER) {
     if (answer === "close") await mainWindow.destroy();
   });
   // File ▸ Exit (Ctrl+Q): every window goes, so every message being written is asked about first
-  let quitting = false;
-  events.listen("quit-asked", async () => {
-    if (quitting) return;
-    quitting = true;
-    const drafts = await draftsAllowClosing(true);
-    quitting = false;
-    if (drafts === false) return;
-    invoke("quit_now").catch(() => {});
-  });
+  events.listen("quit-asked", () => askToQuit());
 }
 
 // files dropped on the main window outside a message being written: ignored (without this the
@@ -13772,7 +16277,7 @@ function followLibraryMove() {
     $("lm-line").textContent = `${j.result}
 
 Starting Eleonora again…`;
-    setTimeout(() => invoke("restart_eudora").catch((err) => showError("Starting Eleonora again", err)), 2500);
+    setTimeout(() => invoke("restart_eleonora").catch((err) => showError("Starting Eleonora again", err)), 2500);
   });
 }
 $("p-libdir-move").addEventListener("click", () => openLibraryMove());
@@ -14005,7 +16510,7 @@ $("p-gmail-idle").addEventListener("change", async (e) => {
 /** The sound each look plays: Eleonora's own in the Eleonora looks; the system's new-mail sound where
  *  the program it copies plays the system's (Outlook, Thunderbird); sounds of Eleonora's own making
  *  for the web-mail looks (scripts/make_sounds.py). */
-const LOOK_SOUNDS = { "mac-mail": "system", "eudora-classic": "eudora", eudora: "eudora", thunderbird: "system", "lookout-classic": "system", "lookout-new": "system", gmail: "chime", yahoo: "marimba" };
+const LOOK_SOUNDS = { "mac-mail": "system", "eudora-classic": "eudora", pandora: "system", eudora: "eudora", thunderbird: "system", "lookout-classic": "system", "lookout-new": "system", gmail: "chime", yahoo: "marimba" };
 const soundPlayer = { audio: null, url: null, last: 0 };
 
 async function playNewMailSound(force = false) {

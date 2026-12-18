@@ -1,23 +1,23 @@
 # An example client for Eleonora's local API (docs/API.md), in Windows PowerShell 5.1 or 7.
 #
 #   . .\eleonora-api.ps1                     # load the functions
-#   $r = Request-EudoraAccess -Name "My Report" -Publisher "Me" -Reason "Counts my unread mail" `
+#   $r = Request-EleonoraAccess -Name "My Report" -Publisher "Me" -Reason "Counts my unread mail" `
 #          -Permissions @("mail.headers.read")        # Eleonora asks you in its window
-#   $token = Receive-EudoraToken $r                    # waits until you answer
+#   $token = Receive-EleonoraToken $r                  # waits until you answer
 #   Invoke-Eleonora -Token $token v1.folders.list
 #   Invoke-Eleonora -Token $token v1.mail.list @{ folder = 12; limit = 20 }
 #
 # Keep the token somewhere only you can read (it's what lets this program in); Preferences >
 # Programs and plugins in Eleonora shows what it may do, everything it did, and revokes it.
 
-function Get-EudoraPipeName {
+function Get-EleonoraPipeName {
     $user = ($env:USERNAME.ToLower() -replace '[^a-z0-9]', '-')
     "eleonora-$user"
 }
 
 function Invoke-Eleonora {
     param([string]$Token, [Parameter(Mandatory)][string]$Method, [hashtable]$Params = @{})
-    $pipe = New-Object System.IO.Pipes.NamedPipeClientStream(".", (Get-EudoraPipeName), [System.IO.Pipes.PipeDirection]::InOut)
+    $pipe = New-Object System.IO.Pipes.NamedPipeClientStream(".", (Get-EleonoraPipeName), [System.IO.Pipes.PipeDirection]::InOut)
     $pipe.Connect(5000)
     try {
         $writer = New-Object System.IO.StreamWriter($pipe, (New-Object System.Text.UTF8Encoding($false)))
@@ -34,7 +34,7 @@ function Invoke-Eleonora {
     }
 }
 
-function Request-EudoraAccess {
+function Request-EleonoraAccess {
     param([Parameter(Mandatory)][string]$Name, [Parameter(Mandatory)][string]$Publisher, [Parameter(Mandatory)][string]$Reason, [Parameter(Mandatory)][string[]]$Permissions)
     $bytes = New-Object byte[] 32
     [System.Security.Cryptography.RandomNumberGenerator]::Create().GetBytes($bytes)
@@ -44,7 +44,7 @@ function Request-EudoraAccess {
     [pscustomobject]@{ Request = $r.request; Secret = $secret }
 }
 
-function Receive-EudoraToken {
+function Receive-EleonoraToken {
     param([Parameter(Mandatory)]$Asked, [int]$WaitSeconds = 300)
     $until = (Get-Date).AddSeconds($WaitSeconds)
     while ((Get-Date) -lt $until) {

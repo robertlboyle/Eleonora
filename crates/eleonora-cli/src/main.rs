@@ -39,12 +39,36 @@ enum Command {
         /// Whose mail it is (an address). Default: a classic Eudora folder's own address.
         #[arg(long)]
         account: Option<String>,
+        /// Into this account already in the library (its number in `eleonora-cli accounts`), its
+        /// mailboxes matched by their plain names ("In" = In or Inbox, "Business.fol" = Business).
+        #[arg(long, value_name = "N", conflicts_with_all = ["account", "merge", "separate"])]
+        into_account: Option<i64>,
         /// That address already has an account: add this archive to it.
         #[arg(long, conflicts_with = "separate")]
         merge: bool,
         /// That address already has an account: keep this archive as an account of its own.
         #[arg(long)]
         separate: bool,
+        /// Only this mailbox of what's found, by its path as found ("Inbox/Clients" in a .pst,
+        /// "Business.fol/Clients" in a classic Eudora folder); repeat for more. Default: all.
+        #[arg(long = "only", value_name = "MAILBOX")]
+        only: Vec<String>,
+        /// Only look: say what's there (kinds of mail, mailboxes, messages), how many the library
+        /// already has, how many are there twice, and how many are new; nothing is imported.
+        #[arg(long)]
+        look: bool,
+        /// Leave out messages the library already has (not even another place for them).
+        #[arg(long)]
+        only_new: bool,
+        /// Classic Eudora: ignore the .toc to bring in the "missing" messages, those a mailbox
+        /// file still holds but its .toc no longer lists (moved or deleted in classic Eudora),
+        /// into "Recovered from classic Eudora/<mailbox>", leaving out those the library already
+        /// has. Without it every .toc is followed.
+        #[arg(long, alias = "recover-unlisted")]
+        ignore_toc: bool,
+        /// With --look: as JSON.
+        #[arg(long)]
+        json: bool,
     },
     /// Every account (mailboxes, old archives) with its type and message count.
     Accounts,
@@ -64,6 +88,14 @@ enum Command {
     },
     /// Removes a folder whose every message is also in another folder (nothing is lost).
     RemoveCopies { folder: String },
+    /// Takes a folder of this computer's own and everything inside it out of the library (to undo
+    /// an import): a message found only there is removed, one also elsewhere only loses its place
+    /// there. Without --yes it only says what would go. FOLDER: its path or its number.
+    RemoveFolder {
+        folder: String,
+        #[arg(long)]
+        yes: bool,
+    },
     /// The whole library as one file, to set up another computer (then the next download
     /// catches up only what's new); made while Eleonora runs.
     SeedCreate { out: PathBuf },
@@ -220,7 +252,7 @@ enum Command {
     /// Changes messages' status, priority or labels (Message ▸ Change Status / Priority /
     /// Label). In Microsoft 365 mailboxes the change goes to the server (the download does it).
     Mark {
-        /// Message numbers (as `eudora list` / `search` show them).
+        /// Message numbers (as `eleonora-cli list` / `search` show them).
         #[arg(required = true)]
         ids: Vec<i64>,
         /// unread, read, replied, forwarded or redirected.
@@ -273,6 +305,22 @@ enum Command {
     },
     /// File ▸ Work Offline: on, off, or (nothing) says which.
     Offline { state: Option<String> },
+    /// A mailbox's right-click ▸ Check Now: the running download checks these folders (each by
+    /// its number from `folders`, or its path) and the accounts given with --account at once,
+    /// whatever their interval, those checked only when asked included.
+    CheckNow {
+        folders: Vec<String>,
+        /// An account or shared mailbox to check whole (its address); may be repeated.
+        #[arg(long)]
+        account: Vec<String>,
+    },
+    /// Never / Manual: the accounts and shared mailboxes checked only when asked (Check Now).
+    /// With ADDRESS and on or off, changes that one (off brings back the interval it had).
+    CheckManual {
+        address: Option<String>,
+        #[arg(value_name = "on|off")]
+        state: Option<String>,
+    },
     /// Settings ▸ Accounts ▸ Changes on the server: which accounts keep their mail, calendar
     /// (with To Do), or contacts on this computer only. With ADDRESS and --mail / --calendar /
     /// --contacts local (kept here only) or server (Eleonora's changes go to the server), changes
@@ -285,6 +333,32 @@ enum Command {
         calendar: Option<String>,
         #[arg(long, value_name = "local|server")]
         contacts: Option<String>,
+        #[arg(long)]
+        json: bool,
+    },
+    /// S/MIME certificates (Settings ▸ Privacy and security ▸ Certificates): list them, import
+    /// yours from a .pfx / .p12 or PEM file (its password from the variable named by
+    /// --password-env), add someone's from a .cer / .crt / PEM file, or remove one.
+    Smime {
+        #[command(subcommand)]
+        action: Option<SmimeAction>,
+        #[arg(long)]
+        json: bool,
+    },
+    /// Settings ▸ Accounts ▸ Aliases: other addresses that reach an account (they count as your
+    /// own, rules test them as «Alias», search finds them with alias:, and each can be a From
+    /// address, sent through its account). Lists every account's aliases, or ADDRESS's; --add
+    /// (ALIAS, or "ALIAS=Name" for the name its mail is sent with), --remove, and --clear change
+    /// that account's list.
+    Aliases {
+        address: Option<String>,
+        #[arg(long, value_name = "ALIAS[=Name]")]
+        add: Vec<String>,
+        #[arg(long, value_name = "ALIAS")]
+        remove: Vec<String>,
+        /// Takes all of the account's aliases away (before any --add).
+        #[arg(long)]
+        clear: bool,
         #[arg(long)]
         json: bool,
     },
@@ -390,6 +464,10 @@ enum Command {
     OldAttachments {
         /// Folders to look in too (searched with everything inside them).
         folders: Vec<PathBuf>,
+        /// Writes the full paths of the attached files still missing, one a line, to this file
+        /// (to copy them from the computer classic Eudora ran on), after looking.
+        #[arg(long, value_name = "FILE")]
+        missing_list: Option<PathBuf>,
     },
     /// Backs up the whole library (mail, accounts, rules, settings) into one file or parts.
     /// The download must not be running (Eleonora's window pauses its own).
@@ -412,6 +490,26 @@ enum Command {
         /// Split into parts of this size: 4GB, 700MB…
         #[arg(long)]
         part_size: Option<String>,
+    },
+    /// Imports mail from an Eleonora backup into this library (not a restore: nothing is replaced,
+    /// no settings, rules, or passwords come over): each account chosen, messages already here
+    /// left out. Without --accounts / --all it only lists the backup's accounts.
+    ImportBackup {
+        /// The backup (any of its parts).
+        backup: PathBuf,
+        #[arg(long)]
+        password_env: Option<String>,
+        /// The backup's accounts to import, by the numbers the list shows (e.g. 3,7).
+        #[arg(long, value_delimiter = ',')]
+        accounts: Vec<i64>,
+        /// Every account whose mail is only in that library (imported files, classic Eudora, POP3).
+        #[arg(long)]
+        all: bool,
+        /// Also bring in Trash, Junk, and Spam folders.
+        #[arg(long)]
+        keep_trash: bool,
+        #[arg(long)]
+        json: bool,
     },
     /// Restores a backup into a new, empty library folder (--library; else the usual place, or
     /// beside it when it holds a library already), which becomes the library Eleonora opens.
@@ -553,7 +651,9 @@ enum DavCommand {
 
 #[derive(Subcommand)]
 enum RulesCommand {
-    /// Reads classic Eudora's Filters.pce (its transfers go to folders of the account given).
+    /// Reads classic Eudora's Filters.pce or Pandora's Filters.xml (its transfers go to folders of
+    /// the account given).
+    #[command(alias = "import-pandora")]
     ImportClassic {
         file: PathBuf,
         /// The account the classic mailboxes were imported into (its address).
@@ -917,6 +1017,28 @@ fn print_rows(rows: &[eleonora_core::MessageRow]) {
     }
 }
 
+#[derive(clap::Subcommand, Debug)]
+enum SmimeAction {
+    /// Lists your certificates and the ones kept from other people's signed mail.
+    List,
+    /// Imports your certificate and its private key (a .pfx / .p12 file, or PEM files joined).
+    Import {
+        file: PathBuf,
+        /// The environment variable holding the file's password (never typed on the command line).
+        #[arg(long, value_name = "VAR")]
+        password_env: Option<String>,
+    },
+    /// Adds a certificate someone gave you, for encrypting to them.
+    Add { file: PathBuf },
+    /// Removes a certificate kept for someone, or yours with --own (its private key leaves this
+    /// computer's credential store).
+    Remove {
+        address: String,
+        #[arg(long)]
+        own: bool,
+    },
+}
+
 fn main() -> Result<()> {
     let cli = Cli::parse();
     // the folder under its old names ("Eudora", "Eudora 27") moved first, once
@@ -1084,13 +1206,16 @@ fn run(cli: &Cli, console: &Console) -> Result<()> {
             match command {
                 RulesCommand::ImportClassic { file, account, add } => {
                     let bytes = std::fs::read(file).with_context(|| format!("reading {}", file.display()))?;
-                    let text = eleonora_core::parse::decode_8bit(&bytes);
                     let mut rules = if *add { library.rules()? } else { Vec::new() };
-                    let classic = eleonora_core::rules::import_classic(&text, account)?;
-                    let n = classic.len();
-                    rules.extend(classic);
+                    // classic Eudora's Filters.pce, or Pandora's Filters.xml
+                    let read = eleonora_core::rules_pandora::import_filters(&bytes, Some(account), &Default::default())?;
+                    let n = read.rules.len();
+                    let same = eleonora_core::rules::add_new_rules(&mut rules, read.rules);
                     library.set_rules(&rules)?;
-                    println!("Read {n} classic rules ({} in all now).", rules.len());
+                    println!("Read {n} rules, {} already there left out ({} in all now).", same, rules.len());
+                    for note in &read.notes {
+                        println!("  {note}");
+                    }
                 }
                 RulesCommand::Export { out } => {
                     let rules = library.rules()?;
@@ -1110,13 +1235,10 @@ fn run(cli: &Cli, console: &Console) -> Result<()> {
                             .map(|(_, w)| *w)
                             .collect::<Vec<_>>()
                             .join("+");
-                        let tests: Vec<String> = r
-                            .tests
-                            .iter()
-                            .map(|t| format!("{}{} {:?} \"{}\"", if t.unless { "unless " } else { "" }, t.field, t.verb, t.value))
-                            .collect();
-                        let actions: Vec<String> = r.actions.iter().map(|a| serde_json::to_string(a).unwrap_or_default()).collect();
-                        println!("{:>3}. {} [{}] {}: {} -> {}", i + 1, r.name, when, if r.all { "all" } else { "any" }, tests.join(" / "), actions.join(", "));
+                        let tests = eleonora_core::rules_expr::to_text(r);
+                        let said = |list: &[eleonora_core::rules::Action]| list.iter().map(|a| serde_json::to_string(a).unwrap_or_default()).collect::<Vec<_>>().join(", ");
+                        let otherwise = if r.otherwise.is_empty() { String::new() } else { format!(" ; otherwise -> {}", said(&r.otherwise)) };
+                        println!("{:>3}. {} [{}] {} -> {}{otherwise}", i + 1, r.name, when, if tests.is_empty() { "(no tests)".to_string() } else { tests }, said(&r.actions));
                     }
                 }
                 RulesCommand::Run { folder, dry_run } => {
@@ -1145,16 +1267,62 @@ fn run(cli: &Cli, console: &Console) -> Result<()> {
                 }
             }
         }
+        Command::RemoveFolder { folder, yes } => {
+            let library = Library::open(&library_path(&cli)?, Access::Write, console)?;
+            let id = match folder.parse::<i64>() {
+                Ok(n) => n,
+                Err(_) => library.find_folder(folder)?.with_context(|| format!("there's no folder {folder}"))?,
+            };
+            let (messages, places, folders) = library.remove_folder_tree(id, !*yes)?;
+            library.close(console)?;
+            console.done();
+            println!(
+                "{} {} messages found only there, {} places, {} folders.{}",
+                if *yes { "Removed" } else { "Would remove" },
+                thousands(messages),
+                thousands(places),
+                thousands(folders),
+                if *yes { "" } else { " Nothing changed: add --yes to remove them." }
+            );
+        }
         Command::RemoveCopies { folder } => {
             let library = Library::open(&library_path(&cli)?, Access::Read, console)?;
             let id = library.find_folder(folder)?.with_context(|| format!("there's no folder {folder}"))?;
             let n = library.remove_folder_of_copies(id)?;
             println!("Removed {folder} ({} messages, all still in their other folders).", thousands(n));
         }
-        Command::Import { paths, into, restart, account, merge, separate } => {
+        Command::Import { paths, into, restart, account, merge, separate, only, look: true, json, .. } => {
+            let _ = (into, restart, account, merge, separate, only);
+            let library = Library::open(&library_path(&cli)?, Access::Read, console)?;
+            let s = library.import_survey(paths, console)?;
+            console.done();
+            if *json {
+                println!("{}", serde_json::to_string_pretty(&s)?);
+                return Ok(());
+            }
+            println!("Found {} messages in {} mailboxes ({:.1} MB), looked through in {:.0} s:", s.messages, s.mailboxes, s.bytes as f64 / 1e6, s.elapsed_secs);
+            for k in &s.kinds {
+                println!("  {}: {} files, {} mailboxes, {} messages", k.kind, k.files, k.mailboxes, k.messages);
+            }
+            if let Some(owner) = &s.classic_owner {
+                println!("  a classic Eudora folder: {owner}'s mail");
+            }
+            println!("Already in the library: {}", s.already);
+            println!("There more than once: {}", s.repeated);
+            println!("New: {} (of them {} without a Message-ID: those the same as a stored message, byte for byte, are recognized while importing)", s.new, s.without_id);
+            if !s.skipped.is_empty() {
+                println!("Left out, not mail: {}", s.skipped.len());
+                for (file, why) in s.skipped.iter().take(20) {
+                    println!("  {file}: {why}");
+                }
+            }
+            println!("To bring in only what's new: eleonora-cli import <the same paths> --only-new");
+        }
+        Command::Import { paths, into, restart, account, merge, separate, only, only_new, into_account, ignore_toc, .. } => {
             let mut library = Library::open(&library_path(&cli)?, Access::Write, console)?;
             let merge_account = if *merge { Some(true) } else if *separate { Some(false) } else { None };
-            let options = ImportOptions { destination: into.clone(), restart: *restart, account: account.clone(), merge_account, ..Default::default() };
+            let only = (!only.is_empty()).then(|| only.clone());
+            let options = ImportOptions { destination: into.clone(), restart: *restart, account: account.clone(), merge_account, only, only_new: *only_new, into_account: *into_account, classic_unlisted: *ignore_toc, ..Default::default() };
             let report = match eleonora_core::import(&mut library, paths, &options, console) {
                 Err(e @ eleonora_core::Error::AccountExists { .. }) => {
                     console.done();
@@ -1181,6 +1349,15 @@ fn run(cli: &Cli, console: &Console) -> Result<()> {
                 rate,
                 if report.resumed_after > 0 { format!(" (resumed after {})", thousands(report.resumed_after)) } else { String::new() }
             );
+            if c.unlisted > 0 {
+                println!("  no longer in a .toc, brought in: {} ({} new in \"{}\", {} already here)", thousands(c.unlisted), thousands(c.unlisted.saturating_sub(c.recovered_already)), eleonora_core::import::RECOVERED_FOLDER, thousands(c.recovered_already));
+            }
+            if c.left_in_classic > 0 {
+                println!("  left out, moved or deleted in classic Eudora: {}", thousands(c.left_in_classic));
+            }
+            if c.already_here > 0 {
+                println!("  left out, already in the library: {}", thousands(c.already_here));
+            }
             for (kind, p) in &report.problems {
                 println!("  {kind}: {} (e.g. {})", thousands(p.count), cut(&p.example, 100));
             }
@@ -1401,6 +1578,44 @@ fn run(cli: &Cli, console: &Console) -> Result<()> {
                 println!("  {}", p.display());
             }
         }
+        Command::ImportBackup { backup, password_env, accounts, all, keep_trash, json } => {
+            let password = password_env.as_deref().map(|v| std::env::var(v).with_context(|| format!("the environment variable {v} isn't set"))).transpose()?;
+            if accounts.is_empty() && !*all {
+                let library = Library::open(&library_path(&cli)?, Access::Read, console)?;
+                let look = eleonora_core::backup_import::look(&library, backup, password.as_deref(), console)?;
+                console.done();
+                if *json {
+                    println!("{}", serde_json::to_string_pretty(&look)?);
+                    return Ok(());
+                }
+                println!("Backup made {} by {}{}.", eleonora_core::locale::date_time(look.created), look.app, if look.same_library { " (a backup of this library)" } else { "" });
+                for a in &look.accounts {
+                    let name = if a.address.is_empty() { a.kind_name.clone() } else { a.address.clone() };
+                    let into = if a.joins.is_empty() { "a new account here".to_string() } else { format!("into {}", a.joins) };
+                    println!("  {:>4}  {name} ({}): {} messages in {} folders, {into}{}", a.id, a.kind_name, thousands(a.messages), thousands(a.folders), if a.suggested { " [--all]" } else { "" });
+                }
+                println!("Import with --accounts N,N (or --all for those marked [--all]).");
+                return Ok(());
+            }
+            let mut library = Library::open(&library_path(&cli)?, Access::Write, console)?;
+            let chosen = if *all {
+                eleonora_core::backup_import::look(&library, backup, password.as_deref(), console)?.accounts.into_iter().filter(|a| a.suggested).map(|a| a.id).collect()
+            } else {
+                accounts.clone()
+            };
+            let options = eleonora_core::backup_import::BackupImportOptions { accounts: chosen, leave_out_trash: !*keep_trash, only_new: true };
+            let r = eleonora_core::backup_import::import_backup(&mut library, backup, password.as_deref(), &options, console)?;
+            library.close(console)?;
+            console.done();
+            if *json {
+                println!("{}", serde_json::to_string_pretty(&r)?);
+                return Ok(());
+            }
+            for (name, a) in &r.accounts {
+                println!("  {name}: {} read, {} new", thousands(a.counts.seen), thousands(a.counts.imported));
+            }
+            println!("Imported from the backup: {} new, {} already in the library and left out.", thousands(r.imported), thousands(r.already_here));
+        }
         Command::Restore { backup, password_env, replace } => {
             let (header, parts) = eleonora_core::backup::describe(backup)?;
             println!(
@@ -1523,9 +1738,13 @@ fn run(cli: &Cli, console: &Console) -> Result<()> {
                 println!("Not kept current{}.", if m.folder.is_empty() { String::new() } else { format!(" (last folder: {})", m.folder) });
             }
         }
-        Command::OldAttachments { folders } => {
+        Command::OldAttachments { folders, missing_list } => {
             let library = Library::open(&library_path(&cli)?, Access::Write, console)?;
             let r = library.find_old_attachments(folders, console)?;
+            let listed = match missing_list {
+                Some(file) => Some((file.clone(), library.write_missing_old_attachments(file)?)),
+                None => None,
+            };
             library.close(console)?;
             console.done();
             println!(
@@ -1537,6 +1756,9 @@ fn run(cli: &Cli, console: &Console) -> Result<()> {
                 thousands(r.missing),
                 thousands(r.ambiguous)
             );
+            if let Some((file, n)) = listed {
+                println!("The full paths of {} missing files written to {}.", thousands(n), file.display());
+            }
         }
         Command::Views => {
             let library = Library::open(&library_path(&cli)?, Access::Read, console)?;
@@ -1580,7 +1802,7 @@ fn run(cli: &Cli, console: &Console) -> Result<()> {
         Command::Mark { ids, status, priority, label, unlabel, no_labels } => {
             let library = Library::open(&library_path(&cli)?, Access::Read, console)?;
             if let Some(s) = status {
-                let status = eleonora_core::marks::Status::parse(s).with_context(|| format!("there's no status \"{s}\" (unread, read, replied, forwarded, redirected)"))?;
+                let status = eleonora_core::marks::Status::parse(s).with_context(|| format!("there's no status \"{s}\" (unread, read, replied, forwarded, redirected, not-replied, not-forwarded, not-redirected)"))?;
                 println!("Status {s}: {} changed.", library.set_status(ids, status)?);
             }
             if let Some(p) = priority {
@@ -1821,6 +2043,52 @@ fn run(cli: &Cli, console: &Console) -> Result<()> {
             }
             println!("{}", if eleonora_core::graph_sync::is_offline(&root) { "Working offline." } else { "Online." });
         }
+        Command::CheckNow { folders, account } => {
+            let root = library_path(&cli)?;
+            let ids = {
+                let library = Library::open(&root, Access::Read, console)?;
+                let mut ids = Vec::new();
+                for f in folders {
+                    let id = match f.parse::<i64>() {
+                        Ok(id) => id,
+                        Err(_) => library.find_folder(f)?.ok_or_else(|| anyhow::anyhow!("No folder \"{f}\" (eleonora-cli folders lists them)"))?,
+                    };
+                    ids.push(id);
+                }
+                ids
+            };
+            if ids.is_empty() && account.is_empty() {
+                anyhow::bail!("Name the folders to check (or --account ADDRESS for a whole account).");
+            }
+            eleonora_core::graph_sync::request_check_folders(&root, &ids, account)?;
+            let running = eleonora_core::graph_sync::read_status(&root).is_some_and(|s| eleonora_core::library::now() - s.updated < 90);
+            let what = match (ids.len(), account.len()) {
+                (f, 0) => format!("{f} {}", if f == 1 { "folder" } else { "folders" }),
+                (0, a) => format!("{a} {}", if a == 1 { "account" } else { "accounts" }),
+                (f, a) => format!("{f} {} and {a} {}", if f == 1 { "folder" } else { "folders" }, if a == 1 { "account" } else { "accounts" }),
+            };
+            println!(
+                "{}",
+                if running { format!("Asked the running download to check {what} now (its progress, in numbers, shows in the window's status bar and in the download's log).") } else { format!("Check Now for {what} waits for the download to start; it checks them as soon as it runs.") }
+            );
+        }
+        Command::CheckManual { address, state } => {
+            let library = Library::open(&library_path(&cli)?, if state.is_some() { Access::Write } else { Access::Read }, console)?;
+            if let (Some(address), Some(state)) = (address, state) {
+                let manual = match state.as_str() {
+                    "on" => true,
+                    "off" => false,
+                    other => anyhow::bail!("on or off, not \"{other}\""),
+                };
+                eleonora_core::graph_sync::set_check_manual(&library, address, manual)?;
+            }
+            let manual = eleonora_core::graph_sync::manual_accounts(&library);
+            match address {
+                Some(a) => println!("{a}: {}", if eleonora_core::graph_sync::check_manual(&library, a) { "checked only when asked (Never / Manual)".to_string() } else { format!("checked every {} minutes", eleonora_core::graph_sync::check_minutes(&library, a)) }),
+                None if manual.is_empty() => println!("Every account is checked automatically."),
+                None => manual.iter().for_each(|a| println!("{a}: checked only when asked (Never / Manual)")),
+            }
+        }
         Command::IncomingTest { address, no_save, json } => {
             let config = {
                 let library = Library::open(&library_path(&cli)?, Access::Read, console)?;
@@ -1924,6 +2192,75 @@ fn run(cli: &Cli, console: &Console) -> Result<()> {
                         .map(|s| format!("{s}: {}", if r.local.of(eleonora_core::local_only::Service::parse(s).unwrap_or(eleonora_core::local_only::Service::Mail)) { "local only" } else { "to the server" }))
                         .collect();
                     println!("{} ({}): {}", r.address, r.kind, said.join(", "));
+                }
+            }
+        }
+        Command::Smime { action, json } => {
+            let library = Library::open(&library_path(&cli)?, Access::Read, console)?;
+            match action.as_ref().unwrap_or(&SmimeAction::List) {
+                SmimeAction::List => {
+                    let (own, others) = library.smime_certificates()?;
+                    if *json {
+                        println!("{}", serde_json::to_string_pretty(&serde_json::json!({ "own": own, "others": others }))?);
+                    } else {
+                        let day = |t: i64| chrono::DateTime::from_timestamp(t, 0).map(|d| d.format("%Y-%m-%d").to_string()).unwrap_or_default();
+                        println!("Yours:{}", if own.is_empty() { " none" } else { "" });
+                        for c in &own {
+                            println!("  {}  {} (from {}), until {}{}", c.address, c.info.name, c.info.issuer, day(c.info.not_after), if c.key_here { "" } else { "  (its private key isn't on this computer)" });
+                        }
+                        println!("Kept from others' signed mail:{}", if others.is_empty() { " none" } else { "" });
+                        for (a, c) in &others {
+                            println!("  {a}  {} (from {}), until {}", c.name, c.issuer, day(c.not_after));
+                        }
+                    }
+                }
+                SmimeAction::Import { file, password_env } => {
+                    let bytes = std::fs::read(file).with_context(|| file.display().to_string())?;
+                    let password = match password_env {
+                        Some(var) => std::env::var(var).with_context(|| format!("the variable {var} isn't set"))?,
+                        None => String::new(),
+                    };
+                    let info = library.smime_import(&bytes, &password)?;
+                    println!("Imported your certificate for {} ({}, from {}).", info.addresses.join(", "), info.name, info.issuer);
+                }
+                SmimeAction::Add { file } => {
+                    let bytes = std::fs::read(file).with_context(|| file.display().to_string())?;
+                    let info = library.smime_add_certificate(&bytes)?;
+                    println!("Kept the certificate for {} ({}).", info.addresses.join(", "), info.name);
+                }
+                SmimeAction::Remove { address, own } => {
+                    let gone = library.smime_remove(address, *own)?;
+                    println!("{}", if gone { format!("Removed the certificate for {address}.") } else { format!("There was no certificate kept for {address}.") });
+                }
+            }
+        }
+        Command::Aliases { address, add, remove, clear, json } => {
+            let library = Library::open(&library_path(&cli)?, Access::Read, console)?;
+            if !add.is_empty() || !remove.is_empty() || *clear {
+                let Some(address) = address else { anyhow::bail!("name the account's address to change its aliases") };
+                let mut list = if *clear { Vec::new() } else { library.aliases(address)? };
+                list.retain(|a| !remove.iter().any(|r| r.trim().eq_ignore_ascii_case(&a.address)));
+                for one in add {
+                    let (alias, name) = one.split_once('=').unwrap_or((one.as_str(), ""));
+                    list.retain(|a| !a.address.eq_ignore_ascii_case(alias.trim()));
+                    list.push(eleonora_core::aliases::Alias { address: alias.trim().to_string(), name: name.trim().to_string() });
+                }
+                library.set_aliases(address, &list)?;
+            }
+            let all: Vec<_> = library.all_aliases()?.into_iter().filter(|a| address.as_deref().is_none_or(|x| a.account.eq_ignore_ascii_case(x))).collect();
+            if *json {
+                println!("{}", serde_json::to_string_pretty(&all)?);
+            } else if all.is_empty() {
+                println!("{}", match address {
+                    Some(a) => format!("{a} has no aliases."),
+                    None => "No account has aliases.".to_string(),
+                });
+            } else {
+                for a in &all {
+                    println!("{} ({}):", a.account, a.kind);
+                    for x in &a.aliases {
+                        println!("  {}{}", x.address, if x.name.is_empty() { String::new() } else { format!(" ({})", x.name) });
+                    }
                 }
             }
         }

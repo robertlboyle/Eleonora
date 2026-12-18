@@ -25,7 +25,7 @@ define_class!(
     // The window the sheet shows over (iOS asks for one: `presentationContextProvider`).
     #[unsafe(super(NSObject))]
     #[thread_kind = MainThreadOnly]
-    #[name = "EudoraSignInAnchor"]
+    #[name = "EleonoraSignInAnchor"]
     struct Anchor;
 
     impl Anchor {

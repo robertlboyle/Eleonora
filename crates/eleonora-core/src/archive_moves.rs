@@ -62,7 +62,7 @@ pub struct Preview {
 /// item's id there, where it's filed now, that folder's path). The moves already waiting are
 /// read once (`NOT IN`): checked per row, each parsing every waiting move's JSON, it ran for
 /// hours with 21,000 waiting and held the download's writer, so no new mail came in
-/// (2026-10-23); now about 15 s on the user's library.
+/// (2026-10-23); now about 15 s on a library of millions.
 fn filed_elsewhere(library: &Library, limit: i64) -> Result<Vec<(i64, i64, String, i64, String)>> {
     let mut stmt = library.conn.prepare(
         "SELECT si.message, si.folder, si.server_id, l.folder, f2.path FROM server_items si

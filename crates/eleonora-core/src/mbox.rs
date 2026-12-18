@@ -279,7 +279,10 @@ fn is_time(token: &str) -> bool {
 
 const MONTHS: [&str; 12] = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"];
 
-/// The envelope line's date (asctime, local time of the writer: read as UTC).
+/// The envelope line's date: asctime in the writer's local time (classic Eudora's "From ???@???"
+/// lines too), read as this computer's local time, its daylight saving included. Classic Eudora
+/// keeps no Date header in the mail it sent, so this is their date: read as UTC it had moved sent
+/// mail hours from classic's and out of order among the replies.
 pub fn envelope_date(line: &[u8]) -> Option<i64> {
     let text = String::from_utf8_lossy(line.strip_prefix(b"From ")?);
     let tokens: Vec<&str> = text.split_whitespace().skip(1).collect();
@@ -291,7 +294,9 @@ pub fn envelope_date(line: &[u8]) -> Option<i64> {
     let mut hms = time.split(':').map(|p| p.parse::<u32>().unwrap_or(0));
     let (h, m, s) = (hms.next()?, hms.next()?, hms.next().unwrap_or(0));
     let date = chrono::NaiveDate::from_ymd_opt(year, month, day)?.and_hms_opt(h, m, s)?;
-    Some(date.and_utc().timestamp())
+    use chrono::TimeZone as _;
+    // (a time skipped by a daylight-saving change: read as UTC, as before)
+    Some(chrono::Local.from_local_datetime(&date).earliest().map(|t| t.timestamp()).unwrap_or_else(|| date.and_utc().timestamp()))
 }
 
 #[cfg(test)]
@@ -332,7 +337,10 @@ From bob@example.com Mon Feb  5 10:00:00 2001\nSubject: two\n\nsecond\n";
         assert_eq!(m.len(), 2);
         // "From what I hear" isn't an envelope line (no time, no year).
         assert_eq!(m[0].0, b"Subject: one\n\nFrom what I hear, fine.\nFrom the top\n>From deeper\n".to_vec());
-        assert_eq!(m[0].1, Some(820_631_134));
+        // (the envelope's time is the writer's local time: read as this computer's)
+        use chrono::TimeZone as _;
+        let local = chrono::Local.from_local_datetime(&chrono::NaiveDate::from_ymd_opt(1996, 1, 3).unwrap().and_hms_opt(1, 5, 34).unwrap()).earliest().unwrap();
+        assert_eq!(m[0].1, Some(local.timestamp()));
         assert_eq!(m[1].0, b"Subject: two\n\nsecond\n".to_vec());
     }
 

@@ -1577,6 +1577,9 @@ fn classic_verb(v: Verb) -> &'static str {
         Verb::RegexIgnoreCase => "regex_icase",
         Verb::Greater => "greater",
         Verb::Less => "less",
+        // (left out before this is reached: classic has no whole-word test)
+        Verb::ContainsWord => "contains",
+        Verb::NotContainsWord => "!contains",
     }
 }
 
@@ -1602,12 +1605,20 @@ pub fn classic_filters(rules: &[Rule], mailbox: &dyn Fn(&Option<String>, &str) -
         let mut why: Option<String> = None;
         if !rule.enabled {
             why = Some("it's switched off in Eleonora (classic Eudora has no off switch: it would run)".into());
+        } else if !rule.groups.is_empty() {
+            why = Some("it groups its tests in parentheses, which classic Eudora's rules can't".into());
+        } else if !rule.otherwise.is_empty() {
+            why = Some("it has actions for when its tests don't match (“otherwise”), which classic Eudora's rules can't".into());
         } else if rule.tests.len() > 2 {
             why = Some(format!("it has {} tests; classic Eudora's rules have two", rule.tests.len()));
         } else if rule.tests.first().is_some_and(|t| t.unless) {
             why = Some("its first test is an “unless” test, which classic Eudora can't start with".into());
         } else if rule.tests.get(1).is_some_and(|t| t.unless) && !rule.all {
             why = Some("it mixes “any of the tests” with an “unless” test".into());
+        } else if rule.tests.iter().any(|t| matches!(t.verb, Verb::ContainsWord | Verb::NotContainsWord)) {
+            why = Some("it tests for a whole word, which classic Eudora's rules can't".into());
+        } else if let Some(t) = rule.tests.iter().find(|t| matches!(t.field.as_str(), "«From or Any Recipient»" | "«Anywhere»") || crate::rule_facts::FIELDS.contains(&t.field.as_str())) {
+            why = Some(format!("it tests {}, which classic Eudora's rules can't", t.field));
         } else if rule.actions.len() > 5 {
             why = Some(format!("it has {} actions; classic Eudora's rules have five", rule.actions.len()));
         }

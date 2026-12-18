@@ -223,7 +223,7 @@ mod tests {
 
     #[test]
     fn a_removed_account_goes_between_checks_too() {
-        // (a beta tester's removed account stayed in All Mail until the next check)
+        // (a removed account had stayed in All Mail until the next check)
         let dir = tempfile::tempdir().unwrap();
         let l = Library::open(&dir.path().join("lib"), Access::Write, &Silent).unwrap();
         let id = l.save_imap_account(&pop("me@example.com"), None, None).unwrap();

@@ -1,4 +1,4 @@
-# The Linux build computer for Eudora (2026-11-06), for x86-64 or ARM64, as PlanetPDF's:
+# The Linux build computer for Eleonora (2026-11-06), for x86-64 or ARM64, as PlanetPDF's:
 #
 #     python3 scripts/build_linux.py --arch arm64     # from the Mac (Colima) or any Docker host
 #     python3 scripts/build_linux.py --arch both

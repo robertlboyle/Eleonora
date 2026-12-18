@@ -69,6 +69,50 @@ pub struct Invitation {
     pub answered: Option<String>,
     /// Added to a calendar here (Add to my calendar, or with an answer).
     pub added: bool,
+    /// The meeting as the invite file describes it, with what's on the calendar then: for an
+    /// invitation not found on a calendar here, so the message still shows when, where, who, and
+    /// the clashes.
+    pub meeting: Option<Meeting>,
+}
+
+/// A meeting read from an invitation email's invite file.
+#[derive(Clone, Debug, Serialize)]
+pub struct Meeting {
+    pub subject: String,
+    pub start: i64,
+    pub end: i64,
+    pub all_day: bool,
+    pub location: String,
+    pub join_url: Option<String>,
+    pub organizer: String,
+    pub attendees: usize,
+    pub repeats: bool,
+    pub conflicts: Vec<Conflict>,
+}
+
+/// A meeting's link anywhere in an invite file: the properties Google and Microsoft keep it in
+/// (X-GOOGLE-CONFERENCE, X-MICROSOFT-SKYPETEAMSMEETINGURL), else the place or the description.
+fn join_link_in(text: &str) -> Option<String> {
+    let lines: Vec<String> = unfold(text).into_iter().map(|l| l.replace("\\n", " ").replace("\\N", " ").replace("\\,", ",").replace("\\;", ";")).collect();
+    let named = |l: &String| {
+        let head = l.split([':', ';']).next().unwrap_or("").to_ascii_uppercase();
+        head == "X-GOOGLE-CONFERENCE" || head.starts_with("X-MICROSOFT-SKYPETEAMSMEETINGURL") || head == "X-MICROSOFT-ONLINEMEETINGEXTERNALLINK"
+    };
+    lines
+        .iter()
+        .filter(|l| named(l))
+        .find_map(|l| l.split_once(':').and_then(|(_, v)| crate::meeting_links::find_join_link(v)))
+        .or_else(|| crate::meeting_links::find_join_link(&lines.join("\n")))
+}
+
+/// "Name <address>", the address alone, or the name alone.
+fn who(name: &str, address: &str) -> String {
+    match (name.trim(), address.trim()) {
+        ("", a) => a.to_string(),
+        (n, "") => n.to_string(),
+        (n, a) if n.eq_ignore_ascii_case(a) => a.to_string(),
+        (n, a) => format!("{n} <{a}>"),
+    }
 }
 
 /// Invitations answered by email here: {message: {answer, added, at}}.
@@ -136,18 +180,96 @@ pub fn calendar_in(raw: &[u8]) -> Option<(String, String, String)> {
 }
 
 /// The calendar parts of an email (text/calendar, in the message itself as Outlook sends a
-/// meeting, or an attached .ics), as text.
+/// meeting, or an attached .ics / .vcs), as text.
 pub fn calendar_texts(raw: &[u8]) -> Vec<String> {
     let Some(message) = mail_parser::MessageParser::default().parse(raw) else { return Vec::new() };
     message
         .parts
         .iter()
         .filter(|part| {
-            part.content_type().is_some_and(|c| c.ctype().eq_ignore_ascii_case("text") && c.subtype().is_some_and(|s| s.eq_ignore_ascii_case("calendar")))
-                || part.attachment_name().is_some_and(|n| n.to_ascii_lowercase().ends_with(".ics"))
+            part.content_type().is_some_and(|c| {
+                let sub = c.subtype().unwrap_or("").to_ascii_lowercase();
+                (c.ctype().eq_ignore_ascii_case("text") && matches!(sub.as_str(), "calendar" | "x-vcalendar" | "vcalendar"))
+                    || (c.ctype().eq_ignore_ascii_case("application") && matches!(sub.as_str(), "ics" | "x-ics"))
+            }) || part.attachment_name().is_some_and(|n| {
+                let n = n.to_ascii_lowercase();
+                n.ends_with(".ics") || n.ends_with(".vcs")
+            })
         })
-        .map(|part| String::from_utf8_lossy(part.contents()).to_string())
+        .filter_map(|part| {
+            let charset = part.content_type().and_then(|c| c.attribute("charset"));
+            // a text part's own bytes (the parser has already made them text, losing a character a fold split)
+            let own: Option<Vec<u8>> = match part.body {
+                mail_parser::PartType::Text(_) | mail_parser::PartType::Html(_) => {
+                    raw.get(part.offset_body as usize..part.offset_end as usize).map(|body| match part.encoding {
+                        mail_parser::Encoding::Base64 => {
+                            use base64::Engine;
+                            let squeezed: Vec<u8> = body.iter().copied().filter(|b| !b.is_ascii_whitespace()).collect();
+                            base64::engine::general_purpose::STANDARD.decode(&squeezed).unwrap_or_else(|_| part.contents().to_vec())
+                        }
+                        mail_parser::Encoding::QuotedPrintable => crate::ics::qp_decode(body),
+                        mail_parser::Encoding::None => body.to_vec(),
+                    })
+                }
+                _ => None,
+            };
+            match own {
+                Some(bytes) => calendar_text(&bytes, charset),
+                None => calendar_text(part.contents(), charset),
+            }
+        })
         .collect()
+}
+
+/// A calendar part's bytes as text: folded lines joined before the bytes become text (a fold
+/// may split a character's bytes), a part labeled 7bit that is really base64 decoded, and text
+/// that isn't UTF-8 read in its own character set (else Windows-1252). None when it's empty.
+pub fn calendar_text(bytes: &[u8], charset: Option<&str>) -> Option<String> {
+    let has_calendar = |b: &[u8]| b.windows(15).any(|w| w.eq_ignore_ascii_case(b"BEGIN:VCALENDAR"));
+    let mut bytes = std::borrow::Cow::Borrowed(bytes);
+    if !has_calendar(&bytes) {
+        use base64::Engine;
+        let squeezed: Vec<u8> = bytes.iter().copied().filter(|b| !b.is_ascii_whitespace()).collect();
+        if let Ok(decoded) = base64::engine::general_purpose::STANDARD.decode(&squeezed) {
+            if has_calendar(&decoded) {
+                bytes = std::borrow::Cow::Owned(decoded);
+            }
+        }
+    }
+    let mut joined = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        let skip = match &bytes[i..] {
+            [b'\r', b'\n', b' ' | b'\t', ..] => 3,
+            [b'\n', b' ' | b'\t', ..] => 2,
+            _ => 0,
+        };
+        if skip > 0 {
+            i += skip;
+        } else {
+            joined.push(bytes[i]);
+            i += 1;
+        }
+    }
+    if joined.iter().all(|b| b.is_ascii_whitespace()) {
+        return None;
+    }
+    Some(match String::from_utf8(joined) {
+        Ok(text) => text,
+        Err(e) => {
+            let bytes = e.into_bytes();
+            if let Some(own) = charset.and_then(|c| encoding_rs::Encoding::for_label(c.as_bytes())).filter(|e| *e != encoding_rs::UTF_8) {
+                return Some(own.decode(&bytes).0.into_owned());
+            }
+            // UTF-8 with a stray byte stays UTF-8; no UTF-8 at all = Windows-1252
+            let lossy = String::from_utf8_lossy(&bytes);
+            if lossy.chars().any(|c| !c.is_ascii() && c != '\u{FFFD}') {
+                lossy.into_owned()
+            } else {
+                encoding_rs::WINDOWS_1252.decode(&bytes).0.into_owned()
+            }
+        }
+    })
 }
 
 impl Library {
@@ -236,17 +358,91 @@ impl Library {
                 |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
             )
             .optional()?;
+        let texts = calendar_texts(&raw);
+        let read = texts.iter().find_map(|t| crate::ics::read(t).events.into_iter().next());
+        let link = texts.iter().find_map(|t| join_link_in(t));
+        // else the same meeting by its title and start (a series' meetings, and invitations
+        // whose id Microsoft rewrote, don't carry the file's UID)
+        let found = match (found, &read) {
+            (Some(f), _) => Some(f),
+            (None, Some(ev)) if !ev.summary.is_empty() && ev.start > 0 => self
+                .conn
+                .query_row(
+                    "SELECT id, calendar, event, series FROM events WHERE subject = ?1 AND start = ?2 AND kind <> 'seriesMaster' ORDER BY id LIMIT 1",
+                    params![ev.summary, ev.start],
+                    |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+                )
+                .optional()?,
+            _ => None,
+        };
         let invite = match found {
             Some((id, calendar, json, series)) => {
                 let e: Event = serde_json::from_str(&json).unwrap_or_default();
                 let mut invite = self.invite_of(id, calendar, &e, series.as_deref())?;
                 invite.message = Some(message);
+                if invite.join_url.is_none() {
+                    invite.join_url = link.clone();
+                }
                 Some(invite)
             }
             None => None,
         };
+        let meeting = match (&invite, read) {
+            (None, Some(ev)) => Some(Meeting {
+                conflicts: self.conflicts_with(ev.start, ev.end, ev.all_day, &ev.summary, None)?,
+                join_url: link.or_else(|| crate::meeting_links::find_join_link(&ev.location)).or_else(|| crate::meeting_links::find_join_link(&ev.description)),
+                organizer: ev.organizer.as_ref().map(|(n, a)| who(n, a)).unwrap_or_default(),
+                attendees: ev.attendees.len(),
+                repeats: ev.repeats.is_some(),
+                subject: ev.summary,
+                start: ev.start,
+                end: ev.end,
+                all_day: ev.all_day,
+                location: ev.location,
+            }),
+            _ => None,
+        };
         let (answered, added) = self.email_answer_of(message)?;
-        Ok(Some(Invitation { method, uid, summary, invite, answered, added }))
+        Ok(Some(Invitation { method, uid, summary, invite, answered, added, meeting }))
+    }
+
+    /// What else is on the calendar during a time (not free, not declined, not canceled, not
+    /// the same meeting twice), for an invitation's clashes.
+    fn conflicts_with(&self, start: i64, end: i64, all_day: bool, subject: &str, skip: Option<i64>) -> Result<Vec<Conflict>> {
+        if all_day || end <= start {
+            return Ok(Vec::new());
+        }
+        Ok(self
+            .events_between(start, end)?
+            .into_iter()
+            .filter(|o| Some(o.id) != skip && !(o.subject == subject && o.start == start && o.end == end) && !o.all_day && !o.cancelled && o.show_as != "free" && o.response != "declined" && o.start < end && o.end > start)
+            .map(|o| Conflict { event: o.id, subject: o.subject, start: o.start, end: o.end, show_as: o.show_as })
+            .collect())
+    }
+
+    /// An invitation email reported as spam from the message itself: no answer of any kind; its
+    /// meeting, when on the calendar, leaves it quietly; the email goes to Spam and its sender
+    /// (and the organizer named in the invite, when that's someone else) is blocked. Returns
+    /// what was done.
+    pub fn invitation_spam(&self, message: i64) -> Result<Vec<String>> {
+        let found = self.invitation(message)?;
+        let mut said = Vec::new();
+        if let Some(inv) = found.as_ref().and_then(|f| f.invite.as_ref()) {
+            self.remove_invite_quietly(inv.event, inv.series)?;
+            said.push(format!("“{}” taken off your calendar (the sender isn't told)", inv.subject));
+        }
+        let folder: Option<i64> = self.conn.query_row("SELECT folder FROM locations WHERE message = ?1 LIMIT 1", params![message], |r| r.get(0)).optional()?;
+        if let Some(folder) = folder {
+            said.extend(self.mark_and_move(&[(message, folder)], true)?.0);
+        }
+        let raw = self.raw_message(message)?;
+        let from = crate::parse::display(&raw, now()).parsed.from.first().map(|a| a.address.to_lowercase()).unwrap_or_default();
+        let organizer = calendar_texts(&raw).iter().find_map(|t| crate::ics::organizer_and_attendees(t).0).unwrap_or_default().to_lowercase();
+        if !organizer.is_empty() && organizer != from && !self.own_addresses()?.iter().any(|a| a.eq_ignore_ascii_case(&organizer)) {
+            self.set_sender_rule(&organizer, "block", None, "invitation reported as spam")?;
+            said.push(format!("{organizer} blocked"));
+        }
+        Ok(said)
     }
 
     /// Adds an invitation email's meeting to a calendar (the one given, else the default one of
@@ -378,21 +574,8 @@ impl Library {
             Some(s) => self.conn.query_row("SELECT id FROM events WHERE calendar = ?1 AND server_id = ?2", params![calendar, s], |r| r.get(0)).optional()?,
             None => None,
         };
-        let conflicts = if e.all_day {
-            Vec::new()
-        } else {
-            self.events_between(e.start, e.end)?
-                .into_iter()
-                .filter(|o| o.id != id && !(o.subject == e.subject && o.start == e.start && o.end == e.end) && !o.all_day && !o.cancelled && o.show_as != "free" && o.response != "declined" && o.start < e.end && o.end > e.start)
-                .map(|o| Conflict { event: o.id, subject: o.subject, start: o.start, end: o.end, show_as: o.show_as })
-                .collect()
-        };
-        let organizer = match (e.organizer.name.as_str(), e.organizer.address.as_str()) {
-            ("", a) => a.to_string(),
-            (n, "") => n.to_string(),
-            (n, a) if n.eq_ignore_ascii_case(a) => a.to_string(),
-            (n, a) => format!("{n} <{a}>"),
-        };
+        let conflicts = self.conflicts_with(e.start, e.end, e.all_day, &e.subject, Some(id))?;
+        let organizer = who(&e.organizer.name, &e.organizer.address);
         Ok(Invite {
             event: id,
             respond_to: master.unwrap_or(id),
@@ -609,4 +792,28 @@ BEGIN:VCALENDAR\r\nMETHOD:REQUEST\r\nBEGIN:VEVENT\r\nUID:040000008200E00074C5B71
         e.response = "notResponded".into();
         assert!(!waiting(&e), "your own meeting");
     }
+
+    #[test]
+    fn calendar_parts_are_found_and_decoded_however_they_are_sent() {
+        use base64::Engine;
+        let ics = "BEGIN:VCALENDAR\r\nBEGIN:VEVENT\r\nUID:a\r\nDTSTART:20240220T190000Z\r\nDESCRIPTION:Dial \u{2022} +1 253\r\nSUMMARY:Pricing\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n";
+        // labeled 7bit but really base64 (LinkedIn)
+        let b64 = base64::engine::general_purpose::STANDARD.encode(ics);
+        let mail = format!("From: a@x.com\r\nSubject: S\r\nMIME-Version: 1.0\r\nContent-Type: multipart/mixed; boundary=b\r\n\r\n--b\r\nContent-Type: text/plain\r\n\r\nHi\r\n--b\r\nContent-Type: text/calendar; name=e.ics\r\nContent-Transfer-Encoding: 7bit\r\n\r\n{b64}\r\n--b--\r\n");
+        assert_eq!(crate::ics::read(&calendar_texts(mail.as_bytes())[0]).events[0].summary, "Pricing");
+        // a .vcs file sent as octet-stream (United, dealers)
+        let mail = format!("From: a@x.com\r\nSubject: S\r\nMIME-Version: 1.0\r\nContent-Type: multipart/mixed; boundary=b\r\n\r\n--b\r\nContent-Type: text/plain\r\n\r\nHi\r\n--b\r\nContent-Type: application/octet-stream; name=flight.vcs\r\nContent-Transfer-Encoding: base64\r\n\r\n{b64}\r\n--b--\r\n");
+        assert_eq!(calendar_texts(mail.as_bytes()).len(), 1);
+        // a fold splitting a character's bytes
+        let folded = ics.replace("\u{2022}", "\u{2022}").into_bytes();
+        let at = folded.windows(3).position(|w| w == "\u{2022}".as_bytes()).unwrap();
+        let mut split = folded[..at + 2].to_vec();
+        split.extend_from_slice(b"\r\n\t");
+        split.extend_from_slice(&folded[at + 2..]);
+        assert!(crate::ics::read(&calendar_text(&split, None).unwrap()).events[0].description.contains("Dial \u{2022} +1"));
+        // no UTF-8 at all: Windows-1252
+        assert!(calendar_text(b"BEGIN:VCALENDAR\r\nSUMMARY:Caf\xe9\r\n", None).unwrap().contains("Caf\u{e9}"));
+        assert_eq!(calendar_text(b"\r\n", None), None);
+    }
+
 }

@@ -43,10 +43,16 @@ pub struct Sent {
 impl Library {
     /// Queues a message to be sent at `send_at` (unix seconds; 0 = with the next Send Queued
     /// Messages). Returns its id in the Out mailbox.
+    /// Send Separately = one queued message per person (`compose::separate`); the first's id.
     pub fn queue_message(&self, draft: &Draft, send_at: i64) -> Result<i64> {
-        let payload = serde_json::json!({ "draft": draft, "send_at": send_at, "queued": now() });
-        self.conn.execute("INSERT INTO pending_ops (created, kind, payload) VALUES (?1, 'outbox', ?2)", params![now(), payload.to_string()])?;
-        Ok(self.conn.last_insert_rowid())
+        // (no transaction of its own: callers may be inside one, the writer's)
+        let mut first = None;
+        for one in crate::compose::separate(draft) {
+            let payload = serde_json::json!({ "draft": one, "send_at": send_at, "queued": now() });
+            self.conn.execute("INSERT INTO pending_ops (created, kind, payload) VALUES (?1, 'outbox', ?2)", params![now(), payload.to_string()])?;
+            first.get_or_insert(self.conn.last_insert_rowid());
+        }
+        Ok(first.unwrap_or_default())
     }
 
     /// The Out mailbox, soonest first.

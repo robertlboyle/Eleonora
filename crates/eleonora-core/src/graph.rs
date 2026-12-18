@@ -8,7 +8,7 @@
 //!
 //! Read-only for now (Mail.Read): nothing here changes the mailbox.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::io::{BufRead, BufReader, Write};
 use std::net::TcpListener;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -887,9 +887,10 @@ impl GraphClient {
     }
 
     /// One calendar's events between two times (Unix seconds), each occurrence of a recurring
-    /// series on its own, times in UTC. The body is left out (read when an event is opened).
+    /// series on its own, times in UTC, the body as plain text (an invitation's passcode, dial-in
+    /// numbers and links stay readable here once it's accepted).
     pub fn calendar_view(&mut self, calendar: &str, from: i64, to: i64) -> Result<Vec<serde_json::Value>> {
-        const SELECT: &str = "id,changeKey,iCalUId,subject,start,end,isAllDay,location,organizer,attendees,responseStatus,showAs,isReminderOn,reminderMinutesBeforeStart,categories,sensitivity,importance,isCancelled,isOnlineMeeting,onlineMeeting,type,seriesMasterId,webLink,bodyPreview,isOrganizer,responseRequested";
+        const SELECT: &str = "id,changeKey,iCalUId,subject,start,end,isAllDay,location,organizer,attendees,responseStatus,showAs,isReminderOn,reminderMinutesBeforeStart,categories,sensitivity,importance,isCancelled,isOnlineMeeting,onlineMeeting,type,seriesMasterId,webLink,bodyPreview,body,isOrganizer,responseRequested";
         // Microsoft answers at most 1,825 days a request: slices of 1,800, an event spanning two
         // slices kept once
         const SLICE: i64 = 1_800 * 86_400;
@@ -901,7 +902,7 @@ impl GraphClient {
             let end = (start + SLICE).min(to);
             let mut url = Some(format!("{}/calendars/{calendar}/calendarView?startDateTime={}&endDateTime={}&$select={SELECT}&$top=500", self.me(), iso(start), iso(end)));
             while let Some(u) = url {
-                let page = self.get_json_with(&u, Some("outlook.timezone=\"UTC\""))?;
+                let page = self.get_json_with(&u, Some("outlook.timezone=\"UTC\", outlook.body-content-type=\"text\""))?;
                 for v in page["value"].as_array().into_iter().flatten() {
                     if seen.insert(v["id"].as_str().unwrap_or("").to_string()) {
                         items.push(v.clone());
@@ -1444,10 +1445,17 @@ impl GraphClient {
 
     /// A GET with a `Prefer` header (calendars: times in UTC, page sizes).
     fn send_get_with(&mut self, url: &str, prefer: Option<&str>) -> Result<ureq::http::Response<ureq::Body>> {
+        self.send_get_opts(url, prefer, true)
+    }
+
+    /// `send_get_with`; `follow` false = a redirect is answered as it is (the archive's 308s:
+    /// followed, the request loses its token and comes back 401).
+    fn send_get_opts(&mut self, url: &str, prefer: Option<&str>, follow: bool) -> Result<ureq::http::Response<ureq::Body>> {
         let mut refreshed = false;
         for attempt in 0..THROTTLE_TRIES {
             self.refresh_if_needed()?;
-            let mut request = self.agent.get(url).header("Authorization", &format!("Bearer {}", self.tokens.access));
+            let request = if follow { self.agent.get(url) } else { self.agent.get(url).config().max_redirects(0).build() };
+            let mut request = request.header("Authorization", &format!("Bearer {}", self.tokens.access));
             if let Some(p) = prefer {
                 request = request.header("Prefer", p);
             }
@@ -1469,6 +1477,16 @@ impl GraphClient {
 
     pub fn get_json(&mut self, url: &str) -> Result<serde_json::Value> {
         self.get_json_with(url, None)
+    }
+
+    /// Whether `alias` is one of the signed-in mailbox's own addresses (its proxy addresses in
+    /// Microsoft 365), so it can send as it. When Microsoft 365 won't say (the sign-in may not
+    /// read the profile), it's let through: Exchange decides when it's sent.
+    pub fn check_proxy_address(&mut self, alias: &str) -> Result<()> {
+        match self.get_json(&format!("{GRAPH}/me?$select=proxyAddresses,mail")) {
+            Ok(me) => proxy_allows(&me, &self.account.clone(), alias),
+            Err(_) => Ok(()),
+        }
     }
 
     fn get_json_with(&mut self, url: &str, prefer: Option<&str>) -> Result<serde_json::Value> {
@@ -1527,6 +1545,15 @@ impl GraphClient {
         Ok(out)
     }
 
+    /// Only the folders at the top of the mailbox (Inbox, Sent Items, …): one request, where
+    /// `folders` asks again for every folder that has folders inside (hundreds of requests in a
+    /// mailbox of 930 folders). Enough when only top-level folders are checked (new mail in the
+    /// Inbox).
+    pub fn top_folders(&mut self) -> Result<Vec<MailFolder>> {
+        let select = "$select=id,displayName,parentFolderId,childFolderCount,totalItemCount,unreadItemCount,isHidden&$top=250&includeHiddenFolders=true";
+        Ok(self.all(&format!("{}/mailFolders?{select}", self.me()))?.into_iter().filter_map(|v| serde_json::from_value(v).ok()).collect())
+    }
+
     /// The newest messages of a folder ("inbox", "sentitems", … or a folder id).
     pub fn newest(&mut self, folder: &str, n: usize) -> Result<Vec<MessageSummary>> {
         let page = self.get_json(&format!(
@@ -1545,11 +1572,36 @@ impl GraphClient {
     }
 
     fn folder_page(&mut self, url: &str, with_size: bool) -> Result<Vec<ArchiveFolder>> {
+        Ok(self.folder_page_here(url, with_size, true)?.unwrap_or_default())
+    }
+
+    /// `folder_page`; with `follow` false, None when the mailbox asked says the folder's content
+    /// lives in another mailbox (a redirect) instead of following it.
+    fn folder_page_here(&mut self, url: &str, with_size: bool, follow: bool) -> Result<Option<Vec<ArchiveFolder>>> {
         let expand = format!("$expand=singleValueExtendedProperties($filter=id%20eq%20'{}')", SIZE_PROPERTY.replace(' ', "%20"));
         let sep = if url.contains('?') { '&' } else { '?' };
         let url = if with_size { format!("{url}{sep}{expand}") } else { url.to_string() };
-        let values = self.all(&url)?;
-        Ok(values
+        let mut values = Vec::new();
+        let mut next = Some(url);
+        while let Some(url) = next {
+            let page = self.patiently(|client| {
+                let mut response = client.send_get_opts(&url, None, follow)?;
+                let status = response.status();
+                if status.is_redirection() {
+                    return Ok(None);
+                }
+                let value: serde_json::Value = response.body_mut().with_config().limit(JSON_LIMIT).read_json().map_err(net)?;
+                if !status.is_success() {
+                    let message = value["error"]["message"].as_str().unwrap_or("").to_string();
+                    return Err(Error::Other(format!("Microsoft Graph {status}: {message}")));
+                }
+                Ok(Some(value))
+            })?;
+            let Some(page) = page else { return Ok(None) };
+            values.extend(page["value"].as_array().into_iter().flatten().cloned());
+            next = page["@odata.nextLink"].as_str().map(str::to_string);
+        }
+        Ok(Some(values
             .into_iter()
             .filter_map(|v| {
                 let size = v["singleValueExtendedProperties"]
@@ -1560,7 +1612,7 @@ impl GraphClient {
                     f
                 })
             })
-            .collect())
+            .collect()))
     }
 
     /// A mailbox's folder tree through the mailbox APIs (the Online Archive too), depth-first,
@@ -1595,7 +1647,7 @@ impl GraphClient {
             };
             self.walk_folders(top, &aux, with_size, &mut seen, &mut out, progress)?;
         }
-        Ok(out)
+        Ok(one_per_path(out))
     }
 
     /// Depth-first through a mailbox's folders from `top`, each child listed from the mailbox it
@@ -1615,9 +1667,18 @@ impl GraphClient {
             // (where it lives: said by Exchange, else the mailbox being walked)
             folder.parent_mailbox_url.get_or_insert_with(|| base.to_string());
             if folder.child_folder_count > 0 {
-                let owner = folder.parent_mailbox_url.clone().unwrap_or_else(|| base.to_string());
-                let url = format!("{owner}/folders/{}/childFolders?includeHiddenFolders=true", folder.id);
-                let mut children = self.folder_page(&url, with_size)?;
+                // Asked from the mailbox being walked first: the mailbox holding the folder itself
+                // may list only the subfolders whose mail it holds too, so whole year folders of an
+                // archive were never downloaded. A mailbox answering
+                // with a redirect sends us to the one holding the folder, as before.
+                let here = format!("{}/folders/{}/childFolders?includeHiddenFolders=true", base.trim_end_matches('/'), folder.id);
+                let mut children = match self.folder_page_here(&here, with_size, false) {
+                    Ok(Some(children)) => children,
+                    _ => {
+                        let owner = folder.parent_mailbox_url.clone().unwrap_or_else(|| base.to_string());
+                        self.folder_page(&format!("{owner}/folders/{}/childFolders?includeHiddenFolders=true", folder.id), with_size)?
+                    }
+                };
                 for c in &mut children {
                     c.depth = folder.depth + 1;
                 }
@@ -1629,6 +1690,31 @@ impl GraphClient {
         Ok(())
     }
 
+}
+
+/// The archive's folders with each path once, in depth-first order. Every mailbox of an
+/// auto-expanding archive lists the whole tree but counts only the folders whose mail it holds
+/// itself (the others say 0 items), and each listing gives a folder an id of its own: the one
+/// listed by the mailbox holding its mail is kept (its count is real, its id works there).
+fn one_per_path(folders: Vec<ArchiveFolder>) -> Vec<ArchiveFolder> {
+    let mut path: Vec<String> = Vec::new();
+    let mut best: HashMap<Vec<String>, ArchiveFolder> = HashMap::new();
+    for f in folders {
+        path.truncate(f.depth);
+        path.push(f.display_name.clone());
+        let keep_old = best.get(&path).is_some_and(|old| {
+            (old.total_item_count, old.size.unwrap_or(0)) >= (f.total_item_count, f.size.unwrap_or(0))
+        });
+        if !keep_old {
+            best.insert(path.clone(), f);
+        }
+    }
+    let mut out: Vec<(Vec<String>, ArchiveFolder)> = best.into_iter().collect();
+    out.sort_by(|a, b| a.0.cmp(&b.0));
+    out.into_iter().map(|(_, f)| f).collect()
+}
+
+impl GraphClient {
     /// The base URL of the mailbox a folder really lives in (auxiliary archives have their own).
     pub fn folder_owner(mailbox_id: &str, folder: &ArchiveFolder) -> String {
         folder.parent_mailbox_url.clone().unwrap_or_else(|| format!("{GRAPH_BETA}/admin/exchange/mailboxes/{mailbox_id}"))
@@ -1970,9 +2056,59 @@ pub fn outlook_preset(color: &str) -> String {
     format!("preset{nearest}")
 }
 
+/// Whether a mailbox's profile (`/me?$select=proxyAddresses`) lists `alias` among its own
+/// addresses ("SMTP:" the main one, "smtp:" the others).
+pub fn proxy_allows(me: &serde_json::Value, account: &str, alias: &str) -> Result<()> {
+    let listed = me["proxyAddresses"].as_array().into_iter().flatten().filter_map(|p| p.as_str()).any(|p| p.split_once(':').is_some_and(|(kind, a)| kind.eq_ignore_ascii_case("smtp") && a.eq_ignore_ascii_case(alias)));
+    // (no list at all: nothing to go by)
+    if listed || me["proxyAddresses"].as_array().is_none_or(|l| l.is_empty()) {
+        return Ok(());
+    }
+    Err(Error::Other(format!(
+        "{alias} isn't one of {account}'s addresses in Microsoft 365, so it can't send as it. Your organization's administrator can add it to the mailbox as an alias (proxy address), or give you Send As on a mailbox of that address (then add that mailbox in Settings ▸ Accounts ▸ Add shared mailbox). Nothing was sent."
+    )))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_archive_folder_listed_by_several_mailboxes_is_kept_once_with_its_real_count() {
+        let f = |id: &str, name: &str, depth: usize, items: u64| ArchiveFolder {
+            id: id.into(),
+            display_name: name.into(),
+            child_folder_count: 0,
+            total_item_count: items,
+            is_hidden: false,
+            parent_mailbox_url: None,
+            well_known_name: None,
+            size: None,
+            depth,
+        };
+        // (as the auxiliary mailboxes list them: each counts only the mail it holds)
+        let listed = vec![
+            f("a1", "Old Inbox", 0, 0),
+            f("a2", "2011", 1, 0),
+            f("b1", "Old Inbox", 0, 0),
+            f("b2", "2010", 1, 26292),
+            f("b3", "2011", 1, 0),
+            f("c1", "Old Inbox", 0, 0),
+            f("c2", "2011", 1, 38981),
+            f("c3", "Inbox", 0, 211621),
+        ];
+        let kept = one_per_path(listed);
+        let shown: Vec<(&str, usize, u64)> = kept.iter().map(|f| (f.id.as_str(), f.depth, f.total_item_count)).collect();
+        assert_eq!(shown, vec![("c3", 0, 211621), ("a1", 0, 0), ("b2", 1, 26292), ("c2", 1, 38981)]);
+    }
+
+    #[test]
+    fn microsoft_365_sends_as_an_alias_only_among_the_mailbox_s_addresses() {
+        let me = serde_json::json!({ "proxyAddresses": ["SMTP:pat@example.com", "smtp:Billing@example.com", "X500:/o=Exchange"] });
+        assert!(proxy_allows(&me, "pat@example.com", "billing@example.com").is_ok());
+        assert!(proxy_allows(&me, "pat@example.com", "other@example.com").unwrap_err().to_string().contains("proxy address"));
+        assert!(proxy_allows(&serde_json::json!({}), "pat@example.com", "other@example.com").is_ok(), "nothing to go by");
+    }
 
     #[test]
     fn exchange_system_folders_are_known_wherever_they_are() {

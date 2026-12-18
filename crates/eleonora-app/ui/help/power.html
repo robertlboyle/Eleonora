@@ -19,10 +19,14 @@ eleonora-cli backup D:\Backups\Eleonora --part-size 4GB</code></pre>
 <tr><td><code>export-classic</code>, <code>classic-mirror</code></td><td>Write your mail, rules, and address book as classic Eudora files, and keep such a copy current (see <a href="#classic-export">Going back to classic Eudora</a>).</td></tr>
 <tr><td><code>mail-stats</code>, <code>stats</code>, <code>verify</code></td><td>Statistics; sizes; check every stored message against its checksum.</td></tr>
 <tr><td><code>offline</code>, <code>empty-trash</code>, <code>forget-sign-ins</code></td><td>As the menu items of the same names.</td></tr>
+<tr><td><code>check-now [FOLDER…] [--account ADDRESS]</code></td><td>Check Now: the running download checks these folders (each by its number from <code>folders</code>, or its path) and these accounts whole at once, whatever their interval. API: <code>v1.folders.check_now</code>.</td></tr>
+<tr><td><code>check-manual [ADDRESS] [on|off]</code></td><td>The accounts and shared mailboxes checked only when asked (Never / Manual); with an address and on or off, changes that one (off brings back its interval). API: <code>v1.accounts.check_manual</code>, <code>v1.accounts.check_manual_set</code>, and <code>v1.accounts.check_every_set</code> with minutes 0.</td></tr>
+<tr><td><code>smime [list | import FILE [--password-env VAR] | add FILE | remove ADDRESS [--own]] [--json]</code></td><td>S/MIME certificates: yours and the ones kept from others' signed mail; import yours (.pfx, .p12, PEM; the password from the variable named), add someone's, or remove one (<a href="#smime">more</a>).</td></tr>
+<tr><td><code>aliases [ADDRESS] [--add ALIAS[=Name]]… [--remove ALIAS]… [--clear] [--json]</code></td><td>Every account's aliases, or one account's; with an address, --add (with the name its mail is sent with after =), --remove, and --clear change its list (<a href="#aliases">what they do</a>).</td></tr>
 <tr><td><code>local-only [ADDRESS] [--mail local|server] [--calendar local|server] [--contacts local|server] [--json]</code></td><td>Which accounts keep their mail, calendar (with To Do), or contacts on this computer only; with an address and a switch, changes that account's choice (<a href="#local-only">what it means</a>).</td></tr>
 <tr><td><code>call</code></td><td>Any of Eleonora's functions by its API method: <code>eleonora-cli call v1.mail.search '{"query": "from:ann"}'</code>. <code>eleonora-cli api methods</code> lists them all.</td></tr>
 </table>
-<p>Answers meant for scripts are JSON, and the program ends with a real exit code (0 when all went well). <code>eudora COMMAND --help</code> describes each command.</p>
+<p>Answers meant for scripts are JSON, and the program ends with a real exit code (0 when all went well). <code>eleonora-cli COMMAND --help</code> describes each command.</p>
 <p class="note">Commands that change the whole library at once (<code>optimize</code>, <code>backup</code>) need the background download to be stopped; when Eleonora's window is open, use the menu items instead, which pause it for you.</p>
 </section>
 

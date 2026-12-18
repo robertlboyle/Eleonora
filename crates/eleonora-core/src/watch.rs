@@ -142,10 +142,10 @@ pub fn download_all(library: &mut Library, clients: &mut [GraphClient], options:
         crate::account_health::record(&library.root, &client.account, result.as_ref().err());
         match result {
             Ok(r) => {
-                let restart = r.restart;
+                let restart = r.restart || r.again;
                 reports.push(r);
                 if restart {
-                    break; // an account was added: the next pass starts at once
+                    break; // an account was added, or something asked in the window: the next pass starts at once
                 }
             }
             Err(Error::Canceled) => return Err(Error::Canceled),
@@ -168,6 +168,9 @@ pub fn download_all(library: &mut Library, clients: &mut [GraphClient], options:
     }
 }
 
+/// How often each Microsoft account's Inbox is looked at for new mail between checks.
+const INBOX_EVERY: Duration = Duration::from_secs(20);
+
 /// Keeps checking for new mail after the first pass, until `progress.canceled()`: the mailboxes
 /// and shared mailboxes every `w.every` minutes, the archive (old mail) every 6 hours. `at_once`:
 /// the first pass found an account added meanwhile (the next pass starts now). `on_sync` hears
@@ -178,6 +181,14 @@ pub fn keep_up(library: &mut Library, clients: &mut Vec<GraphClient>, w: &Watch,
         all.extend(library.imap_accounts().unwrap_or_default().iter().map(|c| c.address.clone()));
         all.join(", ")
     };
+    // IMAP Inboxes watched with IDLE while this runs (`imap_idle`), stopped when it ends
+    struct StopIdle;
+    impl Drop for StopIdle {
+        fn drop(&mut self) {
+            crate::imap_idle::stop_all();
+        }
+    }
+    let _idle = StopIdle;
     let mut last_archive = Instant::now();
     let mut last_trim = None;
     // each Microsoft account's Inbox, looked at every minute between checks: a client of its own
@@ -199,9 +210,23 @@ pub fn keep_up(library: &mut Library, clients: &mut Vec<GraphClient>, w: &Watch,
         let (mut views_batch, mut header_batch) = (2_000usize, 1_000usize);
         // wait for the next check, or Check Mail in the window
         let all_paused = |library: &Library| graph_sync::read_pause(&library.root) == Pause::All;
-        let asked = |library: &Library| graph_sync::check_requested(&library.root) || library.root.join(graph_sync::LOOK_FILE).exists();
+        // (Check Mail is remembered: Check Now alone checks only the folders it names)
+        let mail_asked = std::cell::Cell::new(false);
+        let asked = |library: &Library| {
+            if graph_sync::check_requested(&library.root) {
+                mail_asked.set(true);
+            }
+            mail_asked.get() || library.root.join(graph_sync::LOOK_FILE).exists() || graph_sync::check_folders_waiting(&library.root)
+        };
         let mut back = false;
         let mut new_in: Vec<String> = Vec::new();
+        // each IMAP account's Inbox watched (IDLE: the server says when mail arrives); accounts
+        // added, changed, or set to manual since are taken into account here
+        if w.options.imap {
+            let idle: Vec<crate::imap_sync::ImapConfig> =
+                library.imap_accounts().unwrap_or_default().into_iter().filter(|c| !c.is_pop3() && !graph_sync::check_manual(library, &c.address)).collect();
+            crate::imap_idle::watch(&idle);
+        }
         while !at_once && (Instant::now() < wake || all_paused(library)) && !(asked(library) && !all_paused(library)) {
             if resting.is_some() && in_use_now(&library.root) && !all_paused(library) {
                 back = true;
@@ -211,10 +236,13 @@ pub fn keep_up(library: &mut Library, clients: &mut Vec<GraphClient>, w: &Watch,
                 let _ = library.commit_header_index();
                 return Ok(());
             }
-            // new mail in an Inbox: that account is checked now (only it: Gmail keeps resting)
-            if inbox_looked.elapsed() >= Duration::from_secs(60) && !all_paused(library) {
+            // new mail in an Inbox: that Inbox is fetched now, alone (Gmail keeps resting); looked
+            // at every 20 seconds
+            if inbox_looked.elapsed() >= INBOX_EVERY && !all_paused(library) {
                 inbox_looked = Instant::now();
-                for c in clients.iter() {
+                // (not an account checked only when asked: Check Now checks it)
+                inboxes.retain(|(w, _)| !graph_sync::check_manual(library, &w.account));
+                for c in clients.iter().filter(|c| !graph_sync::check_manual(library, &c.account)) {
                     if !inboxes.iter().any(|(w, _)| w.account.eq_ignore_ascii_case(&c.account)) {
                         let mut w = c.worker();
                         w.account = c.account.clone();
@@ -225,8 +253,23 @@ pub fn keep_up(library: &mut Library, clients: &mut Vec<GraphClient>, w: &Watch,
                 }
                 for (w, seen) in &mut inboxes {
                     if graph_sync::inbox_has_new(library, w, seen).unwrap_or(false) {
-                        graph_sync::make_due(&w.account);
+                        graph_sync::fetch_inbox_now(&w.account);
                         new_in.push(w.account.clone());
+                    }
+                }
+                if !new_in.is_empty() {
+                    break;
+                }
+            }
+            // an IMAP server announced new mail in an Inbox (IDLE): that Inbox fetched now, alone
+            for line in crate::imap_idle::news() {
+                progress.event(&line);
+            }
+            if crate::imap_idle::any_new() && !all_paused(library) {
+                for address in crate::imap_idle::take_new() {
+                    if !graph_sync::check_manual(library, &address) {
+                        graph_sync::fetch_inbox_now(&address);
+                        new_in.push(address);
                     }
                 }
                 if !new_in.is_empty() {
@@ -252,7 +295,7 @@ pub fn keep_up(library: &mut Library, clients: &mut Vec<GraphClient>, w: &Watch,
             };
             say(library, &mut said);
             // idle between checks: accounts taken out of Eleonora go now, not at the next check
-            // (a beta tester's removed account stayed in All Mail for minutes), then header
+            // (a removed account had stayed in All Mail for minutes), then header
             // search and the views (each message's text is read); batches sized to take a few
             // seconds each, so the status stays current and Check Mail is answered quickly
             let removed = remove_taken_out(library, progress);
@@ -273,11 +316,13 @@ pub fn keep_up(library: &mut Library, clients: &mut Vec<GraphClient>, w: &Watch,
             progress.event("Eleonora is being used again here: checking every account now.");
         }
         if !new_in.is_empty() {
-            progress.event(&format!("New mail in the Inbox of {}: checking it now.", new_in.join(", ")));
+            progress.event(&format!("New mail in the Inbox of {}: fetching it now.", new_in.join(", ")));
         }
         // Check Mail (or a new account) checks every account now, whatever its interval (new
-        // mail seen in an Inbox checks only its account: `make_due`)
-        let every_account = at_once || (Instant::now() < wake && new_in.is_empty());
+        // mail seen in an Inbox fetches only that Inbox: `fetch_inbox_now`)
+        // (Check Now alone, without Check Mail: only what it asked for)
+        let check_now_only = !mail_asked.get() && !back && graph_sync::check_folders_waiting(&library.root);
+        let every_account = at_once || (Instant::now() < wake && new_in.is_empty() && !check_now_only);
         graph_sync::CHECK_EVERY_ACCOUNT.store(every_account, std::sync::atomic::Ordering::Relaxed);
         at_once = false;
         // signed in meanwhile (another Microsoft account, or again with permission to change
@@ -296,11 +341,15 @@ pub fn keep_up(library: &mut Library, clients: &mut Vec<GraphClient>, w: &Watch,
             *clients = now_signed_in;
         }
         let mut pass = w.options.clone();
-        pass.archive = w.options.archive && last_archive.elapsed() >= Duration::from_secs(6 * 3600);
-        if pass.archive {
+        let archive_time = last_archive.elapsed() >= Duration::from_secs(6 * 3600);
+        // (a pass stopped early for something asked in the window: the archive goes on)
+        pass.archive = w.options.archive && (archive_time || graph_sync::archive_left());
+        if pass.archive && archive_time {
             last_archive = Instant::now();
         }
+        graph_sync::take_check_folders(library, progress);
         let passed = download_all(library, clients, &pass, progress);
+        graph_sync::end_forced();
         graph_sync::CHECK_EVERY_ACCOUNT.store(false, std::sync::atomic::Ordering::Relaxed);
         if let Some(line) = crate::graph::throttling_said() {
             progress.event(&line);
@@ -314,6 +363,7 @@ pub fn keep_up(library: &mut Library, clients: &mut Vec<GraphClient>, w: &Watch,
                 }
                 // within the period or space chosen (phones)
                 trim_when_due(library, clients, &mut last_trim, progress);
+                lists_when_due(library, progress);
                 // the Out mailbox: what's due goes (the window sends too: each is claimed once)
                 match crate::outbox::send_due(library, false) {
                     Ok(s) => s.notes.iter().for_each(|n| progress.event(n)),
@@ -387,7 +437,19 @@ fn in_use_now(root: &std::path::Path) -> bool {
 }
 
 /// Trims the library to the period or space chosen (`trim.rs`): hourly, and at once when the
-/// choice changed. `last` = when it last ran and with which choice.
+/// choice changed. `last` = when it last ran and with which choice. The mailing lists counted
+/// again when never counted (a new computer, new rules) or a day old, between checks: the spam
+/// filter tells a list from a notification by them.
+pub fn lists_when_due(library: &Library, progress: &dyn Progress) {
+    if !library.list_verdicts_due().unwrap_or(false) {
+        return;
+    }
+    match library.recount_lists(&|_| {}) {
+        Ok(v) => progress.event(&format!("Mailing lists counted again: {} list addresses and {} List-Ids looked at.", v.addresses.len(), v.lists.len())),
+        Err(e) => progress.event(&format!("The mailing lists weren't counted ({e}); trying again after the next check.")),
+    }
+}
+
 pub fn trim_when_due(library: &Library, clients: &mut [GraphClient], last: &mut Option<(Instant, Option<String>)>, progress: &dyn Progress) {
     let choice = library.setting(graph_sync::PERIOD_SETTING).ok().flatten();
     if choice.is_none() {

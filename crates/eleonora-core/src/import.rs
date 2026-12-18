@@ -56,7 +56,19 @@ pub struct ImportOptions {
     /// the account its main personality became, its mailboxes under their plain names (In =
     /// the Inbox, "Business.fol" = Business), so mail the server sends again merges with it.
     pub into_account: Option<i64>,
+    /// Leave out messages the library already had before this import (the same bytes, or the
+    /// same message by its Message-ID): nothing about them changes, not even another place for
+    /// them.
+    pub only_new: bool,
+    /// Also bring in the messages a classic mailbox file still holds but its .toc no longer
+    /// lists, after everything else, into "Recovered from classic Eudora/<mailbox>", leaving out
+    /// those the library already has (most were moved to another mailbox, which brings them in
+    /// already); the rest were deleted in classic Eudora and kept until a Compact.
+    pub classic_unlisted: bool,
 }
+
+/// The folder messages classic Eudora no longer listed come into (`classic_unlisted`).
+pub const RECOVERED_FOLDER: &str = "Recovered from classic Eudora";
 
 /// Who a classic Eudora folder belonged to: its main address (the dominant personality's
 /// return address), the name, and its other personalities' addresses (from eudora.ini).
@@ -114,6 +126,8 @@ impl Default for ImportOptions {
             merge_account: None,
             only: None,
             into_account: None,
+            only_new: false,
+            classic_unlisted: false,
         }
     }
 }
@@ -133,10 +147,21 @@ pub struct Counts {
     pub merged: u64,
     /// Original copies kept for messages already stored (a second pass for originals).
     pub copies_kept: u64,
+    /// Left out because the library already had them (`ImportOptions::only_new`).
+    pub already_here: u64,
     /// Imported with something fixed or guessed.
     pub fixed: u64,
     /// The parser couldn't read them: kept raw and searchable as text.
     pub unreadable: u64,
+    /// Still in a classic .mbx but no longer in its .toc: moved to another mailbox or deleted in
+    /// classic Eudora, the bytes waiting for a Compact. Left out.
+    pub left_in_classic: u64,
+    /// Read when asked (`classic_unlisted`): the messages classic no longer listed.
+    #[serde(default)]
+    pub unlisted: u64,
+    /// Of those: left out as the library had them.
+    #[serde(default)]
+    pub recovered_already: u64,
     pub bytes: u64,
 }
 
@@ -176,6 +201,9 @@ struct Incoming {
     raw: Vec<u8>,
     hints: DateHints,
     origin: String,
+    /// Marks the source kept (Outlook's unread / replied / forwarded: `marks::UNREAD`…), given
+    /// to the message when it's new here; 0 = read.
+    flags: i64,
 }
 
 struct Batch {
@@ -201,6 +229,10 @@ pub(crate) struct Prepared {
     derived: bool,
     /// The source's own bytes, kept as copies of the message (Exchange's export).
     originals: Vec<Original>,
+    /// Marks for a message new to the library (`Incoming::flags`).
+    flags: i64,
+    /// From a classic mailbox's unlisted messages: kept only when new to the library.
+    recovered: bool,
 }
 
 impl Prepared {
@@ -316,12 +348,18 @@ pub(crate) fn without_classic_endings(path: &str) -> String {
 }
 
 pub fn import(library: &mut Library, paths: &[PathBuf], options: &ImportOptions, progress: &dyn Progress) -> Result<ImportReport> {
-    let started = Instant::now();
     if paths.is_empty() {
         return Err(Error::Other("nothing to import".into()));
     }
     progress.report(0, 0, "Looking for mailboxes…");
     let discovery = sources::discover_with(paths, progress)?;
+    import_found(library, paths, discovery, options, progress)
+}
+
+/// Imports mailboxes already found (`sources::discover`, or a backup's folders: `backup_import`);
+/// `paths` are what the user chose (named as the account's source, and to resume by).
+pub(crate) fn import_found(library: &mut Library, paths: &[PathBuf], discovery: sources::Discovery, options: &ImportOptions, progress: &dyn Progress) -> Result<ImportReport> {
+    let started = Instant::now();
     let mut sources = discovery.sources;
     if let Some(only) = &options.only {
         sources.retain(|s| only.iter().any(|o| o == &s.folder));
@@ -351,25 +389,92 @@ pub fn import(library: &mut Library, paths: &[PathBuf], options: &ImportOptions,
 
     // Count first, so progress has a real total.
     let mut per_source = Vec::with_capacity(sources.len());
+    let mut left_per_source = vec![0u64; sources.len()];
+    let mut left_in_classic = 0u64;
+    // why a classic mailbox's .toc wasn't used (every message in its file came in), or why it's
+    // in doubt (followed anyway), for the log
+    let mut toc_unused = vec![String::new(); sources.len()];
     for (i, source) in sources.iter().enumerate() {
         progress.report(i as u64, sources.len() as u64, &format!("Counting messages: mailbox {} of {}", i + 1, sources.len()));
         per_source.push(match source.kind {
-            SourceKind::Mbox => MboxFile::open(&source.files[0])?.count(),
+            SourceKind::Mbox => {
+                // (a classic mailbox: only what its .toc still lists; see ClassicListed)
+                let mbox = MboxFile::open(&source.files[0])?;
+                match crate::classic_settings::ClassicListed::checked(&source.files[0], &mbox) {
+                    Ok(listed) => {
+                        if let Some(doubt) = &listed.doubt {
+                            toc_unused[i] = format!("?{doubt}");
+                        }
+                        let (mut kept, mut left) = (0u64, 0u64);
+                        for span in mbox.spans(0) {
+                            if listed.keeps(span.from_line) { kept += 1 } else { left += 1 }
+                        }
+                        left_in_classic += left;
+                        left_per_source[i] = left;
+                        kept
+                    }
+                    Err(why) => {
+                        if !why.is_empty() {
+                            toc_unused[i] = why;
+                        }
+                        mbox.count()
+                    }
+                }
+            }
             SourceKind::Eml => source.files.len() as u64,
+            SourceKind::Pst { items, .. } | SourceKind::Library { items, .. } => items,
+            SourceKind::MboxUnlisted => 0,
         });
+    }
+    // the messages classic no longer listed, when asked: after every mailbox, each mailbox's
+    // into "Recovered from classic Eudora/<its folder>"
+    let mut unlisted = 0u64;
+    if options.classic_unlisted {
+        let extra: Vec<(Source, u64)> = sources
+            .iter()
+            .zip(&left_per_source)
+            .filter(|(s, left)| **left > 0 && matches!(s.kind, SourceKind::Mbox))
+            .map(|(s, left)| {
+                let folder = if s.folder.is_empty() { RECOVERED_FOLDER.to_string() } else { format!("{RECOVERED_FOLDER}/{}", s.folder) };
+                (Source { kind: SourceKind::MboxUnlisted, folder, files: s.files.clone() }, *left)
+            })
+            .collect();
+        for (s, left) in extra {
+            unlisted += left;
+            sources.push(s);
+            per_source.push(left);
+            left_per_source.push(0);
+            toc_unused.push(String::new());
+        }
+        left_in_classic = 0;
     }
     let total: u64 = per_source.iter().sum();
     // each mailbox's size, for the time left
     let size_of = |p: &PathBuf| std::fs::metadata(p).map(|m| m.len()).unwrap_or(0);
-    let source_bytes: Vec<Vec<u64>> = sources.iter().map(|s| s.files.iter().map(size_of).collect()).collect();
+    // (a .pst's folders share its size by how many messages each holds)
+    let mut pst_items: std::collections::HashMap<&PathBuf, u64> = std::collections::HashMap::new();
+    for s in &sources {
+        if let SourceKind::Pst { items, .. } = s.kind {
+            *pst_items.entry(&s.files[0]).or_default() += items;
+        }
+    }
+    let source_bytes: Vec<Vec<u64>> = sources
+        .iter()
+        .map(|s| match s.kind {
+            SourceKind::Pst { items, .. } => vec![size_of(&s.files[0]) * items / pst_items.get(&s.files[0]).copied().unwrap_or(1).max(1)],
+            SourceKind::Library { bytes, .. } => vec![bytes],
+            _ => s.files.iter().map(size_of).collect(),
+        })
+        .collect();
     let bytes_total: u64 = source_bytes.iter().flatten().sum();
     // bytes read once a checkpoint is reached: whole mailboxes before it, then the part of this
     // one (an mbox's offset in bytes, a folder of .eml files the files before the next)
     let bytes_at = |source: usize, offset: usize| -> u64 {
         let before: u64 = source_bytes.iter().take(source).flatten().sum();
         let here = match (sources.get(source).map(|s| &s.kind), source_bytes.get(source)) {
-            (Some(SourceKind::Mbox), Some(b)) => (offset as u64).min(b.iter().sum()),
+            (Some(SourceKind::Mbox | SourceKind::MboxUnlisted), Some(b)) => (offset as u64).min(b.iter().sum()),
             (Some(SourceKind::Eml), Some(b)) => b.iter().take(offset).sum(),
+            (Some(SourceKind::Pst { items, .. } | SourceKind::Library { items, .. }), Some(b)) => b.iter().sum::<u64>() * (offset as u64).min(*items) / (*items).max(1),
             _ => 0,
         };
         before + here
@@ -474,6 +579,9 @@ pub fn import(library: &mut Library, paths: &[PathBuf], options: &ImportOptions,
     let need_samples = AtomicBool::new(compression.read().unwrap().dict.is_none());
     let stop = AtomicBool::new(false);
     let mut state = WriterState::new(import_id, checkpoint.clone());
+    if options.only_new {
+        state.only_new(library)?;
+    }
     let mut samples: Vec<Vec<u8>> = Vec::new();
     let mut sample_bytes = 0usize;
 
@@ -493,10 +601,15 @@ pub fn import(library: &mut Library, paths: &[PathBuf], options: &ImportOptions,
                 let current = compression_ref.read().unwrap().clone();
                 let keep_raw = need_ref.load(Ordering::Relaxed);
                 let (folder_id, folder) = (folder_ref[batch.source].0, folder_ref[batch.source].1.as_str());
+                let recovering = matches!(sources_ref[batch.source].kind, SourceKind::MboxUnlisted);
                 let items: Vec<Result<Prepared>> = batch
                     .messages
                     .into_par_iter()
-                    .map(|m| prepare(m.raw, m.hints, m.origin, folder, folder_id, None, &current, keep_raw))
+                    .map(|m| prepare(m.raw, m.hints, m.origin, folder, folder_id, None, &current, keep_raw).map(|mut p| {
+                        p.flags = m.flags;
+                        p.recovered = recovering;
+                        p
+                    }))
                     .collect();
                 let items = match items.into_iter().collect::<Result<Vec<_>>>() {
                     Ok(items) => items,
@@ -515,6 +628,39 @@ pub fn import(library: &mut Library, paths: &[PathBuf], options: &ImportOptions,
         // (the pace measured from here, on this computer: a resumed import counts only this run)
         let reading_from = Instant::now();
         let bytes_from = bytes_at(start.0, start.1);
+        // every mailbox gets a line of its own once it's done, an empty one too (it sends no
+        // batch, so the progress lines never name it, and a log could leave some out)
+        let mut logged_to = start.0;
+        let log_done = |upto: usize, logged_to: &mut usize| {
+            while *logged_to < upto.min(sources.len()) {
+                let k = *logged_to;
+                let name = folder_ref.get(k).map(|f| f.1.as_str()).filter(|f| !f.is_empty()).unwrap_or(sources[k].folder.as_str());
+                let file = sources[k].files.first().and_then(|f| f.file_name()).map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+                let left = left_per_source[k];
+                let gone = match (left, options.classic_unlisted) {
+                    (0, _) => String::new(),
+                    (_, true) => format!("; {} no longer in its .toc (moved or deleted in classic Eudora), brought in at the end", thousands(left)),
+                    (_, false) => format!("; {} left out, moved or deleted in classic Eudora", thousands(left)),
+                };
+                let gone = match toc_unused.get(k).filter(|w| !w.is_empty()) {
+                    Some(doubt) if doubt.starts_with('?') => format!(
+                        "{gone}; its .toc was followed, though {}{}",
+                        &doubt[1..],
+                        if options.classic_unlisted { "" } else { ": tick Ignore TOC to bring in the messages it leaves out" }
+                    ),
+                    Some(why) => format!("{gone}; every message in the file was brought in, because {why}"),
+                    None => gone,
+                };
+                progress.event(&format!(
+                    "Mailbox {} of {} done: {name} ({file}): {} message{}{gone}",
+                    k + 1,
+                    sources.len(),
+                    thousands(per_source[k]),
+                    if per_source[k] == 1 { "" } else { "s" }
+                ));
+                *logged_to += 1;
+            }
+        };
         for batch in ready_rx.iter() {
             if progress.canceled() {
                 stop.store(true, Ordering::SeqCst);
@@ -538,6 +684,7 @@ pub fn import(library: &mut Library, paths: &[PathBuf], options: &ImportOptions,
                 break;
             }
             since_commit += n;
+            log_done(state.checkpoint.source, &mut logged_to);
             // which mailbox, how far into it, and how far overall
             let at = state.checkpoint.source.min(sources.len().saturating_sub(1));
             let before: u64 = per_source[..at].iter().sum();
@@ -584,6 +731,10 @@ pub fn import(library: &mut Library, paths: &[PathBuf], options: &ImportOptions,
                 last_commit = Instant::now();
             }
         }
+        if result.is_ok() {
+            // (the mailboxes after the last one with mail: empty, or all of it moved away)
+            log_done(sources.len(), &mut logged_to);
+        }
         drop(ready_rx);
         let read_result = reader.join().map_err(|_| Error::Other("the mailbox reader stopped unexpectedly".into()))?;
         let parse_result = parser.join().map_err(|_| Error::Other("the message parser stopped unexpectedly".into()))?;
@@ -609,11 +760,14 @@ pub fn import(library: &mut Library, paths: &[PathBuf], options: &ImportOptions,
         }
     }
 
+    let mut counts = state.checkpoint.counts.clone();
+    counts.left_in_classic = left_in_classic;
+    counts.unlisted = unlisted;
     let report = ImportReport {
         import_id,
         destination,
         sources: sources.len(),
-        counts: state.checkpoint.counts.clone(),
+        counts,
         resumed_after,
         total,
         problems: state.problems,
@@ -626,28 +780,34 @@ pub fn import(library: &mut Library, paths: &[PathBuf], options: &ImportOptions,
     Ok(report)
 }
 
+/// Saves the search index; one that can't save never stops the mail (`Library::save_index`).
 pub(crate) fn commit_index(library: &Library) -> Result<()> {
-    let max: i64 = library.conn.query_row("SELECT COALESCE(MAX(id), 0) FROM messages", [], |r| r.get(0))?;
-    library.index.commit(max)?;
-    library.conn.execute("DELETE FROM index_pending", [])?;
-    Ok(())
+    library.save_index(&crate::progress::Silent)
 }
 
 /// Reader thread: cuts the sources into batches, from the checkpoint on.
 fn read_sources(sources: &[Source], start: (usize, usize), options: &ImportOptions, out: &crossbeam_channel::Sender<Batch>, stop: &AtomicBool) -> Result<()> {
+    // (a .pst opened once for all of its folders)
+    let mut pst: Option<crate::pst::Pst> = None;
     for (index, source) in sources.iter().enumerate().skip(start.0) {
         let first = if index == start.0 { start.1 } else { 0 };
         let mut messages = Vec::new();
         let mut bytes = 0usize;
         let send = |messages: Vec<Incoming>, next: (usize, usize)| -> bool { out.send(Batch { source: index, messages, next }).is_ok() };
         match source.kind {
-            SourceKind::Mbox => {
+            SourceKind::Mbox | SourceKind::MboxUnlisted => {
+                let unlisted = matches!(source.kind, SourceKind::MboxUnlisted);
                 let path = &source.files[0];
                 let mbox = MboxFile::open(path)?;
+                let listed = crate::classic_settings::ClassicListed::of(path, &mbox);
                 let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
                 for span in mbox.spans(first) {
                     if stop.load(Ordering::Relaxed) {
                         return Ok(());
+                    }
+                    // the mailbox's own: what the .toc lists; the recovered: only what it doesn't
+                    if listed.as_ref().is_some_and(|l| l.keeps(span.from_line) == unlisted) {
+                        continue;
                     }
                     let m = mbox.message(span);
                     bytes += m.raw.len();
@@ -655,9 +815,80 @@ fn read_sources(sources: &[Source], start: (usize, usize), options: &ImportOptio
                         raw: m.raw.into_owned(),
                         hints: DateHints { envelope: m.envelope_date, file: None },
                         origin: format!("{name} at byte {}", span.from_line),
+                        flags: 0,
                     });
                     if messages.len() >= options.batch_messages || bytes >= options.batch_bytes {
                         let next = if span.next >= mbox.data().len() { (index + 1, 0) } else { (index, span.next) };
+                        if !send(std::mem::take(&mut messages), next) {
+                            return Ok(());
+                        }
+                        bytes = 0;
+                    }
+                }
+                if !messages.is_empty() && !send(messages, (index + 1, 0)) {
+                    return Ok(());
+                }
+            }
+            SourceKind::Pst { nid, .. } => {
+                let path = &source.files[0];
+                if pst.as_ref().is_none_or(|p| p.path() != path.as_path()) {
+                    pst = Some(crate::pst::Pst::open(path)?);
+                }
+                let Some(file) = pst.as_ref() else { continue };
+                let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+                let ids = file.messages(nid)?;
+                for (i, message) in ids.iter().enumerate().skip(first) {
+                    if stop.load(Ordering::Relaxed) {
+                        return Ok(());
+                    }
+                    let origin = format!("{name}, folder {}, message {} of {}", source.folder, i + 1, ids.len());
+                    // nothing dropped: a message that can't be read comes in as a note saying so
+                    let (raw, flags) = file.message_mime_marked(*message).unwrap_or_else(|e| (unreadable_pst_message(&name, &source.folder, i + 1, &e.to_string()), 0));
+                    bytes += raw.len();
+                    messages.push(Incoming { raw, hints: DateHints::default(), origin, flags });
+                    if messages.len() >= options.batch_messages || bytes >= options.batch_bytes {
+                        let next = if i + 1 >= ids.len() { (index + 1, 0) } else { (index, i + 1) };
+                        if !send(std::mem::take(&mut messages), next) {
+                            return Ok(());
+                        }
+                        bytes = 0;
+                    }
+                }
+                if !messages.is_empty() && !send(messages, (index + 1, 0)) {
+                    return Ok(());
+                }
+            }
+            SourceKind::Library { folder, .. } => {
+                // another library's folder, its messages by id (the checkpoint's offset = how many
+                // done): each one's original bytes, and its marks for when it's new here
+                let root = &source.files[0];
+                let conn = rusqlite::Connection::open_with_flags(crate::library::database_file(root), rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)?;
+                let packs = crate::pack::PackStore::open(&root.join("packs"), &root.join("dicts"), crate::pack::DEFAULT_PACK_LIMIT, crate::library::ZSTD_LEVEL)?;
+                let rows: Vec<(i64, crate::pack::Location, i64, i64)> = {
+                    let mut stmt = conn.prepare(
+                        "SELECT m.id, m.pack, m.pack_offset, m.pack_len, m.flags, m.date FROM locations l JOIN messages m ON m.id = l.message
+                         WHERE l.folder = ?1 ORDER BY m.id",
+                    )?;
+                    let rows = stmt.query_map(params![folder], |r| Ok((r.get(0)?, Library::location(r, 1)?, r.get(4)?, r.get(5)?)))?;
+                    rows.collect::<rusqlite::Result<_>>()?
+                };
+                for (i, (id, location, flags, date)) in rows.iter().enumerate().skip(first) {
+                    if stop.load(Ordering::Relaxed) {
+                        return Ok(());
+                    }
+                    let origin = format!("the backup's {}, message {} of {}", source.folder, i + 1, rows.len());
+                    // nothing dropped: a message whose bytes can't be read comes in as a note saying so
+                    let raw = match packs.read(*location) {
+                        Ok(r) => r.raw,
+                        Err(_) => match packs.read_lenient(*location) {
+                            Ok((r, _)) => r.raw,
+                            Err(e) => unreadable_backup_message(&source.folder, *id, &e.to_string()),
+                        },
+                    };
+                    bytes += raw.len();
+                    messages.push(Incoming { raw, hints: DateHints { envelope: Some(*date), file: None }, origin, flags: *flags });
+                    if messages.len() >= options.batch_messages || bytes >= options.batch_bytes {
+                        let next = if i + 1 >= rows.len() { (index + 1, 0) } else { (index, i + 1) };
                         if !send(std::mem::take(&mut messages), next) {
                             return Ok(());
                         }
@@ -673,14 +904,21 @@ fn read_sources(sources: &[Source], start: (usize, usize), options: &ImportOptio
                     if stop.load(Ordering::Relaxed) {
                         return Ok(());
                     }
-                    let raw = std::fs::read(file).context(|| format!("reading {}", file.display()))?;
+                    let mut raw = std::fs::read(file).context(|| format!("reading {}", file.display()))?;
+                    let mut flags = 0;
+                    // an Outlook .msg file: as an internet message (nothing dropped: one that
+                    // can't be read comes in as a note saying why)
+                    if crate::msg_read::looks_like_msg(&raw) {
+                        let name = file.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+                        (raw, flags) = crate::msg_read::to_eml_marked(&raw).unwrap_or_else(|e| (unreadable_msg_file(&name, &e.to_string()), 0));
+                    }
                     let modified = std::fs::metadata(file)
                         .and_then(|m| m.modified())
                         .ok()
                         .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
                         .map(|d| d.as_secs() as i64);
                     bytes += raw.len();
-                    messages.push(Incoming { raw, hints: DateHints { envelope: None, file: modified }, origin: file.display().to_string() });
+                    messages.push(Incoming { raw, hints: DateHints { envelope: None, file: modified }, origin: file.display().to_string(), flags });
                     if messages.len() >= options.batch_messages || bytes >= options.batch_bytes {
                         let next = if i + 1 >= source.files.len() { (index + 1, 0) } else { (index, i + 1) };
                         if !send(std::mem::take(&mut messages), next) {
@@ -696,6 +934,34 @@ fn read_sources(sources: &[Source], start: (usize, usize), options: &ImportOptio
         }
     }
     Ok(())
+}
+
+/// A note standing in for a message of a backup whose bytes couldn't be read.
+fn unreadable_backup_message(folder: &str, id: i64, why: &str) -> Vec<u8> {
+    let why = why.replace(['\r', '\n'], " ");
+    format!(
+        "From: Eleonora\r\nSubject: A message from a backup that couldn't be read ({folder}, message {id})\r\nContent-Type: text/plain; charset=utf-8\r\n\r\nThe backup's mailbox {folder} held a message (number {id} there) whose bytes couldn't be read: {why}\r\n"
+    )
+    .into_bytes()
+}
+
+/// A note standing in for a message of a .pst / .ost that couldn't be read, so it's counted, found
+/// by searching, and named in the import's report.
+fn unreadable_pst_message(file: &str, folder: &str, number: usize, why: &str) -> Vec<u8> {
+    let why = why.replace(['\r', '\n'], " ");
+    format!(
+        "Subject: A message Eleonora couldn't read from {file}\r\nX-Eleonora-Import-Problem: {why}\r\nMIME-Version: 1.0\r\nContent-Type: text/plain; charset=utf-8\r\n\r\nMessage {number} of the folder \"{folder}\" in {file} couldn't be read: {why}\r\n"
+    )
+    .into_bytes()
+}
+
+/// A note standing in for an Outlook .msg file that couldn't be read.
+fn unreadable_msg_file(file: &str, why: &str) -> Vec<u8> {
+    let why = why.replace(['\r', '\n'], " ");
+    format!(
+        "Subject: An Outlook message file Eleonora couldn't read: {file}\r\nX-Eleonora-Import-Problem: {why}\r\nMIME-Version: 1.0\r\nContent-Type: text/plain; charset=utf-8\r\n\r\nThe file {file} couldn't be read: {why}\r\n"
+    )
+    .into_bytes()
 }
 
 /// Parse stage, one message (runs on the rayon pool). `folder` is the folder's path (kept in the
@@ -714,7 +980,7 @@ pub(crate) fn prepare(
     let parsed = parse::parse(&raw, hints, now());
     let meta = serde_json::to_vec(&RecordMeta { mid: &parsed.message_id, date: parsed.date, ds: parsed.date_source.code(), folder })?;
     let record = pack::encode(&raw, parsed.hash, meta, compression)?;
-    Ok(Prepared { parsed, record, origin, sample: keep_raw.then_some(raw), folder: folder_id, server_id, derived: false, originals: Vec::new() })
+    Ok(Prepared { parsed, record, origin, sample: keep_raw.then_some(raw), folder: folder_id, server_id, derived: false, originals: Vec::new(), flags: 0, recovered: false })
 }
 
 /// Dates closer than this are the same message's (time zones, a missing Date header read
@@ -791,11 +1057,24 @@ pub(crate) struct WriterState {
     checkpoint: Checkpoint,
     addresses: HashMap<String, i64>,
     problems: BTreeMap<String, ProblemSummary>,
+    /// With `only_new`: the messages the library had when the import started are those up to
+    /// this id (left alone).
+    had_up_to: Option<i64>,
 }
 
 impl WriterState {
     pub(crate) fn new(import_id: i64, checkpoint: Checkpoint) -> WriterState {
-        WriterState { import_id, checkpoint, addresses: HashMap::new(), problems: BTreeMap::new() }
+        WriterState { import_id, checkpoint, addresses: HashMap::new(), problems: BTreeMap::new(), had_up_to: None }
+    }
+
+    /// Leaves out messages the library has now (`ImportOptions::only_new`).
+    fn only_new(&mut self, library: &Library) -> Result<()> {
+        self.had_up_to = Some(library.conn.query_row("SELECT COALESCE(MAX(id), 0) FROM messages", [], |r| r.get(0))?);
+        Ok(())
+    }
+
+    fn had(&self, id: i64) -> bool {
+        self.had_up_to.is_some_and(|top| id <= top)
     }
 
     pub(crate) fn counts(&self) -> &Counts {
@@ -831,7 +1110,8 @@ impl WriterState {
                     Plan::SameAsItem(j)
                 } else if let Some(id) = same_message(&library.conn, m)? {
                     here_hash.insert(m.hash, i);
-                    Plan::Copy(id, keep(library)?)
+                    // (a message the library had, left alone: its bytes aren't kept either)
+                    if self.had(id) { Plan::Same(id) } else { Plan::Copy(id, keep(library)?) }
                 } else if let Some(j) = here_id.get(m.message_id.as_str()).and_then(|js| js.iter().copied().find(|&j| alike(&items[j].parsed, m))) {
                     here_hash.insert(m.hash, i);
                     Plan::CopyOfItem(j, keep(library)?)
@@ -855,12 +1135,22 @@ impl WriterState {
             self.checkpoint.counts.bytes += m.raw_len;
             let server_id = item.server_id.as_deref();
             let (id, copy, kept) = match plan {
+                Plan::Same(id) if self.had(id) => {
+                    self.checkpoint.counts.already_here += 1;
+                    continue;
+                }
+                // a message classic no longer listed that the library has (moved in classic to
+                // a mailbox imported already): no second place for it
+                Plan::Same(_) | Plan::SameAsItem(_) | Plan::Copy(..) | Plan::CopyOfItem(..) if item.recovered => {
+                    self.checkpoint.counts.recovered_already += 1;
+                    continue;
+                }
                 Plan::Same(id) => (id, false, None),
                 Plan::SameAsItem(j) => (ids[j], false, None),
                 Plan::Copy(id, kept) => (id, true, kept),
                 Plan::CopyOfItem(j, kept) => (ids[j], true, kept),
                 Plan::New(location) => {
-                    let id = self.insert_message(&tx, m, location, item.folder, server_id, added)?;
+                    let id = self.insert_message(&tx, m, location, item.folder, server_id, added, item.flags)?;
                     ids[i] = id;
                     insert_copy(&tx, id, Some(item.folder), server_id, "mime", &m.hash, m.raw_len, location, added)?;
                     for (k, at) in new_originals {
@@ -931,11 +1221,12 @@ impl WriterState {
         folder: i64,
         server_id: Option<&str>,
         added: i64,
+        flags: i64,
     ) -> Result<i64> {
         tx.prepare_cached(
             "INSERT INTO messages (content_hash, message_id, message_id_made, date, date_source, from_display, subject, snippet,
-                size, attachment_count, list_id, parse_status, pack, pack_offset, pack_len, added)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16)",
+                size, attachment_count, list_id, parse_status, pack, pack_offset, pack_len, added, flags)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17)",
         )?
         .execute(params![
             &m.hash[..],
@@ -954,6 +1245,7 @@ impl WriterState {
             location.offset as i64,
             location.len as i64,
             added,
+            flags,
         ])?;
         let id = tx.last_insert_rowid();
         match m.status {
@@ -1031,6 +1323,33 @@ impl WriterState {
         tx.commit()?;
         self.checkpoint.counts.copies_kept += n;
         Ok(n)
+    }
+
+    /// An edit of a message (`message_edit`): `item` stored as its "edited" copy and shown in
+    /// its place; None puts its original (its first copy that isn't an edit) back in front.
+    pub(crate) fn file_edit(&mut self, library: &mut Library, message: i64, item: Option<Prepared>) -> Result<()> {
+        let copy: Option<i64> = match item {
+            Some(item) => {
+                let hash = item.parsed.hash;
+                let have: Option<i64> = library.conn.query_row("SELECT id FROM copies WHERE content_hash = ?1", params![&hash[..]], |r| r.get(0)).optional()?;
+                match have {
+                    Some(id) => Some(id),
+                    None => {
+                        let at = library.packs.append(&item.record)?;
+                        library.packs.flush(true)?;
+                        let tx = library.conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+                        insert_copy(&tx, message, Some(item.folder), None, "edited", &hash, item.parsed.raw_len, at, now())?;
+                        tx.commit()?;
+                        library.conn.query_row("SELECT id FROM copies WHERE content_hash = ?1", params![&hash[..]], |r| r.get(0)).optional()?
+                    }
+                }
+            }
+            None => library.conn.query_row("SELECT id FROM copies WHERE message = ?1 AND format != 'edited' ORDER BY id LIMIT 1", params![message], |r| r.get(0)).optional()?,
+        };
+        if let Some(copy) = copy {
+            self.swap_to_copy(library, message, copy)?;
+        }
+        Ok(())
     }
 
     /// Makes copy `copy` (one of message `message`'s own copies) the bytes the message is shown
@@ -1229,6 +1548,40 @@ mod tests {
         import(library, &paths, &options, &Silent).unwrap().counts
     }
 
+    /// Outlook's marks come along from .msg (and .pst) files: unread and replied stay so, and a
+    /// message read in Outlook comes in read.
+    #[test]
+    fn outlook_files_keep_their_read_and_replied_marks() {
+        use crate::fts::{Prop, Value};
+        let dir = tempfile::tempdir().unwrap();
+        let mut library = Library::open(&dir.path().join("lib"), Access::Write, &Silent).unwrap();
+        let src = dir.path().join("src");
+        std::fs::create_dir_all(&src).unwrap();
+        let write = |name: &str, n: u32, flags: Option<i64>, verb: Option<i64>| {
+            let mime = format!("From: Ann <ann@example.com>\r\nTo: bob@example.com\r\nSubject: Note {n}\r\nDate: Mon, 2 Mar 2026 10:00:00 +0000\r\nMessage-ID: <m{n}@example.com>\r\n\r\nHello\r\n");
+            let mut item = crate::msg::from_mime(mime.as_bytes());
+            item.props.0.retain(|p| p.id != 0x0E07);
+            for (id, v) in [(0x0E07u16, flags), (0x1081, verb)] {
+                if let Some(v) = v {
+                    item.props.0.push(Prop { id, ptype: 0x0003, named: None, value: Value::Int(v) });
+                }
+            }
+            std::fs::write(src.join(name), crate::msg::write(&item).unwrap()).unwrap();
+        };
+        write("unread.msg", 1, Some(0), Some(102));
+        write("read.msg", 2, Some(1), Some(104));
+        let options = ImportOptions { destination: Some("Saved".into()), ..Default::default() };
+        import(&mut library, &[src], &options, &Silent).unwrap();
+        let flags = |n: u32| -> i64 {
+            library.conn.query_row("SELECT flags FROM messages WHERE message_id = ?1", params![format!("m{n}@example.com")], |r| r.get(0)).unwrap()
+        };
+        assert_eq!(flags(1) & (crate::marks::UNREAD | crate::marks::REPLIED), crate::marks::UNREAD | crate::marks::REPLIED);
+        assert_eq!(flags(2) & (crate::marks::UNREAD | crate::marks::FORWARDED), crate::marks::FORWARDED);
+        // and the folder's unread count says so
+        let unread: i64 = library.conn.query_row("SELECT SUM(unread) FROM folder_counts", [], |r| r.get(0)).unwrap();
+        assert_eq!(unread, 1);
+    }
+
     /// A slip in a name ("Fred Kestaru" for Fred Kestrau): the search finds the one
     /// message with the slip, and offers the spelling the mail holds, with how many that finds.
     #[test]
@@ -1393,6 +1746,33 @@ mod tests {
         assert_eq!(found(&library, "in:acme"), "5,6");
         assert_eq!(found(&library, "in:junk"), "");
         assert_eq!(super::super::search_marks::folder_kind("Sent.mbx"), Some("sent"));
+    }
+
+    /// Mail to an account's alias is the user's own (`to:me`, `from:me`) and found by `alias:`
+    #[test]
+    fn mail_to_an_alias_is_your_own_and_found_by_alias() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut library = Library::open(&dir.path().join("lib"), Access::Write, &Silent).unwrap();
+        let src = dir.path().join("src");
+        std::fs::create_dir_all(&src).unwrap();
+        let mail = |from: &str, to: &str, id: &str| format!("From: {from}\r\nTo: {to}\r\nSubject: roof {id}\r\nMessage-ID: <{id}@x>\r\nDate: Fri, 1 Dec 1999 12:00:00 +0000\r\n\r\nroof\r\n");
+        import_files(&mut library, &src, &[("1.eml", mail("ann@a.com", "me@x.com", "1")), ("2.eml", mail("bob@b.com", "Me Too <metoo@x.com>", "2")), ("3.eml", mail("metoo@x.com", "ann@a.com", "3"))], "Inbox");
+        library.conn.execute("UPDATE accounts SET address = 'me@x.com'", []).unwrap();
+        let found = |l: &Library, q: &str| {
+            let (_, rows) = l.search(q, 10, crate::SortOrder::Newest).unwrap();
+            let mut ids: Vec<String> = rows.into_iter().map(|r| r.message_id.trim_matches(['<', '>']).split('@').next().unwrap().to_string()).collect();
+            ids.sort();
+            ids.join(",")
+        };
+        assert_eq!(found(&library, "to:me roof"), "1");
+        library.set_aliases("me@x.com", &[crate::aliases::Alias { address: "metoo@x.com".into(), name: "Work".into() }]).unwrap();
+        assert_eq!(found(&library, "to:me roof"), "1,2", "the alias is one of your addresses");
+        assert_eq!(found(&library, "from:me roof"), "3");
+        assert_eq!(found(&library, "alias:any roof"), "2");
+        assert_eq!(found(&library, "alias:metoo"), "2");
+        assert_eq!(found(&library, "alias:work"), "2", "by its name");
+        assert_eq!(found(&library, "alias:none roof"), "1,3");
+        assert_eq!(found(&library, "alias:other"), "");
     }
 
     #[test]
@@ -1728,6 +2108,65 @@ aGVsbG8=
         assert_eq!(found.ids, vec![note2 as u64]);
         let (found, _) = library.search("subject:note", 10, crate::SortOrder::Newest).unwrap();
         assert_eq!(found.total, 0);
+    }
+
+    /// An index file Windows refused to write ("Access is denied") had stopped every later check.
+    /// Now the mail is stored regardless, the problem recorded for the window, and the index
+    /// catches up once it can write again.
+    #[test]
+    fn mail_is_stored_while_the_search_index_cant_write_and_found_once_it_can() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut library = Library::open(&dir.path().join("lib"), Access::Write, &Silent).unwrap();
+        let src = dir.path().join("src");
+        std::fs::create_dir_all(&src).unwrap();
+        let date = "Fri, 31 Dec 1999 20:38:46 -0500";
+        import_files(&mut library, &src, &[("a.eml", message("a", "1@x", "Apples", date))], "Inbox");
+        assert!(crate::account_health::read_index(&library.root).ok);
+
+        library.index.refuse_writes(true);
+        let counts = import_files(&mut library, &src, &[("b.eml", message("b", "2@x", "Bananas", date))], "Inbox");
+        assert_eq!(counts.imported, 1, "the message is stored though the index can't write");
+        let health = crate::account_health::read_index(&library.root);
+        assert!(!health.ok && health.error.contains("Access is denied"), "{health:?}");
+        let counts = import_files(&mut library, &src, &[("c.eml", message("c", "3@x", "Cherries", date))], "Inbox");
+        assert_eq!(counts.imported, 1);
+        let stored: i64 = library.conn.query_row("SELECT COUNT(*) FROM messages", [], |r| r.get(0)).unwrap();
+        assert_eq!(stored, 3);
+
+        // the folder works again (and it's time to try again): the next save catches up
+        library.index.refuse_writes(false);
+        library.index.tried_again(true);
+        commit_index(&library).unwrap();
+        assert!(library.index.trouble().is_none());
+        assert!(crate::account_health::read_index(&library.root).ok);
+        for word in ["apples", "bananas", "cherries"] {
+            let (found, _) = library.search(&format!("subject:{word}"), 10, crate::SortOrder::Newest).unwrap();
+            assert_eq!(found.ids.len(), 1, "{word}");
+        }
+        let pending: i64 = library.conn.query_row("SELECT COUNT(*) FROM index_pending", [], |r| r.get(0)).unwrap();
+        assert_eq!(pending, 0);
+    }
+
+    /// Before 2.0.19 a refused index file lost what one writer thread held and the next save
+    /// counted it as done: maintenance finds such messages and indexes them again.
+    #[test]
+    fn messages_missing_from_the_search_index_are_found_and_added() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut library = Library::open(&dir.path().join("lib"), Access::Write, &Silent).unwrap();
+        let src = dir.path().join("src");
+        std::fs::create_dir_all(&src).unwrap();
+        let date = "Fri, 31 Dec 1999 20:38:46 -0500";
+        import_files(&mut library, &src, &[("a.eml", message("a", "1@x", "Apples", date)), ("b.eml", message("b", "2@x", "Bananas", date))], "Inbox");
+        assert_eq!(library.repair_index_missing(&Silent).unwrap(), 0);
+        // (lost as the old code lost it: gone from the index, the save's highest id past it)
+        let bananas: i64 = library.conn.query_row("SELECT id FROM messages WHERE message_id = '2@x'", [], |r| r.get(0)).unwrap();
+        library.index.delete(bananas as u64).unwrap();
+        library.index.commit(library.index.committed_max_id().unwrap()).unwrap();
+        assert_eq!(library.search("subject:bananas", 10, crate::SortOrder::Newest).unwrap().0.total, 0);
+
+        assert_eq!(library.repair_index_missing(&Silent).unwrap(), 1);
+        assert_eq!(library.search("subject:bananas", 10, crate::SortOrder::Newest).unwrap().0.ids, vec![bananas as u64]);
+        assert_eq!(library.repair_index_missing(&Silent).unwrap(), 0);
     }
 
     fn eudora_folder(dir: &std::path::Path, address: &str) {

@@ -36,6 +36,9 @@ const HIGH: &str = "attachments-as-files-high";
 const REQUEST: &str = "attachments-as-files-request";
 /// The job converting older mail (`Job`): written only by the writer.
 const JOB: &str = "attachments-as-files-job";
+/// Classic Eudora's attachments (`old_attachments`) looked at so far for moving out: those with
+/// a larger id are still to look at (0 again when the options change or a job is asked for).
+const CLASSIC_NEXT: &str = "attachments-as-files-classic-next";
 
 /// The start of a detached record's body.
 const MAGIC: &[u8; 4] = b"EDT1";
@@ -525,6 +528,10 @@ pub struct Job {
     /// When it finished (0: running); `last` = what it was ("out" / "back" / "stop").
     pub finished: i64,
     pub last: String,
+    /// Putting back: classic Eudora's attachment files below this attachment id are still to
+    /// look at (0: not started); `classic_done` once they all are.
+    pub classic_next: i64,
+    pub classic_done: bool,
 }
 
 /// What Settings ▸ Data Files shows.
@@ -549,7 +556,11 @@ impl Library {
     /// The attachment files a message uses (their content hashes), noted before it's emptied
     /// from the Trash (`drop_unused_files`).
     pub(crate) fn attachment_files_of(&self, message: i64) -> Result<Vec<Vec<u8>>> {
-        let mut stmt = self.conn.prepare_cached("SELECT hash FROM detached_uses WHERE message = ?1")?;
+        // (classic Eudora's attachments: whose they are is in `old_attachments`)
+        let mut stmt = self.conn.prepare_cached(
+            "SELECT hash FROM detached_uses WHERE message = ?1
+             UNION SELECT a.hash FROM old_attachments o JOIN attachments a ON a.id = o.attachment WHERE o.message = ?1",
+        )?;
         Ok(stmt.query_map(params![message], |r| r.get(0))?.collect::<rusqlite::Result<_>>()?)
     }
 
@@ -568,7 +579,12 @@ impl Library {
             if !seen.insert(hash.clone()) {
                 continue;
             }
-            let used: bool = self.conn.query_row("SELECT EXISTS (SELECT 1 FROM detached_uses WHERE hash = ?1)", params![hash], |r| r.get(0))?;
+            let used: bool = self.conn.query_row(
+                "SELECT EXISTS (SELECT 1 FROM detached_uses WHERE hash = ?1)
+                     OR EXISTS (SELECT 1 FROM old_attachments o JOIN attachments a ON a.id = o.attachment WHERE a.hash = ?1)",
+                params![hash],
+                |r| r.get(0),
+            )?;
             if used {
                 continue;
             }
@@ -595,6 +611,10 @@ impl Library {
     pub fn set_attachment_file_options(&self, options: &Options) -> Result<()> {
         let embedded_folder = if options.embedded_folder.trim().is_empty() { String::new() } else { check_folder(&options.embedded_folder)? };
         let options = Options { folder: check_folder(&options.folder)?, embedded_folder, ..options.clone() };
+        // (classic Eudora's attachments looked at again under the new choices)
+        if options != self.attachment_file_options() {
+            self.set_setting(CLASSIC_NEXT, "0")?;
+        }
         self.set_setting(SETTING, &serde_json::to_string(&options)?)
     }
 
@@ -626,6 +646,9 @@ impl Library {
         }
         // (milliseconds: two clicks in a second are two requests)
         let at = chrono::Utc::now().timestamp_millis();
+        if kind != "stop" {
+            self.set_setting(CLASSIC_NEXT, "0")?;
+        }
         self.set_setting(REQUEST, &serde_json::to_string(&Request { kind: kind.into(), at })?)
     }
 
@@ -680,6 +703,18 @@ impl Library {
             self.conn.execute("DELETE FROM settings_items WHERE key = ?1", params![HIGH])?;
         }
 
+        // classic Eudora's attachments (stored apart from their messages by its import or Find
+        // Old Attachments): moved out too while this is on, unless Put Attachments Back was the
+        // last thing asked
+        let last_asked: Request = self.setting(REQUEST)?.and_then(|v| serde_json::from_str(&v).ok()).unwrap_or_default();
+        if options.on && last_asked.kind != "back" {
+            let (seen, files) = self.detach_classic(&options, limit)?;
+            looked += seen;
+            if files > 0 {
+                said.push(format!("{files} classic Eudora attachment{} kept as files", if files == 1 { "" } else { "s" }));
+            }
+        }
+
         // files of messages moved into Spam / Junk or back out
         let placed_now = self.recheck_places(limit)?;
         if placed_now > 0 {
@@ -704,7 +739,8 @@ impl Library {
                 }
                 "back" => {
                     job.kind = "back".into();
-                    job.total = self.conn.query_row("SELECT COUNT(*) FROM detached_messages", [], |r| r.get::<_, i64>(0))? as u64;
+                    job.total = self.conn.query_row("SELECT COUNT(*) FROM detached_messages", [], |r| r.get::<_, i64>(0))? as u64
+                        + self.conn.query_row(&format!("SELECT COUNT(*) {CLASSIC_OUT}"), params![i64::MAX], |r| r.get::<_, i64>(0))? as u64;
                 }
                 _ => job.finished = now(), // stop
             }
@@ -714,6 +750,22 @@ impl Library {
             job.kind.clear();
             job.finished = now();
             self.set_setting(JOB, &serde_json::to_string(&job)?)?;
+        }
+        // putting back: classic Eudora's attachment files first, then the messages
+        if job.kind == "back" && !job.classic_done {
+            let next = if job.classic_next == 0 { i64::MAX } else { job.classic_next };
+            match self.attach_classic(next, limit)? {
+                None => job.classic_done = true,
+                Some((last, seen, back)) => {
+                    job.classic_next = last;
+                    job.done += seen;
+                    job.changed += back;
+                    looked += seen;
+                    said.push(format!("Putting attachments back: {} of {}", crate::progress::thousands(job.done), crate::progress::thousands(job.total.max(job.done))));
+                }
+            }
+            self.set_setting(JOB, &serde_json::to_string(&job)?)?;
+            return Ok((looked > 0).then(|| (looked, said.join("; "))));
         }
         if !job.kind.is_empty() {
             let ids: Vec<i64> = if job.kind == "out" {
@@ -1073,6 +1125,133 @@ impl Library {
         }
     }
 
+    /// Classic Eudora's attachments still in the packs, after the cursor (`CLASSIC_NEXT`), up to
+    /// `limit`: each written into the folder chosen (once per content; an identical file
+    /// already kept is used), then its copy in the packs let go (Optimize takes the space back).
+    /// The options' limits apply as to other attachments. Returns (looked at, files kept).
+    fn detach_classic(&self, options: &Options, limit: usize) -> Result<(u64, u64)> {
+        let after: i64 = self.setting(CLASSIC_NEXT)?.and_then(|v| v.parse().ok()).unwrap_or(0);
+        let rows: Vec<(i64, Vec<u8>, i64, Location)> = {
+            let mut stmt = self.conn.prepare(
+                "SELECT a.id, a.hash, a.size, f.pack, f.pack_offset, f.pack_len FROM attachments a JOIN attachment_files f ON f.attachment = a.id
+                 WHERE a.id > ?1 AND EXISTS (SELECT 1 FROM old_attachments o WHERE o.attachment = a.id) ORDER BY a.id LIMIT ?2",
+            )?;
+            let rows = stmt.query_map(params![after, limit as i64], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, Library::location(r, 3)?)))?.collect::<rusqlite::Result<_>>()?;
+            rows
+        };
+        let Some(&(last, ..)) = rows.last() else { return Ok((0, 0)) };
+        let root = self.root.clone();
+        let mut new_files: Vec<NewFile> = Vec::new();
+        let mut out: Vec<i64> = Vec::new();
+        for (id, hash, size, at) in &rows {
+            let Ok(hash) = <[u8; 32]>::try_from(hash.as_slice()) else { continue };
+            // (the first message naming it gives the folder's variables; a picture when it's one
+            // shown in its message)
+            let first: Option<(i64, String, String)> = self
+                .conn
+                .query_row("SELECT message, name, kind FROM old_attachments WHERE attachment = ?1 ORDER BY message LIMIT 1", params![id], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
+                .optional()?;
+            let Some((message, name, kind)) = first else { continue };
+            let picture = kind == "embedded";
+            if (picture && !options.pictures) || (!options.programs && crate::saving::runnable(&name)) || (*size as u64) < options.min_kb * 1024 {
+                continue;
+            }
+            if self.detached_file(&hash, *size as u64, &new_files)?.is_none() {
+                let Ok(record) = self.packs.read(*at) else { continue };
+                if *blake3::hash(&record.raw).as_bytes() != hash {
+                    continue; // (damaged: left where it is)
+                }
+                let (date, raw) = match self.message_location(message)? {
+                    Some((loc, date)) => (date, self.packs.read_body(loc).map(|r| r.raw).unwrap_or_default()),
+                    None => (now(), Vec::new()),
+                };
+                let fill = self.fill_for(message, date, &raw)?;
+                let place = place_name(self.message_place(message)?.unwrap_or(Place::Normal));
+                let file = write_attachment_file(&root, &folder_from(&placed(options.folder_for(picture), place), &fill, &name), &name, &record.raw)?;
+                new_files.push((hash, file, *size as u64, place.to_string()));
+            }
+            out.push(*id);
+        }
+        self.conn.execute_batch("SAVEPOINT classic_files")?;
+        let result = (|| -> Result<()> {
+            for (hash, file, size, place) in &new_files {
+                self.conn.execute(
+                    "INSERT OR REPLACE INTO detached_files (hash, path, size, place) VALUES (?1, ?2, ?3, ?4)",
+                    params![&hash[..], file, *size as i64, place],
+                )?;
+            }
+            for id in &out {
+                self.conn.execute("DELETE FROM attachment_files WHERE attachment = ?1", params![id])?;
+            }
+            self.set_setting(CLASSIC_NEXT, &last.to_string())?;
+            Ok(())
+        })();
+        match result {
+            Ok(()) => self.conn.execute_batch("RELEASE classic_files")?,
+            Err(e) => {
+                let _ = self.conn.execute_batch("ROLLBACK TO classic_files; RELEASE classic_files");
+                return Err(e);
+            }
+        }
+        Ok((rows.len() as u64, out.len() as u64))
+    }
+
+    /// Put Attachments Back for classic Eudora's attachments kept as files: up to `limit` below
+    /// attachment id `before`, each file read (and checked) into the packs again; the file stays
+    /// where it is. None when there are no more; else (the last id, looked at, put back).
+    fn attach_classic(&self, before: i64, limit: usize) -> Result<Option<(i64, u64, u64)>> {
+        let rows: Vec<(i64, Vec<u8>, i64, String)> = {
+            let mut stmt = self.conn.prepare(&format!("SELECT a.id, a.hash, a.size, d.path {CLASSIC_OUT} ORDER BY a.id DESC LIMIT ?2"))?;
+            let rows = stmt.query_map(params![before, limit as i64], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))?.collect::<rusqlite::Result<_>>()?;
+            rows
+        };
+        let Some(&(last, ..)) = rows.last() else { return Ok(None) };
+        if self.packs.writing_pack().is_none() {
+            self.packs.start_writing()?;
+        }
+        let compression = self.compression();
+        let mut stored: Vec<(i64, Location)> = Vec::new();
+        for (id, hash, size, path) in &rows {
+            let Ok(bytes) = std::fs::read(file_path(&self.root, path)) else { continue }; // (missing: said when opened)
+            if bytes.len() as i64 != *size || blake3::hash(&bytes).as_bytes()[..] != hash[..] {
+                continue;
+            }
+            let Ok(hash) = <[u8; 32]>::try_from(hash.as_slice()) else { continue };
+            let name = path.rsplit('/').next().unwrap_or("attachment");
+            let meta = serde_json::to_vec(&serde_json::json!({ "attachment": name }))?;
+            let record = pack::encode(&bytes, hash, meta, &compression)?;
+            stored.push((*id, self.packs.append(&record)?));
+        }
+        self.packs.flush(true)?;
+        for (id, at) in &stored {
+            self.conn.execute(
+                "INSERT OR REPLACE INTO attachment_files (attachment, pack, pack_offset, pack_len) VALUES (?1, ?2, ?3, ?4)",
+                params![id, at.pack as i64, at.offset as i64, at.len as i64],
+            )?;
+        }
+        Ok(Some((last, rows.len() as u64, stored.len() as u64)))
+    }
+
+    /// A classic Eudora attachment kept as a file: its bytes, checked against what was kept.
+    pub(crate) fn classic_file_bytes(&self, attachment: i64) -> Result<Option<Vec<u8>>> {
+        let found: Option<(Vec<u8>, i64, String)> = self
+            .conn
+            .query_row(
+                "SELECT a.hash, d.size, d.path FROM attachments a JOIN detached_files d ON d.hash = a.hash WHERE a.id = ?1",
+                params![attachment],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+            )
+            .optional()?;
+        let Some((hash, size, path)) = found else { return Ok(None) };
+        let full = file_path(&self.root, &path);
+        let err = |detail: &str| Error::AttachmentFile { path: full.display().to_string(), detail: detail.into() };
+        let bytes = std::fs::read(&full).map_err(|_| err("is missing"))?;
+        if bytes.len() as i64 != size || blake3::hash(&bytes).as_bytes()[..] != hash[..] {
+            return Err(err("was changed"));
+        }
+        Ok(Some(bytes))
+    }
+
     /// The kept file for an attachment of this content, when there is one and it's unchanged
     /// in size (opening it opens that file).
     pub fn attachment_file_for(&self, bytes: &[u8]) -> Option<PathBuf> {
@@ -1081,6 +1260,12 @@ impl Library {
         Some(file_path(&self.root, &file))
     }
 }
+
+/// Classic Eudora's attachments kept as files (not in the packs): the FROM clause, ?1 = below
+/// this attachment id.
+const CLASSIC_OUT: &str = "FROM attachments a JOIN detached_files d ON d.hash = a.hash
+     WHERE a.id < ?1 AND NOT EXISTS (SELECT 1 FROM attachment_files f WHERE f.attachment = a.id)
+       AND EXISTS (SELECT 1 FROM old_attachments o WHERE o.attachment = a.id)";
 
 /// A file written in a batch: its hash, path, size, and place ("", "Spam", "Junk").
 type NewFile = ([u8; 32], String, u64, String);

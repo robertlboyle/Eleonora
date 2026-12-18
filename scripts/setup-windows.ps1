@@ -1,4 +1,4 @@
-# Sets up a Windows 10 or 11 computer to build Eudora (BUILDING.md). Checks what's installed and
+# Sets up a Windows 10 or 11 computer to build Eleonora (BUILDING.md). Checks what's installed and
 # installs only what's missing, through winget (Windows' own package manager); each install may
 # ask for an administrator's approval.
 #

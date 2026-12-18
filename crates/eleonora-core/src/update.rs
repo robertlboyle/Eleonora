@@ -900,7 +900,7 @@ mod tests {
 
     #[test]
     fn a_download_must_match_its_checksum() {
-        let dir = std::env::temp_dir().join(format!("eudora-update-test-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("eleonora-update-test-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let release = Release { version: "0.2.0".into(), file: "x.exe".into(), size: 3, sha256: "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad".into(), notes: String::new(), published: String::new() };
         std::fs::write(dir.join("x.exe"), b"abc").unwrap();

@@ -13,8 +13,10 @@
 <tr><td>Check Mail</td><td><kbd>Ctrl</kbd>+<kbd>M</kbd></td><td>Check every account now. <a href="#checking">More</a></td></tr>
 <tr><td>Work Offline</td><td></td><td>Stay off the network. <a href="#pause">More</a></td></tr>
 <tr><td>Print…</td><td><kbd>Ctrl</kbd>+<kbd>P</kbd></td><td>Print the message. <a href="#printing">More</a></td></tr>
+<tr><td>Print Preview…</td><td></td><td>The page as it prints, with Print Setup (header lines, text size, attachments, shaded quotes). <a href="#printing">More</a></td></tr>
 <tr><td>Import…</td><td></td><td>Bring in old mail. <a href="#import">More</a></td></tr>
 <tr><td>Import from Classic Eudora…</td><td></td><td>Choose exactly what comes in from classic Eudora's folder: mailboxes, personalities, filters, nicknames, signatures, labels. <a href="#classic-settings">More</a></td></tr>
+<tr><td>Import from an Eleonora Backup…</td><td></td><td>Bring another computer's mail into this library from its backup, replacing nothing. <a href="#import-backup">More</a></td></tr>
 <tr><td>Export ▸ Messages as .eml or .msg Files…</td><td></td><td>Export the chosen messages, or every message a search found, into a folder as .eml or .msg files. <a href="#save-as-files">More</a></td></tr>
 <tr><td>Export ▸ Classic Eudora…</td><td></td><td>Write your mail, rules, and address book as files classic Eudora 7 opens. <a href="#classic-export">More</a></td></tr>
 <tr><td>Back Up Eleonora…</td><td></td><td><a href="#backup">More</a></td></tr>
@@ -33,6 +35,7 @@
 <tr><td>Select All</td><td><kbd>Ctrl</kbd>+<kbd>A</kbd></td><td>All the text in the field or message you're in; else every message in the list.</td></tr>
 <tr><td>Find Messages…</td><td><kbd>Ctrl</kbd>+<kbd>F</kbd></td><td>The search box (Classic: the Find Messages window). <a href="#search">More</a></td></tr>
 <tr><td>Advanced Search… (Modern; also the sliders button beside the search box)</td><td></td><td>Build a search from several conditions. <a href="#advanced-search">More</a></td></tr>
+<tr><td>Find Attachments… (Classic: Edit ▸ Find ▸ Find Attachments…)</td><td></td><td>Every file attached to your mail, by name or kind. <a href="#search-attachments">More</a></td></tr>
 <tr><td>Find Text…</td><td><kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>F</kbd> (Classic: <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>F</kbd>)</td><td>Find words in a message. <a href="#find-text">More</a></td></tr>
 <tr><td>Find Again (Classic: Find Text Again)</td><td><kbd>F3</kbd></td><td></td></tr>
 <tr><td>Check Spelling</td><td><kbd>Ctrl</kbd>+<kbd>6</kbd></td><td><a href="#spelling">More</a></td></tr>
@@ -72,6 +75,12 @@
 <tr><td>Spam (Classic: Junk)</td><td><kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>J</kbd> (Classic with "Ctrl+J for Junk": <kbd>Ctrl</kbd>+<kbd>J</kbd>)</td><td><a href="#spam-marking">More</a></td></tr>
 <tr><td>Not Spam (Classic: Not Junk)</td><td><kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>J</kbd></td><td></td></tr>
 <tr><td>Delete</td><td><kbd>Ctrl</kbd>+<kbd>D</kbd></td><td><a href="#moving">More</a></td></tr>
+<tr><td>Make Address Book Entry… (Outlook and Thunderbird: Add Senders to Address Book…)</td><td><kbd>Ctrl</kbd>+<kbd>K</kbd> (Classic)</td><td>The chosen messages' senders into the address book. <a href="#contacts-photos">More</a></td></tr>
+<tr><td>Mail on Server… (Special; the other looks: beside Empty Trash)</td><td></td><td>A POP3 server's messages: delete there, or fetch one left for its size. <a href="#mail-on-server">More</a></td></tr>
+<tr><td>Edit Message… (Classic: Change ▸ Message Text…)</td><td></td><td>Change a received message; the original is kept. <a href="#edit-message">More</a></td></tr>
+<tr><td>Stationery…</td><td></td><td>Messages kept to start from, with fill-ins. <a href="#stationery">More</a></td></tr>
+<tr><td>Remind Me… / Reminders…</td><td></td><td>Bring the message back at a time; every reminder to come. <a href="#reminders">More</a></td></tr>
+<tr><td>Shred… (Outlook: Permanently Delete…; Thunderbird: Delete Permanently…; Gmail and Yahoo: Delete Forever…)</td><td><kbd>Shift</kbd>+<kbd>Delete</kbd></td><td>Deleted for good at once, the Trash skipped. <a href="#shred">More</a></td></tr>
 </table>
 
 <h2>Transfer</h2>
@@ -119,16 +128,17 @@
 <h2>Help</h2>
 <table>
 <tr><td>Eleonora Help</td><td><kbd>F1</kbd> (Mac: <kbd>⌘</kbd>+<kbd>?</kbd>)</td><td>This manual.</td></tr>
+<tr><td>The Manual as a PDF…</td><td></td><td>This manual as one PDF file, from software.planet.net, to save and read offline or print. <a href="#welcome">More</a></td></tr>
 <tr><td>Statistics…</td><td></td><td>Modern mode. <a href="#statistics">More</a></td></tr>
 <tr><td>Check for Updates…</td><td></td><td><a href="#updates">More</a></td></tr>
-<tr><td>About Eleonora</td><td></td><td>The version, when this copy was built, and speed statistics.</td></tr>
+<tr><td>About Eleonora</td><td></td><td>The version, when this copy was built, where the program and its library are, and speed statistics.</td></tr>
 </table>
 <p>On the Mac, Check for Updates… and About Eleonora are in the Eleonora menu instead.</p>
 </section>
 
 <section id="ref-shortcuts" data-title="Keyboard shortcuts" data-index="keyboard shortcuts; keys; hotkeys; accelerators; Mac keys; Command key">
 <h1>Keyboard shortcuts</h1>
-<p>On the Mac, use <kbd>⌘</kbd> for <kbd>Ctrl</kbd> and <kbd>⌥</kbd> for <kbd>Alt</kbd>.</p>
+<p>On the Mac, use <kbd>⌘</kbd> for <kbd>Ctrl</kbd> and <kbd>⌥</kbd> for <kbd>Alt</kbd>. Every shortcut a menu shows works wherever the keyboard is: in the list of messages, in a message, or in one you're writing. In a text box, the keys for text stay the box's (<kbd>Ctrl</kbd>+<kbd>A</kbd>, <kbd>C</kbd>, <kbd>V</kbd>, <kbd>X</kbd>, <kbd>Z</kbd>, <kbd>Y</kbd>, <kbd>B</kbd>, <kbd>I</kbd>, <kbd>U</kbd>, <kbd>K</kbd>), and commands that change the selected messages, such as <kbd>Ctrl</kbd>+<kbd>D</kbd>, don't work there, so typing in the search box never deletes mail.</p>
 <table>
 <tr><th>Keys</th><th>Modern</th><th>Classic</th></tr>
 <tr><td><kbd>F1</kbd> (Mac: <kbd>⌘</kbd>+<kbd>?</kbd>)</td><td colspan="2">Eleonora Help</td></tr>
@@ -141,6 +151,7 @@
 <tr><td><kbd>Ctrl</kbd>+<kbd>M</kbd></td><td colspan="2">Check Mail</td></tr>
 <tr><td><kbd>Ctrl</kbd>+<kbd>T</kbd></td><td colspan="2">Send Queued Messages</td></tr>
 <tr><td><kbd>Ctrl</kbd>+<kbd>D</kbd>, <kbd>Delete</kbd></td><td colspan="2">Delete</td></tr>
+<tr><td><kbd>Shift</kbd>+<kbd>Delete</kbd></td><td colspan="2">Shred: delete for good, the Trash skipped</td></tr>
 <tr><td><kbd>Ctrl</kbd>+<kbd>Z</kbd></td><td colspan="2">Undo</td></tr>
 <tr><td><kbd>Ctrl</kbd>+<kbd>Y</kbd></td><td colspan="2">Redo</td></tr>
 <tr><td><kbd>Ctrl</kbd>+<kbd>A</kbd></td><td colspan="2">Select All</td></tr>
@@ -159,7 +170,7 @@
 <tr><td><kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>J</kbd></td><td>Not Spam</td><td>Not Junk</td></tr>
 <tr><td><kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>G</kbd>, <kbd>Insert</kbd></td><td colspan="2">Flag as To Do</td></tr>
 <tr><td><kbd>Ctrl</kbd>+<kbd>L</kbd></td><td colspan="2">Address Book</td></tr>
-<tr><td><kbd>Ctrl</kbd>+<kbd>F4</kbd></td><td colspan="2">Close the message window in front (open inside, in a window of its own, or being written)</td></tr>
+<tr><td><kbd>Ctrl</kbd>+<kbd>F4</kbd></td><td colspan="2">Close the message window in front (open inside, in a window of its own, or being written); with none, the message in the reading pane; then the mailbox, back to the one open before it</td></tr>
 <tr><td><kbd>F7</kbd></td><td>Show All Headers</td><td>Blah Blah Blah</td></tr>
 <tr><td><kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>Space</kbd></td><td colspan="2">Read Aloud (again: stop reading); in every look, as in Outlook</td></tr>
 <tr><td><kbd>Ctrl</kbd>+<kbd>P</kbd></td><td colspan="2">Print</td></tr>
@@ -191,17 +202,17 @@
 <p>Categories are down the left; a category with several pages opens its list of pages beneath it. Each setting is a card on the right. The same setting is the same everywhere: only its place changes with the look.</p>
 <h3>The Eleonora look</h3>
 <table>
-<tr><th>Accounts</th><td><b>Mail accounts</b>: add Microsoft, Google, and other accounts, contacts and calendars from CardDAV / CalDAV servers (<a href="#add-dav">how</a>), names, Change… (IMAP and POP3 switch there; which IMAP folders download, <a href="#add-imap">more</a>; Troubleshoot Receiving…, <a href="#trouble-receiving">more</a>; Troubleshoot Sending…, <a href="#trouble-smtp">more</a>), Remove… (<a href="#remove-account">more</a>), Changes on the server… (<a href="#local-only">more</a>), Import from Classic Eudora…, Sign in to Microsoft 365 again (<a href="#add-microsoft">more</a>). <b>Shared mailboxes</b> (<a href="#shared-mailboxes">more</a>). <b>Checking for mail</b>: download while Eleonora is open, the Online Archive, all of the shared mailboxes, Gmail while nobody uses Eleonora here (<a href="#checking">more</a>, <a href="#gmail-limits">Gmail</a>).</td></tr>
+<tr><th>Accounts</th><td><b>Mail accounts</b>: add Microsoft, Google, and other accounts, contacts and calendars from CardDAV / CalDAV servers (<a href="#add-dav">how</a>), names, Change… (IMAP and POP3 switch there; which IMAP folders download, <a href="#add-imap">more</a>; Troubleshoot Receiving…, <a href="#trouble-receiving">more</a>; Troubleshoot Sending…, <a href="#trouble-smtp">more</a>), Remove… (<a href="#remove-account">more</a>), Changes on the server… (<a href="#local-only">more</a>), Aliases… (<a href="#aliases">more</a>), Import from Classic Eudora…, Sign in to Microsoft 365 again (<a href="#add-microsoft">more</a>). <b>Shared mailboxes</b> (<a href="#shared-mailboxes">more</a>). <b>Checking for mail</b>: download while Eleonora is open, the Online Archive, all of the shared mailboxes, Gmail while nobody uses Eleonora here (<a href="#checking">more</a>, <a href="#gmail-limits">Gmail</a>).</td></tr>
 <tr><th>Appearance</th><td><b>Look and theme</b> (<a href="#looks">more</a>). <b>Language and clock</b> (<a href="#ref-language">more</a>). <b>Message list</b>: organize by folders or labels, columns, how many hours Other Recent Mail shows.</td></tr>
 <tr><th>Reading</th><td><b>Pictures from the web</b>: fetch or keep, people in your Address Book, senders whose pictures always show.</td></tr>
-<tr><th>Writing</th><td><b>Replies and quoting</b> (<a href="#reply-forward">more</a>). <b>Signatures</b>, edited right on the page. <b>Spelling</b>: the language, underlining misspelled words as you type (on or off), fixing them as you type (<a href="#spelling">more</a>). <b>Address completion</b>. <b>Subjects</b>: let me edit the subjects of messages (<a href="#edit-subject">more</a>).</td></tr>
+<tr><th>Writing</th><td><b>Replies and quoting</b> (<a href="#reply-forward">more</a>). <b>Signatures</b>, edited right on the page. <b>Spelling</b>: the language, underlining misspelled words as you type (on or off), fixing them as you type (<a href="#spelling">more</a>). <b>Address completion</b>. <b>Subjects</b>: let me edit the subjects of messages (<a href="#edit-subject">more</a>). <b>Word completion and emoji</b>: offer the rest of long words, offer emoji after a colon (<a href="#word-completion">more</a>). <b>Before sending</b>: ask about a forgotten attachment, warn when a message may look like spam (<a href="#before-send">more</a>).</td></tr>
 <tr><th>Organizing</th><td><b>Labels</b> (<a href="#marks">more</a>). <b>Rules</b>, <b>Spam filter</b>, and <b>Subscriptions</b>, each with its editor on the page.</td></tr>
 <tr><th>Calendar and To Do</th><td><b>Calendar</b>: the first day of the week, the business day. <b>Meetings and places</b>: Google Maps key, Zoom room and Zoom app (<a href="#appointments">more</a>). <b>To Do</b>: Twos (<a href="#todo">more</a>).</td></tr>
 <tr><th>Accessibility and sound</th><td><b>Text size and buttons</b>. <b>Read aloud and voices</b>, and saying who a message goes to before sending (<a href="#access-speech">more</a>). <b>New mail sound</b> (<a href="#access-sound">more</a>).</td></tr>
 <tr><th>Data Files</th><td>Where your mail is kept on this computer (it was called the library). <b>Where your library is</b>: its folder, and Move the Library… (<a href="#move-library">more</a>). <b>Mail kept on this computer</b> (<a href="#keep-period">more</a>). <b>Attachments as files</b> (<a href="#attachment-files">more</a>). <b>Back up and restore</b> (<a href="#backup">more</a>). <b>Import and export</b>: Import…, Find Old Attachments…, Export to Classic Eudora…, and keeping a classic Eudora copy current (<a href="#classic-copy">more</a>). <b>Original copies</b> (<a href="#keep-originals">more</a>). <b>Space from deleted mail</b>: Optimize Data Files….</td></tr>
 <tr><th>Sync</th><td><b>Sync between your computers</b>.</td></tr>
 <tr><th>AI models and agents</th><td><b>AI models</b>: the models Draft with AI uses, their keys, Test (<a href="#draft-with-ai">more</a>). <b>AI agents</b>: the connector's settings to copy into an AI app (<a href="#ai-agents">more</a>).</td></tr>
-<tr><th>Privacy and security</th><td><b>Programs and plugins</b>: what other programs may do, their log, Plugins… (<a href="#api">more</a>). <b>Saved passwords and sign-ins</b>: Forget Sign-ins….</td></tr>
+<tr><th>Privacy and security</th><td><b>Programs and plugins</b>: what other programs may do, their log, Plugins… (<a href="#api">more</a>). <b>Saved passwords and sign-ins</b>: Forget Sign-ins…. <b>Certificates</b>: yours (Import Your Certificate…), Sign new messages, Encrypt new messages, other people's (Add a Certificate…) (<a href="#smime">more</a>).</td></tr>
 <tr><th>Advanced</th><td><b>Speed and maintenance</b>: memory for speed, with the most each choice can use on this computer worked out from your database's size and the computer's memory, and when maintenance runs (<a href="#maintenance">more</a>). <b>Updates</b> (<a href="#updates">more</a>).</td></tr>
 </table>
 <h3>The Classic Eudora look</h3>
@@ -213,7 +224,7 @@
 
 <section id="ref-language" data-title="Language, dates, and times" data-index="language; languages; translation; Spanish; Español; French; Français; German; Deutsch; Portuguese; Português; Brazilian Portuguese; European Portuguese; Portugal; Dutch; Nederlands; Norwegian; Norsk; Japanese; 日本語; Italian; Italiano; Chinese; Simplified Chinese; 简体中文; 中文; Korean; 한국어; Slovenian; Slovenščina; Swedish; Svenska; Danish; Dansk; Finnish; Suomi; Polish; Polski; Czech; Čeština; Slovak; Slovenčina; Hungarian; Magyar; Greek; Ελληνικά; Ukrainian; Українська; Russian; Русский; Catalan; Català; Romanian; Română; Croatian; Hrvatski; Bulgarian; Български; Lithuanian; Lietuvių; Latvian; Latviešu; Estonian; Eesti; manual in other languages; Google Translate; translated manual; date format; time format; 12-hour; 24-hour; AM; PM; clock; region; locale; regional format">
 <h1>Language, dates, and times</h1>
-<p>Eleonora's window speaks <b>English, Bulgarian, Catalan, Croatian, Czech, Danish, Dutch, Estonian, Finnish, French, German, Greek, Hungarian, Italian, Japanese, Korean, Latvian, Lithuanian, Norwegian (Bokmål), Polish, Portuguese (Brazil and Portugal), Romanian, Russian, Simplified Chinese, Slovak, Slovenian, Spanish, Swedish, and Ukrainian</b>. Choose one in <span class="ui">Settings ▸ Language</span> (in the Eleonora look under Appearance; in the others under General or Display; or type <b>language</b> in Settings' search box).</p>
+<p>Eleonora's window speaks <b>English, Bulgarian, Catalan, Croatian, Czech, Danish, Dutch, Estonian, Finnish, French, German, Greek, Hungarian, Italian, Japanese, Korean, Latvian, Lithuanian, Norwegian (Bokmål), Polish, Portuguese (Brazil and Portugal), Romanian, Russian, Simplified Chinese, Slovak, Slovenian, Spanish, Swedish, and Ukrainian</b>. Choose one with the <b>language</b> button at the right of the toolbar (beside the palette: a click opens the list), or in <span class="ui">Settings ▸ Language</span> (in the Eleonora look under Appearance; in the others under General or Display; or type <b>language</b> in Settings' search box).</p>
 <ul>
 <li><b>As the computer's language</b> (the first choice, and what Eleonora uses until you choose): the computer's display language when Eleonora has it, else English. On Windows that's Settings ▸ Time &amp; language ▸ Language; on a Mac, System Settings ▸ General ▸ Language &amp; Region. A computer set to Traditional Chinese (as in Taiwan, Hong Kong, or Macau) stays in English, since Eleonora's Chinese is Simplified; choose it by name if you read it.</li>
 <li><b>A language by name</b> keeps Eleonora in that language whatever the computer uses.</li>
@@ -273,7 +284,7 @@
 <tr><th>Send / Receive</th><td>Send/Receive All Folders (<kbd>F9</kbd>), Send All, Outbox, Work Offline, pause and resume downloading, Show Progress</td></tr>
 <tr><th>Folder</th><td>New Folder… (<kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>E</kbd>), Go to Folder… (<kbd>Ctrl</kbd>+<kbd>Y</kbd>), Inbox, All Mail, Junk Email, Deleted Items, Empty Deleted Items…, Subscriptions…, Clean Up (Optimize Library)…</td></tr>
 <tr><th>View</th><td>Mail (<kbd>Ctrl</kbd>+<kbd>1</kbd>), Calendar (<kbd>Ctrl</kbd>+<kbd>2</kbd>), People (<kbd>Ctrl</kbd>+<kbd>3</kbd>), Tasks (<kbd>Ctrl</kbd>+<kbd>4</kbd>), Folder Pane, Columns…, Hide Mail I Sent, Message Headers, View Source, Why in these Views?, Previous Item (<kbd>Ctrl</kbd>+<kbd>,</kbd>), Next Item (<kbd>Ctrl</kbd>+<kbd>.</kbd>)</td></tr>
-<tr><th>Help</th><td>Eleonora Help (<kbd>F1</kbd>; Mac: <kbd>⌘</kbd>+<kbd>?</kbd>), Statistics…, Check for Updates…, About Eleonora</td></tr>
+<tr><th>Help</th><td>Eleonora Help (<kbd>F1</kbd>; Mac: <kbd>⌘</kbd>+<kbd>?</kbd>), The Manual as a PDF…, Statistics…, Check for Updates…, About Eleonora</td></tr>
 </table>
 <h2>Thunderbird-style</h2>
 <p>Thunderbird's menu bar and shortcuts.</p>
@@ -284,7 +295,7 @@
 <tr><th>Go</th><td>Next Message, Previous Message, Inbox, All Mail, Folder… (<kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>M</kbd>), Mail (<kbd>Ctrl</kbd>+<kbd>1</kbd>), Calendar (<kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>C</kbd>), Tasks (<kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>D</kbd>)</td></tr>
 <tr><th>Message</th><td>Reply (<kbd>Ctrl</kbd>+<kbd>R</kbd>), Reply to All (<kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>R</kbd>), Forward (<kbd>Ctrl</kbd>+<kbd>L</kbd>), Redirect (<kbd>Ctrl</kbd>+<kbd>B</kbd>), Edit as New Message… (<kbd>Ctrl</kbd>+<kbd>E</kbd>), Tag…, Mark ▸ (As Read, As Unread, As Junk, As Not Junk, Starred), Priority ▸, Move To… (<kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>V</kbd>), Copy To…, Delete Message (<kbd>Ctrl</kbd>+<kbd>D</kbd>), Attach File(s)… (<kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>A</kbd>), Send Now (<kbd>Ctrl</kbd>+<kbd>Enter</kbd>), Send Later… (<kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>Enter</kbd>)</td></tr>
 <tr><th>Tools</th><td>Address Book (<kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>B</kbd>), Activity Manager, Message Filters…, Run Filters on Folder, Create Filter From Message…, Run Junk Mail Controls…, Junk Mail Settings…, Subscriptions…, Add-ons…, Import…, Export (Back Up)…, Export Messages as .eml or .msg Files…, Export to Classic Eudora…, Restore…, Account Settings, Settings (<kbd>Ctrl</kbd>+<kbd>,</kbd>)</td></tr>
-<tr><th>Help</th><td>Eleonora Help (<kbd>F1</kbd>; Mac: <kbd>⌘</kbd>+<kbd>?</kbd>), Statistics…, Check for Updates…, About Eleonora</td></tr>
+<tr><th>Help</th><td>Eleonora Help (<kbd>F1</kbd>; Mac: <kbd>⌘</kbd>+<kbd>?</kbd>), The Manual as a PDF…, Statistics…, Check for Updates…, About Eleonora</td></tr>
 </table>
 <h2>Mac Mail-style</h2>
 <p>Mail's menu bar on the Mac, with its shortcuts (<kbd>Ctrl</kbd> on Windows and Linux, <kbd>⌘</kbd> on the Mac).</p>
@@ -296,7 +307,7 @@
 <tr><th>Mailbox</th><td>Get All New Mail (<kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>N</kbd>), Send All, Take All Accounts Offline, New / Rename / Delete Mailbox…, Remove Account…, Go to Inbox (<kbd>Ctrl</kbd>+<kbd>1</kbd>), Go to All Mail, Go to Mailbox…, Erase Deleted Items…, Unsubscribe…, Rebuild (Optimize Data Files)…</td></tr>
 <tr><th>Message</th><td>Send Again (<kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>D</kbd>), Reply (<kbd>Ctrl</kbd>+<kbd>R</kbd>), Reply All (<kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>R</kbd>), Forward (<kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>F</kbd>), Redirect (<kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>E</kbd>), Mark ▸ As Read (<kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>U</kbd>) / As Unread / As Junk Mail (<kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>J</kbd>) / As Not Junk Mail, Flag (To Do) (<kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>L</kbd>), Label…, Edit Subject…, Move to… (<kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>T</kbd>), Copy to…, Apply Rules (<kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>L</kbd>), New Rule from Message…, Rules…, Delete (<kbd>Ctrl</kbd>+<kbd>Backspace</kbd>), Send Message, Send Later…</td></tr>
 <tr><th>Window</th><td>Message Viewer (<kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>N</kbd>), Calendar, Contacts, Reminders (To Do), Activity (<kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>0</kbd>)</td></tr>
-<tr><th>Help</th><td>Eleonora Help (<kbd>F1</kbd>; Mac: <kbd>⌘</kbd>+<kbd>?</kbd>), Statistics…, Check for Updates…, About Eleonora</td></tr>
+<tr><th>Help</th><td>Eleonora Help (<kbd>F1</kbd>; Mac: <kbd>⌘</kbd>+<kbd>?</kbd>), The Manual as a PDF…, Statistics…, Check for Updates…, About Eleonora</td></tr>
 </table>
 <h2>Gmail-style and Yahoo-style</h2>
 <p>Gmail and Yahoo Mail have no menu bar, so these looks have a short one in their own words.</p>
@@ -313,9 +324,11 @@
 <section id="ref-context" data-title="Right-click menus" data-index="right-click; context menu; message menu; folder menu">
 <h1>Right-click menus</h1>
 <h2>A message (or several)</h2>
-<p>Reply, Reply to All, Forward, Flag as To Do, Add to Trips; Transfer To…, Copy To…, Delete; Spam, Not Spam, Sort with the Spam Filter…, Run My Rules, Why? (Spam Filter), Why in these Views?; Export as .eml or .msg Files…, View Source; and any commands your plugins add. Right-clicking a message that's part of a selection keeps the selection.</p>
+<p>Reply, Reply to All, Forward, Flag as To Do, Add to Trips; Transfer To…, Copy To…, Delete; Spam, Not Spam, Mark Sender as High Priority (<a href="#high-priority-senders">more</a>), Sort with the Spam Filter…, Run My Rules, Why? (Spam Filter), Why in these Views?; Export as .eml or .msg Files…, View Source; and any commands your plugins add. Right-clicking a message that's part of a selection keeps the selection.</p>
 <h2>A folder, account, or tree</h2>
-<p>Mark All as Read; New Mailbox… / New Mailbox Inside…; Rename…; Move Mailbox To…; Delete… (type Yes to confirm); on an account Account Settings… (IMAP, POP3) and Remove Account…; for shared mailboxes Make it active / Make it inactive / Remove from Eleonora….</p>
+<p>Mark All as Read; Check Now; on an account or shared mailbox Check Manually Only (<a href="#check-manual">more</a>); New Mailbox… / New Mailbox Inside…; Rename…; Move Mailbox To…; Delete… (type Yes to confirm); on an account Account Settings… (IMAP, POP3) and Remove Account…; for shared mailboxes Make it active / Make it inactive / Remove from Eleonora…; on the Shared Mailboxes heading and each shared mailbox Shared Mailbox Settings… (Settings at the shared mailboxes).</p>
+<h2>An address above a message (From, To, Cc)</h2>
+<p>Mark as a High Priority Sender (or Remove from High Priority Senders), Mark Everyone at its domain as High Priority, Copy Address, New Message To Them. See <a href="#high-priority-senders">High priority senders</a>.</p>
 <h2>A calendar event</h2>
 <p>See <a href="#calendar">The calendar</a>.</p>
 <h2>The column headings</h2>
@@ -326,7 +339,7 @@
 <h1>Files and folders Eleonora uses</h1>
 <table>
 <tr><th>The library</th><td>At first: Windows <code>%LOCALAPPDATA%\Eleonora\Library</code>; Mac <code>~/Library/Application Support/Eleonora/Library</code>; Linux <code>~/.local/share/eleonora/library</code>. It can be anywhere else (see <a href="#move-library">Keeping the library somewhere else</a>); Eleonora remembers the one it last opened (<code>last-library.txt</code> in Eleonora's own folder, beside the usual library's). <span class="ui">Settings ▸ Data Files ▸ Where your library is</span> shows where it is now.</td></tr>
-<tr><th>Inside it</th><td><code>packs</code> (every message's original bytes, compressed: <a href="#mail-storage">How your mail is stored</a>), <code>dicts</code> (the compression dictionaries the packs need), <code>eleonora.db</code> (folders, accounts, rules, settings; <code>eudora.db</code> in a library from before 2.0.0 until Eleonora first opens it), <code>index</code> and <code>header-index</code> (search), <code>Attachments</code> (files you opened or saved), <code>logs/download.log</code> (what the background download did), <code>logs/import.log</code> (each import from classic Eudora, step by step, with times).</td></tr>
+<tr><th>Inside it</th><td><code>packs</code> (every message's original bytes, compressed: <a href="#mail-storage">How your mail is stored</a>), <code>dicts</code> (the compression dictionaries the packs need), <code>eleonora.db</code> (folders, accounts, rules, settings; <code>eudora.db</code> in a library from before 2.0.0 until Eleonora first opens it), <code>index</code> and <code>header-index</code> (search), <code>Attachments</code> (files you opened or saved), <code>logs/download.log</code> (what the background download did), <code>logs/import.log</code> (each import from classic Eudora, step by step, with times), <code>imports</code> (a short report of each import of mail files, and <code>download-last.json</code>, the last check's report; earlier versions wrote a <code>download-</code><i>number</i><code>.json</code> for every check, which Eleonora now removes by itself, and which are safe to delete).</td></tr>
 <tr><th>The message viewer</th><td>Attachments it opens, and messages it hands to Eleonora's window for Reply or Forward, go in <code>Eleonora msg</code> in the system's temporary folder (Windows <code>%TEMP%\Eleonora msg</code>), removed after a day.</td></tr>
 <tr><th>Passwords and sign-ins</th><td>Windows Credential Manager; the Mac's Keychain; the phone's keychain or keystore. Never in the library.</td></tr>
 <tr><th>The program</th><td>Windows <code>%LOCALAPPDATA%\Programs\Eleonora</code> (or Program Files when installed for everyone); Mac <code>Applications/Eleonora.app</code>.</td></tr>

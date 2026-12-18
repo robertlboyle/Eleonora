@@ -52,7 +52,7 @@ pub fn sort_args() -> (Option<PathBuf>, Vec<PathBuf>) {
     for arg in std::env::args_os().skip(1).map(PathBuf::from) {
         // (Linux passes files as file:// addresses too)
         let arg = match arg.to_str().and_then(|s| s.strip_prefix("file://")) {
-            Some(rest) => PathBuf::from(eudora_core_url_path(rest)),
+            Some(rest) => PathBuf::from(eleonora_core_url_path(rest)),
             None => arg,
         };
         if is_mailto(&arg) || is_compose(&arg) {
@@ -67,7 +67,7 @@ pub fn sort_args() -> (Option<PathBuf>, Vec<PathBuf>) {
 }
 
 /// A file:// address's path (%XX decoded).
-fn eudora_core_url_path(rest: &str) -> String {
+fn eleonora_core_url_path(rest: &str) -> String {
     let b = rest.as_bytes();
     let mut out = Vec::new();
     let mut i = 0;
@@ -216,7 +216,7 @@ fn open_file(handle: &tauri::AppHandle, path: &Path) -> Result<(), String> {
         }
         Some("ics") => {
             let bytes = read_limited(path, eleonora_core::ics::ICS_MAX)?;
-            let file = eleonora_core::ics::read(&String::from_utf8_lossy(&bytes));
+            let file = eleonora_core::ics::read(&eleonora_core::invites::calendar_text(&bytes, None).unwrap_or_default());
             let number = {
                 let mut list = ICS.lock().unwrap_or_else(|e| e.into_inner());
                 list.push((name.clone(), file));

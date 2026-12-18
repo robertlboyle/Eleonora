@@ -55,6 +55,11 @@ pub struct ClassicMailbox {
     pub bytes: u64,
     /// Its .toc is there (each message's status, priority, and label).
     pub toc: bool,
+    /// Its file as it is in the classic folder ("In.mbx", "Business.fol/Clients.mbx"), or the
+    /// message files' count for loose ones: what a report names.
+    pub file: String,
+    /// Message files lying loose in a folder (saved messages, not a mailbox): never a .toc.
+    pub loose: bool,
 }
 
 /// What's in a classic Eudora folder's settings.
@@ -82,7 +87,7 @@ pub struct ClassicSettings {
     pub check_minutes: u32,
     /// Files in Attach and Embedded (attachments and pictures the mailboxes point to).
     pub attachment_files: usize,
-    /// Stationery files (Eleonora has no stationery: listed, not brought in).
+    /// Stationery files (brought in with Tools ▸ Stationery ▸ Import Classic Stationery…).
     pub stationery: usize,
     /// The parts that aren't there or can't be read, each saying what won't be imported.
     pub missing: Vec<String>,
@@ -171,6 +176,11 @@ pub struct ClassicChoice {
     pub merge_account: Option<bool>,
     /// Each message's status, priority, and label from its mailbox's .toc.
     pub marks: bool,
+    /// Ignore the .toc to bring in the "missing" messages: those a mailbox file still holds that
+    /// its .toc no longer lists (moved or deleted in classic Eudora), into "Recovered from classic
+    /// Eudora/<mailbox>", only those the library doesn't already have. Off (the default) = the
+    /// .toc is followed wherever there is one, so mail moved in classic doesn't come in twice.
+    pub ignore_toc: bool,
     /// The attachments in Attach / Embedded, joined to their messages.
     pub attachments: bool,
     pub signatures: bool,
@@ -247,6 +257,57 @@ fn read_ini(path: &Path, into: &mut Ini) {
         if let Some((k, v)) = line.split_once('=') {
             into.entry(section.clone()).or_default().insert(k.trim().to_ascii_lowercase(), v.trim().to_string());
         }
+    }
+}
+
+/// The messages a classic .mbx still holds, by its .toc. Classic Eudora's Transfer and Delete take
+/// a message's summary out of the .toc but leave its bytes in the .mbx until the mailbox is
+/// compacted, so an .mbx can hold mail since moved to another mailbox (an In.mbx holding
+/// messages also in another .mbx) or deleted. A .toc that can be read is always followed, even one
+/// that seems out of date (the import log says so); None = read every message: no .toc, or one
+/// that can't be read. The messages it leaves out come in only when asked
+/// (`ImportOptions::classic_unlisted`, the window's Ignore TOC switch).
+pub struct ClassicListed {
+    starts: std::collections::HashSet<usize>,
+    /// Set when few of the .toc's summaries start at a message in the file (it may be out of
+    /// date): why, for the import log.
+    pub doubt: Option<String>,
+}
+
+impl ClassicListed {
+    pub fn of(mbx: &Path, mbox: &crate::mbox::MboxFile) -> Option<ClassicListed> {
+        Self::checked(mbx, mbox).ok()
+    }
+
+    /// As `of`, and when the .toc can't be read, why (for the import log: every message in the
+    /// file then comes in). `Err("")` = no .toc at all.
+    pub fn checked(mbx: &Path, mbox: &crate::mbox::MboxFile) -> std::result::Result<ClassicListed, String> {
+        let Some(toc) = toc_beside(mbx) else { return Err(String::new()) };
+        let Some(sums) = std::fs::read(&toc).ok().and_then(|b| crate::classic_export::read_toc_any(&b)) else {
+            return Err("its .toc couldn't be read".into());
+        };
+        // (an empty .toc beside a non-empty .mbx: everything in it was moved or deleted in
+        // classic Eudora but not compacted away; followed like any other)
+        let spans: std::collections::HashSet<usize> = mbox.spans(0).map(|s| s.from_line).collect();
+        let starts: std::collections::HashSet<usize> = sums.iter().map(|s| s.offset as usize).collect();
+        let matching = starts.iter().filter(|o| spans.contains(o)).count();
+        let doubt = (matching * 10 < starts.len() * 9).then(|| {
+            format!(
+                "only {} of its .toc's {} summaries point at a message in the file (the .toc may be out of date or belong to another copy)",
+                crate::progress::thousands(matching as u64),
+                crate::progress::thousands(starts.len() as u64)
+            )
+        });
+        Ok(ClassicListed { starts, doubt })
+    }
+
+    /// Whether the message starting at `from_line` is still in this mailbox: only when the .toc
+    /// lists it. No entry in the .toc, no message: mail moved or deleted in classic Eudora stays in
+    /// the .mbx (at its end too, for the newest) until the mailbox is compacted, and classic Eudora
+    /// itself shows only what the .toc lists. What's left out can still come in with Ignore TOC
+    /// (`ImportOptions::classic_unlisted`), into its own folder.
+    pub fn keeps(&self, from_line: usize) -> bool {
+        self.starts.contains(&from_line)
     }
 }
 
@@ -365,8 +426,15 @@ pub fn read_with(path: &Path, progress: &dyn crate::Progress) -> Result<ClassicS
                 }
                 let bytes: u64 = source.files.iter().filter_map(|f| std::fs::metadata(f).ok()).map(|m| m.len()).sum();
                 let toc = matches!(source.kind, crate::sources::SourceKind::Mbox) && source.files.first().is_some_and(|f| toc_beside(f).is_some());
+                let loose = matches!(source.kind, crate::sources::SourceKind::Eml);
                 let shown = if source.folder.is_empty() { "Inbox".into() } else { crate::rules::plain_folder_path(&source.folder) };
-                out.mailboxes.push(ClassicMailbox { folder: source.folder, shown, bytes, toc });
+                let file = if loose {
+                    let first = source.files.first().and_then(|f| f.strip_prefix(&dir).ok()).map(|f| f.display().to_string()).unwrap_or_default();
+                    if source.files.len() == 1 { first } else { format!("{} message files, such as {first}", source.files.len()) }
+                } else {
+                    source.files.first().map(|f| f.strip_prefix(&dir).unwrap_or(f).display().to_string()).unwrap_or_else(|| source.folder.clone())
+                };
+                out.mailboxes.push(ClassicMailbox { folder: source.folder, shown, bytes, toc, file, loose });
             }
         }
         Err(e) => out.missing.push(format!("The mailboxes couldn't be listed ({e}): no mail will be imported.")),
@@ -374,14 +442,16 @@ pub fn read_with(path: &Path, progress: &dyn crate::Progress) -> Result<ClassicS
     if out.mailboxes.is_empty() {
         out.missing.push("No mailboxes (.mbx files) here: no mail will be imported.".into());
     }
-    // named: the first few here, each one marked in the list, and every one in the import's
-    // report and log
-    let without: Vec<&str> = out.mailboxes.iter().filter(|m| !m.toc).map(|m| m.shown.as_str()).collect();
+    // named,
+    // and said what it means. Only
+    // real mailboxes: classic's Attach and Embedded folders aren't looked at.
+    // (by their files: "In.mbx", not the name they get here; loose message files never have one)
+    let without: Vec<&str> = out.mailboxes.iter().filter(|m| !m.toc && !m.loose).map(|m| m.file.as_str()).collect();
     if !without.is_empty() {
         let n = without.len();
         let named = if n <= 8 { without.join(", ") } else { format!("{}, and {} more (each marked \"no .toc file\" in the list)", without[..8].join(", "), n - 8) };
         out.missing.push(format!(
-            "{n} {} no .toc file beside {} .mbx file ({named}): {} messages come in without classic's status, priority, and labels.",
+            "{n} {} no .toc file beside {} .mbx file ({named}). Classic Eudora keeps each mailbox's status (read, replied), priority, and labels in a .toc file beside it; without one, {} messages still all come in, only without those marks.",
             if n == 1 { "mailbox has" } else { "mailboxes have" },
             if n == 1 { "its" } else { "their" },
             if n == 1 { "its" } else { "their" }
@@ -815,9 +885,13 @@ impl crate::Library {
             match filters() {
                 Err(e) => done.notes.push(format!("The filters weren't imported: {e}.")),
                 Ok(new) => {
-                done.rules = new.len();
                 let mut rules = if choice.replace_rules { Vec::new() } else { self.rules()? };
-                rules.extend(new);
+                let read = new.len();
+                let same = crate::rules::add_new_rules(&mut rules, new);
+                done.rules = read - same;
+                if same > 0 {
+                    done.notes.push(format!("{same} of the {read} filters were already in your rules, so they weren't added again."));
+                }
                 self.set_rules(&rules)?;
                 if choice.make_mailboxes {
                     self.set_rules_make_mailboxes(true)?;
@@ -868,6 +942,7 @@ impl crate::Library {
             // the nearest of Eleonora's choices
             let minutes = *crate::graph_sync::CHECK_CHOICES
                 .iter()
+                .filter(|c| **c != crate::graph_sync::MANUAL)
                 .min_by_key(|c| (**c as i64 - settings.check_minutes as i64).abs())
                 .unwrap_or(&5);
             for address in &done.accounts {
@@ -972,7 +1047,7 @@ pub fn import_all(library: &mut crate::Library, path: &Path, choice: &ClassicCho
                 let who = if owner.is_empty() { "The main personality".to_string() } else { owner.clone() };
                 out.settings.notes.push(format!("{who} isn't an account here, so the mail went into an account of its own (classic Eudora)."));
             }
-            let options = crate::ImportOptions { only: wanted.clone(), into_account: into, merge_account: choice.merge_account, ..Default::default() };
+            let options = crate::ImportOptions { only: wanted.clone(), into_account: into, merge_account: choice.merge_account, classic_unlisted: choice.ignore_toc, ..Default::default() };
             match crate::import(library, &[dir.clone()], &options, progress) {
                 Ok(r) => {
                     let c = &r.counts;
@@ -981,6 +1056,26 @@ pub fn import_all(library: &mut crate::Library, path: &Path, choice: &ClassicCho
                         "{} mailboxes: {} messages read, {} new, {} already here, {} merged with copies from elsewhere, {} unreadable (kept as text)",
                         r.sources, c.seen, c.imported, c.duplicates + c.new_locations, c.merged, c.unreadable
                     ));
+                    if c.unlisted > 0 {
+                        let new = c.unlisted.saturating_sub(c.recovered_already);
+                        out.settings.notes.push(format!(
+                            "{} message{} no longer in a mailbox's .toc (moved or deleted in classic Eudora) {} brought in too: {} new, in “{}”; {} left out because the library already has {} (moved to another mailbox in classic Eudora).",
+                            crate::progress::thousands(c.unlisted),
+                            if c.unlisted == 1 { "" } else { "s" },
+                            if c.unlisted == 1 { "was" } else { "were" },
+                            crate::progress::thousands(new),
+                            crate::import::RECOVERED_FOLDER,
+                            crate::progress::thousands(c.recovered_already),
+                            if c.recovered_already == 1 { "it" } else { "them" },
+                        ));
+                    }
+                    if c.left_in_classic > 0 {
+                        out.settings.notes.push(format!(
+                            "{} message{} left out: still in a mailbox file but no longer in its .toc, so moved to another mailbox or deleted in classic Eudora (classic leaves their bytes behind until the mailbox is compacted).",
+                            c.left_in_classic,
+                            if c.left_in_classic == 1 { " was" } else { "s were" }
+                        ));
+                    }
                     if r.canceled {
                         return Ok(out);
                     }
@@ -988,15 +1083,15 @@ pub fn import_all(library: &mut crate::Library, path: &Path, choice: &ClassicCho
                         // the mailboxes chosen that have no .toc, every one by name
                         let without: Vec<String> = found
                             .as_ref()
-                            .map(|f| f.mailboxes.iter().filter(|m| !m.toc && wanted.as_ref().is_none_or(|w| w.contains(&m.folder))).map(|m| m.shown.clone()).collect())
+                            .map(|f| f.mailboxes.iter().filter(|m| !m.toc && !m.loose && wanted.as_ref().is_none_or(|w| w.contains(&m.folder))).map(|m| m.file.clone()).collect())
                             .unwrap_or_default();
                         if !without.is_empty() {
                             out.settings.notes.push(format!(
-                                "{} {} no .toc file, so {} messages came in without classic's status, priority, and labels: {}.",
+                                "{} {} no .toc file ({}). Classic Eudora keeps each mailbox's status (read, replied), priority, and labels in a .toc file beside it; {} messages all came in, only without those marks.",
                                 without.len(),
                                 if without.len() == 1 { "mailbox has" } else { "mailboxes have" },
-                                if without.len() == 1 { "its" } else { "their" },
-                                without.join(", ")
+                                without.join(", "),
+                                if without.len() == 1 { "its" } else { "their" }
                             ));
                         }
                         next("status, priority, and labels from the .toc files");
@@ -1035,20 +1130,11 @@ impl crate::Library {
     pub fn classic_marks(&self, path: &Path, only: Option<&[String]>, progress: &dyn crate::Progress) -> Result<(u64, Vec<String>)> {
         let mut notes = Vec::new();
         let dir = folder_of(path);
-        // classic's label n is [Labels] Label<n>=r,g,b,name
-        let mut ini = Ini::new();
-        if let Some(p) = find_file(&dir, "eudora.ini") {
-            read_ini(&p, &mut ini);
-        }
-        let label_name = |n: i16| {
-            ini.get("labels")
-                .and_then(|l| l.get(&format!("label{n}")))
-                .and_then(|v| v.splitn(4, ',').nth(3))
-                .map(str::trim)
-                .filter(|v| !v.is_empty())
-                .map(str::to_string)
-                .unwrap_or_else(|| format!("Label {n}"))
-        };
+        // classic's label n, named as the settings file names it (crate::marks::classic_labels)
+        let ini_text = find_file(&dir, "eudora.ini").and_then(|p| std::fs::read(p).ok()).map(|b| decode_8bit(&b).into_owned()).unwrap_or_default();
+        let labels = crate::marks::classic_labels(&ini_text);
+        let label_name = |n: i16| labels.get(n as usize - 1).map(|l| l.name.clone()).unwrap_or_else(|| format!("Label {n}"));
+        let mut used_labels: std::collections::BTreeSet<i16> = Default::default();
         let found = crate::sources::discover_with(&[dir.clone()], progress)?;
         let sources: Vec<_> = found
             .sources
@@ -1110,11 +1196,26 @@ impl crate::Library {
                     new = crate::marks::with_priority(new, Some(sum.priority as u8));
                 }
                 let mut touched = false;
+                // a message with no Date header (classic's own sent mail) is dated by its "From "
+                // line, read as this computer's local time: classic shows that time. The .toc's
+                // seconds only fill in a date nothing else gave (they had put sent mail hours
+                // after classic's own time, out of order among the replies).
+                if sum.seconds > 0 && crate::parse::raw_header(&m.raw, "Date").is_none() {
+                    let n = self.conn.execute(
+                        "UPDATE messages SET date = ?2 WHERE id = ?1 AND date != ?2 AND (date = 0 OR date_source NOT IN (?3, ?4, ?5))",
+                        rusqlite::params![id, sum.seconds, crate::parse::DateSource::Header.code(), crate::parse::DateSource::Received.code(), crate::parse::DateSource::Envelope.code()],
+                    )?;
+                    if n > 0 {
+                        self.conn.execute("INSERT OR IGNORE INTO index_pending (message) VALUES (?1)", [id])?;
+                        touched = true;
+                    }
+                }
                 if new != flags {
                     self.conn.execute("UPDATE messages SET flags = ?2 WHERE id = ?1", rusqlite::params![id, new])?;
                     touched = true;
                 }
                 if (1..=7).contains(&sum.label) {
+                    used_labels.insert(sum.label);
                     touched |= self.conn.execute("INSERT OR IGNORE INTO categories (message, label) VALUES (?1, ?2)", rusqlite::params![id, label_name(sum.label)])? > 0;
                 }
                 if touched {
@@ -1122,6 +1223,31 @@ impl crate::Library {
                 }
             }
             tx.commit()?;
+        }
+        // every label given to a message is in the label list with classic's color, even when
+        // the label list wasn't brought in: else its rows were drawn gray, as a label Eleonora
+        // doesn't know (labeled messages weren't colored at all)
+        if !used_labels.is_empty() {
+            let mut list = self.label_list()?;
+            let mut added = false;
+            for n in &used_labels {
+                let Some(def) = labels.get(*n as usize - 1) else { continue };
+                match list.iter_mut().find(|l| l.name.eq_ignore_ascii_case(&def.name)) {
+                    // (a label shown only because messages carry it: gray until now)
+                    Some(l) if l.color.eq_ignore_ascii_case("#808080") && !def.color.eq_ignore_ascii_case("#808080") => {
+                        l.color = def.color.clone();
+                        added = true;
+                    }
+                    Some(_) => {}
+                    None => {
+                        list.push(def.clone());
+                        added = true;
+                    }
+                }
+            }
+            if added {
+                self.set_setting(crate::marks::LABELS_KEY, &serde_json::to_string(&list)?)?;
+            }
         }
         if !unreadable.is_empty() {
             // (one note, not one per mailbox: the mail itself came in either way)
@@ -1338,6 +1464,34 @@ mod tests {
     }
 
     #[test]
+    fn sent_mail_keeps_its_from_line_time_and_labels_get_their_colors_without_the_label_list() {
+        // classic's own sent mail: no Date header, only the "From " line in local time
+        let a = "From ???@??? Wed Nov 04 11:40:25 2026\r\nFrom: Ann <ann@example.com>\r\nTo: bob@x.com\r\nSubject: Sent one\r\nMessage-ID: <s1@example.com>\r\n\r\nHi\r\n\r\n".to_string();
+        let sums = vec![crate::classic_export::Summary { offset: 0, length: a.len() as u32, state: 1, label: 2, seconds: 1_000_000_000, ..Default::default() }];
+        let toc = crate::classic_export::toc_bytes("Out", 0, a.len() as u64, &sums);
+        let ini = format!("{INI}[Labels]\r\nLabel2=255,0,0,Important!!!\r\n");
+        let dir = folder(&[("eudora.ini", &ini), ("Out.mbx", &a)]);
+        std::fs::write(dir.path().join("Out.toc"), toc).unwrap();
+        let lib_dir = tempfile::tempdir().unwrap();
+        let mut library = crate::Library::open(&lib_dir.path().join("lib"), crate::library::Access::Write, &crate::progress::Silent).unwrap();
+        let choice = ClassicChoice {
+            accounts: vec![AccountChoice { address: "ann@example.com".into(), password: None }],
+            mail: true,
+            mail_into_personality: true,
+            marks: true,
+            labels: false,
+            ..Default::default()
+        };
+        import_all(&mut library, dir.path(), &choice, &crate::progress::Silent).unwrap();
+        let (id, date): (i64, i64) = library.conn.query_row("SELECT id, date FROM messages WHERE subject = 'Sent one'", [], |r| Ok((r.get(0)?, r.get(1)?))).unwrap();
+        assert_eq!(Some(date), crate::mbox::envelope_date(b"From ???@??? Wed Nov 04 11:40:25 2026"), "the From line's local time, not the .toc's seconds");
+        assert_eq!(library.labels_on(id).unwrap(), vec!["Important!!!".to_string()]);
+        let list = library.label_list().unwrap();
+        let def = list.iter().find(|l| l.name == "Important!!!").expect("in the label list");
+        assert_eq!(def.color, "#ff0000");
+    }
+
+    #[test]
     fn missing_parts_are_named_and_the_rest_still_comes_in() {
         // only eudora.ini: no filters, nicknames, mailboxes, signatures, or attachments
         let dir = folder(&[("eudora.ini", INI)]);
@@ -1369,6 +1523,121 @@ mod tests {
         // a folder with nothing of classic Eudora's in it is the only failure
         let empty = folder(&[("readme.txt", "hello")]);
         assert!(read(empty.path()).is_err());
+    }
+}
+
+#[cfg(test)]
+mod classic_listed {
+    use crate::classic_export::{toc_bytes, Summary};
+
+    /// A message moved to another mailbox in classic Eudora is gone from the .toc but still in the
+    /// .mbx: it isn't imported there (it comes in from the mailbox it went to).
+    #[test]
+    fn mail_moved_or_deleted_in_classic_is_left_out() {
+        let dir = tempfile::tempdir().unwrap();
+        let mail = |n: u32| format!("From ???@??? Thu Nov 19 12:42:15 2026\r\nFrom: a@example.com\r\nMessage-ID: <m{n}@example.com>\r\nSubject: Number {n}\r\n\r\nText {n}\r\n\r\n");
+        let parts: Vec<String> = (1..=3).map(mail).collect();
+        let mbx: String = parts.concat();
+        let offset = |k: usize| parts[..k].iter().map(String::len).sum::<usize>() as u32;
+        std::fs::write(dir.path().join("In.mbx"), &mbx).unwrap();
+        // message 2 was transferred away: its summary is gone, its bytes stay
+        let sums: Vec<Summary> = [0usize, 2].iter().map(|&k| Summary { offset: offset(k), length: parts[k].len() as u32, ..Default::default() }).collect();
+        std::fs::write(dir.path().join("In.toc"), toc_bytes("In", 0, mbx.len() as u64, &sums)).unwrap();
+        let lib_dir = tempfile::tempdir().unwrap();
+        let mut library = crate::Library::open(lib_dir.path(), crate::Access::Write, &crate::progress::Silent).unwrap();
+        let report = crate::import(&mut library, &[dir.path().to_path_buf()], &crate::ImportOptions::default(), &crate::progress::Silent).unwrap();
+        assert_eq!(report.counts.imported, 2);
+        assert_eq!(report.counts.left_in_classic, 1);
+        // a .toc that doesn't seem to describe the .mbx is still followed (mail moved out of In
+        // in classic Eudora mustn't come in twice), and the import log says it's in doubt
+        let bad: Vec<Summary> = (0..3).map(|k| Summary { offset: 7 + k, length: 10, ..Default::default() }).collect();
+        std::fs::write(dir.path().join("In.toc"), toc_bytes("In", 0, mbx.len() as u64, &bad)).unwrap();
+        let mbox = crate::mbox::MboxFile::open(&dir.path().join("In.mbx")).unwrap();
+        let listed = super::ClassicListed::of(&dir.path().join("In.mbx"), &mbox).unwrap();
+        assert!(listed.doubt.as_deref().unwrap_or("").contains("only 0 of its .toc's 3 summaries"), "{:?}", listed.doubt);
+        // no .toc at all: every message
+        std::fs::remove_file(dir.path().join("In.toc")).unwrap();
+        assert_eq!(super::ClassicListed::checked(&dir.path().join("In.mbx"), &mbox).err().as_deref(), Some(""));
+    }
+
+    /// The newest mail moved out of In in classic Eudora sits at In.mbx's end, after the last
+    /// summary: it's left out like the rest, and so is mail added after the .toc was saved. No
+    /// entry in the .toc, no message.
+    #[test]
+    fn the_newest_mail_moved_out_in_classic_is_left_out_too() {
+        let dir = tempfile::tempdir().unwrap();
+        let mail = |n: u32| format!("From ???@??? Thu Nov 19 12:42:15 2026\r\nFrom: a@example.com\r\nMessage-ID: <t{n}@example.com>\r\nSubject: Number {n}\r\n\r\nText {n}\r\n\r\n");
+        let parts: Vec<String> = (1..=4).map(mail).collect();
+        let saved: String = parts[..3].concat();
+        // messages 2 and 3 (the newest when the .toc was saved) were transferred away
+        let sums = vec![Summary { offset: 0, length: parts[0].len() as u32, ..Default::default() }];
+        std::fs::write(dir.path().join("In.toc"), toc_bytes("In", 0, saved.len() as u64, &sums)).unwrap();
+        // and message 4 was added after (the .toc never saved again)
+        std::fs::write(dir.path().join("In.mbx"), parts.concat()).unwrap();
+        let mbox = crate::mbox::MboxFile::open(&dir.path().join("In.mbx")).unwrap();
+        let listed = super::ClassicListed::of(&dir.path().join("In.mbx"), &mbox).unwrap();
+        let kept: Vec<usize> = mbox.spans(0).enumerate().filter(|(_, s)| listed.keeps(s.from_line)).map(|(i, _)| i + 1).collect();
+        assert_eq!(kept, vec![1]);
+    }
+
+    /// Asked for, the messages the .toc no longer lists come in too, after every mailbox, into
+    /// "Recovered from classic Eudora/<mailbox>": only those the library doesn't have (one
+    /// moved to another mailbox is there already, so it isn't in two places).
+    #[test]
+    fn mail_no_longer_listed_can_be_recovered() {
+        let dir = tempfile::tempdir().unwrap();
+        let mail = |n: u32| format!("From ???@??? Thu Nov 19 12:42:15 2026\r\nFrom: a@example.com\r\nMessage-ID: <m{n}@example.com>\r\nSubject: Number {n}\r\n\r\nText {n}\r\n\r\n");
+        let parts: Vec<String> = (1..=4).map(mail).collect();
+        let mbx: String = parts.concat();
+        std::fs::write(dir.path().join("In.mbx"), &mbx).unwrap();
+        // messages 1 and 4 still listed: 2 was moved to Amazon, 3 deleted
+        let offset = |k: usize| parts[..k].iter().map(String::len).sum::<usize>() as u32;
+        let sums: Vec<Summary> = [0usize, 3].iter().map(|&k| Summary { offset: offset(k), length: parts[k].len() as u32, ..Default::default() }).collect();
+        std::fs::write(dir.path().join("In.toc"), toc_bytes("In", 0, mbx.len() as u64, &sums)).unwrap();
+        std::fs::write(dir.path().join("Amazon.mbx"), &parts[1]).unwrap();
+        let lib_dir = tempfile::tempdir().unwrap();
+        let mut library = crate::Library::open(lib_dir.path(), crate::Access::Write, &crate::progress::Silent).unwrap();
+        let options = crate::ImportOptions { classic_unlisted: true, ..Default::default() };
+        let report = crate::import(&mut library, &[dir.path().to_path_buf()], &options, &crate::progress::Silent).unwrap();
+        let c = &report.counts;
+        assert_eq!((c.imported, c.unlisted, c.recovered_already, c.left_in_classic), (4, 2, 1, 0), "{c:?}");
+        let places = |subject: &str| -> Vec<String> {
+            let mut stmt = library
+                .conn
+                .prepare("SELECT f.path FROM messages m JOIN locations l ON l.message = m.id JOIN folders f ON f.id = l.folder WHERE m.subject = ?1 ORDER BY f.path")
+                .unwrap();
+            stmt.query_map([subject], |r| r.get::<_, String>(0)).unwrap().map(|p| p.unwrap()).collect()
+        };
+        assert!(places("Number 2").iter().all(|p| !p.contains("Recovered")), "moved: only where it went, {:?}", places("Number 2"));
+        assert_eq!(places("Number 3").len(), 1);
+        assert!(places("Number 3")[0].ends_with(&format!("{}/In", crate::import::RECOVERED_FOLDER)), "{:?}", places("Number 3"));
+        assert!(places("Number 1").iter().all(|p| !p.contains("Recovered")));
+        assert!(places("Number 4").iter().all(|p| !p.contains("Recovered")));
+    }
+
+    /// Counts, over a real classic folder, the messages each mailbox's .toc no longer lists:
+    /// `ELEONORA_CLASSIC=C:\OldMail cargo test -p eleonora-core --lib left_in_real_classic -- --ignored --nocapture`.
+    #[test]
+    #[ignore]
+    fn left_in_real_classic() {
+        let dir = std::path::PathBuf::from(std::env::var("ELEONORA_CLASSIC").unwrap());
+        let found = crate::sources::discover_with(&[dir], &crate::progress::Silent).unwrap();
+        let (mut all, mut left, mut trusted, mut boxes) = (0u64, 0u64, 0u64, 0u64);
+        for s in found.sources.iter().filter(|s| matches!(s.kind, crate::sources::SourceKind::Mbox)) {
+            boxes += 1;
+            let mbox = crate::mbox::MboxFile::open(&s.files[0]).unwrap();
+            let n = mbox.count();
+            all += n;
+            if let Some(l) = super::ClassicListed::of(&s.files[0], &mbox) {
+                trusted += 1;
+                let gone = mbox.spans(0).filter(|sp| !l.keeps(sp.from_line)).count() as u64;
+                if gone > 0 {
+                    println!("{}: {gone} of {n} no longer in its .toc", s.folder);
+                }
+                left += gone;
+            }
+        }
+        println!("{boxes} mailboxes ({trusted} with a .toc that matches), {all} messages, {left} left out");
     }
 }
 

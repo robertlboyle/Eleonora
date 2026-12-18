@@ -17,7 +17,10 @@ encoding_rs = "0.8.42"
 # Outlook .msg files (OLE compound files); already in the build through Tauri, MIT
 cfb = "=0.14.0"
 uuid = { version = "=1.27.0", default-features = false }
-getrandom = "0.4.3"
+# Outlook .pst / .ost files: zlib-compressed blocks in Outlook 2013's .ost files; already in the
+# build through image / png, MIT / Apache / Zlib
+miniz_oxide = "=0.9.1"
+getrandom = { version = "0.4.3", features = ["sys_rng"] }
 imap = { version = "=3.0.0-alpha.15", default-features = false }
 keyring = "4.2.0"
 # keyring's own interface, for stores of Eleonora's own (android_secrets.rs; the iOS Keychain's):
@@ -51,6 +54,18 @@ hickory-resolver = "=0.26.3"
 tokio = { version = "=1.53.2", default-features = false, features = ["rt", "time"] }
 qrcode = { version = "=0.14.1", default-features = false }
 rqrr = { version = "=0.11.0", default-features = false }
+# S/MIME: signing and encrypting mail, reading signed and encrypted mail (RustCrypto,
+# MIT / Apache): CMS messages, certificates, RSA keys, .pfx / .p12
+cms = { version = "=0.3.0-rc.2", features = ["builder"] }
+x509-cert = { version = "=0.3.1", features = ["pem"] }
+der = { version = "=0.8.3", features = ["pem", "alloc"] }
+rsa = { version = "=0.10.0", features = ["pkcs1v15", "sha1"] }
+pkcs8 = { version = "=0.11.0", features = ["pem", "encryption", "3des", "sha1-insecure"] }
+pkcs12 = { version = "=0.2.0-rc.0", features = ["kdf"] }
+des = "=0.9.0"
+cbc = { version = "=0.2.1", features = ["alloc"] }
+aes = "=0.9.3"
+sha1 = "=0.11.0"
 
 
 [build-dependencies]

@@ -97,7 +97,13 @@ impl Props {
     }
     pub fn text(&self, id: u16) -> Option<&str> {
         match self.get(id) {
-            Some(Value::Text(t)) => Some(t.trim_end_matches('\0')).filter(|t| !t.is_empty()),
+            Some(Value::Text(t)) => {
+                let t = t.trim_end_matches('\0');
+                // Outlook marks a subject's prefix ("RE: ", "FW: ") with 0x01 and the prefix's length
+                // in front of it ([MS-PST] 2.5.3.1.1.1); the subject itself is what follows
+                let t = if id == SUBJECT && t.starts_with('\u{1}') { t.char_indices().nth(2).map_or("", |(i, _)| &t[i..]) } else { t };
+                Some(t).filter(|t| !t.is_empty())
+            }
             _ => None,
         }
     }
@@ -465,12 +471,27 @@ pub(crate) fn header_lines(item: &Item, made_from: &str) -> String {
     let p = &item.props;
     match p.text(TRANSPORT_HEADERS) {
         Some(headers) => {
+            let mut seen = Vec::new();
             for field in header_fields(headers) {
                 let name = field.split(':').next().unwrap_or("").trim().to_ascii_lowercase();
                 if !BODY_FIELDS.contains(&name.as_str()) {
                     out.push_str(&field);
                     out.push_str("\r\n");
+                    seen.push(name);
                 }
+            }
+            // Exchange keeps only part of the header block for mail sent inside the organization
+            // (From, To, Subject, no Date or Message-ID): those two
+            // from the message's own properties
+            if !seen.iter().any(|n| n == "date")
+                && let Some(date) = p.time(CLIENT_SUBMIT_TIME).or(p.time(DELIVERY_TIME)).and_then(filetime_to_date)
+            {
+                let _ = write!(out, "Date: {}\r\n", date.to_rfc2822());
+            }
+            if !seen.iter().any(|n| n == "message-id")
+                && let Some(id) = p.text(MESSAGE_ID).filter(|v| v.is_ascii())
+            {
+                let _ = write!(out, "Message-ID: {id}\r\n");
             }
         }
         None => made_headers(item, out),
@@ -729,7 +750,7 @@ pub(crate) fn disposition(kind: &str, filename: Option<&str>) -> String {
 
 pub(crate) fn multipart(subtype: &str, parts: Vec<Part>, counter: &mut u32) -> Part {
     *counter += 1;
-    let boundary = format!("=_eudora_{subtype}_{}_{:08x}", *counter, parts.len() as u32 ^ 0x5eed_0000);
+    let boundary = format!("=_eleonora_{subtype}_{}_{:08x}", *counter, parts.len() as u32 ^ 0x5eed_0000);
     let mut body = String::new();
     for part in parts {
         let _ = write!(body, "--{boundary}\r\n");
@@ -986,6 +1007,17 @@ mod tests {
         stored[8..12].copy_from_slice(&0x414C_454Du32.to_le_bytes());
         stored.extend_from_slice(b"{\\rtf");
         assert_eq!(decompress_rtf(&stored).unwrap(), b"{\\rtf");
+    }
+
+    #[test]
+    fn outlooks_subject_prefix_marker_is_left_out() {
+        let mut s = Stream::default();
+        s.text(SUBJECT, "\u{1}\u{5}FW: The contract");
+        let item = parse(&s.export()).unwrap();
+        assert_eq!(item.props.text(SUBJECT), Some("FW: The contract"));
+        let mime = to_mime(&item);
+        let m = MessageParser::default().parse(&mime).unwrap();
+        assert_eq!(m.subject(), Some("FW: The contract"));
     }
 
     #[test]

@@ -25,6 +25,8 @@ const GROUP_WORDS = {
   pictures: "images remote content web pictures privacy tracking trusted senders",
   replies: "reply quoting quote > above below classic",
   subjects: "edit subject rename message",
+  "writing-help": "word completion autocomplete words emoji emoticons smileys colon blank lines empty lines line breaks paragraphs paste pasting spacing CRLF",
+  "before-send": "forgotten attachment warning check spam look before sending send anyway",
   "compose-font": "font typeface size color colour text default new messages writing compose html arial calibri times",
   spelling: "spell check spellcheck spell-checking turn off disable red wavy line underline squiggle dictionary language proofing misspelled autocorrect auto-correct autocorrection fix as you type typo typos always change ignore always custom words",
   completion: "autocomplete auto-complete addresses suggestions nicknames recipients people",
@@ -55,6 +57,7 @@ const GROUP_WORDS = {
   "ai-agents": "ai agent agents mcp model context protocol connector claude chatgpt tools automation replies to review",
   plugins: "plugins add-ons add-ins extensions",
   signins: "passwords sign-ins forget credentials saved",
+  smime: "s/mime smime certificate certificates sign signature digital signature encrypt encryption pfx p12 pem key private key",
   updates: "update upgrade new version",
 };
 
@@ -119,6 +122,8 @@ const LAYOUT_ELEONORA = [
     page("spelling", "Spelling", ["spelling"]),
     page("completion", "Address completion", ["completion"]),
     page("subjects", "Subjects", ["subjects"]),
+    page("writing-help", "Word completion and emoji", ["writing-help"]),
+    page("before-send", "Before sending", ["before-send"]),
   ], "Writing and sending mail"),
   cat("organizing", "Organizing", I.organize, [
     page("labels", "Labels", ["labels"]),
@@ -155,6 +160,7 @@ const LAYOUT_ELEONORA = [
   cat("privacy", "Privacy and security", I.privacy, [
     page("api", "Programs and plugins", ["api", "plugins"]),
     page("signins", "Saved passwords and sign-ins", ["signins"]),
+    page("smime", "Certificates", ["smime"]),
   ]),
   cat("advanced", "Advanced", I.advanced, [
     page("memory", "Speed and maintenance", ["memory", "maintenance"]),
@@ -171,7 +177,7 @@ const LAYOUT_CLASSIC = [
   cat("getting-started", "Getting Started", I.accounts, [page("getting-started", "Getting Started", ["accounts"])]),
   cat("checking", "Checking Mail", I.sync, [page("checking", "Checking Mail", ["download"])]),
   cat("incoming", "Incoming Mail", I.read, [page("incoming", "Incoming Mail", ["keep-period", "shared"])]),
-  cat("composing", "Composing Mail", I.write, [page("composing", "Composing Mail", ["signatures", "compose-font", "subjects"])]),
+  cat("composing", "Composing Mail", I.write, [page("composing", "Composing Mail", ["signatures", "compose-font", "subjects", "writing-help", "before-send"])]),
   cat("replying", "Replying", I.write, [page("replying", "Replying", ["replies", "classic-keys"])]),
   cat("attachments", "Attachments", I.data, [page("attachments", "Attachments", ["attachment-files"])]),
   cat("fonts", "Fonts", I.access, [page("fonts", "Fonts", ["text-size", "compose-font"])]),
@@ -204,7 +210,7 @@ const LAYOUT_OUTLOOK = [
   cat("account-settings", "Account Settings", I.accounts, [page("account-settings", "Account Settings", ["accounts", "shared", "download"])]),
   cat("general", "General", I.advanced, [page("general", "General", ["language", "look", "organize", "recent"])]),
   cat("mail", "Mail", I.write, [
-    page("compose", "Compose messages", ["signatures", "compose-font", "spelling", "completion", "subjects"]),
+    page("compose", "Compose messages", ["signatures", "compose-font", "spelling", "completion", "subjects", "writing-help", "before-send"]),
     page("replies", "Replies and forwards", ["replies"]),
     page("arrival", "Message arrival", ["sound"]),
     page("rules", "Rules and Alerts", ["rules"]),
@@ -225,15 +231,15 @@ const LAYOUT_OUTLOOK = [
     page("diagnostics", "Diagnostics", ["diagnostics"]),
     page("view", "Message list columns", ["columns"]),
   ]),
-  cat("trust", "Trust Center", I.privacy, [page("trust", "Trust Center", ["pictures", "api", "plugins", "signins"])]),
+  cat("trust", "Trust Center", I.privacy, [page("trust", "Trust Center", ["pictures", "api", "plugins", "signins", "smime"])]),
   cat("ai", "AI", I.write, [page("ai", "AI models and agents", ["ai-models", "ai-agents"])]),
 ];
 
 /** Thunderbird's Settings, for the Thunderbird look. */
 const LAYOUT_THUNDERBIRD = [
   cat("general", "General", I.advanced, [page("general", "General", ["language", "look", "text-size", "sound", "speech", "organize", "recent", "columns", "memory", "maintenance", "updates"])]),
-  cat("composition", "Composition", I.write, [page("composition", "Composition", ["replies", "signatures", "compose-font", "spelling", "completion", "subjects"])]),
-  cat("privacy", "Privacy & Security", I.privacy, [page("privacy", "Privacy & Security", ["pictures", "spam", "api", "plugins", "signins"])]),
+  cat("composition", "Composition", I.write, [page("composition", "Composition", ["replies", "signatures", "compose-font", "spelling", "completion", "subjects", "writing-help", "before-send"])]),
+  cat("privacy", "Privacy & Security", I.privacy, [page("privacy", "Privacy & Security", ["pictures", "spam", "api", "plugins", "signins", "smime"])]),
   cat("lists", "Mailing Lists", I.organize, [page("lists", "Mailing Lists and Subscriptions", ["subscriptions"])]),
   cat("ai", "AI", I.write, [page("ai", "AI models and agents", ["ai-models", "ai-agents"])]),
   cat("filters", "Message Filters", I.organize, [page("filters", "Message Filters", ["rules", "labels", "mailboxes-mode", "views"])]),
@@ -245,7 +251,7 @@ const LAYOUT_THUNDERBIRD = [
 
 /** Gmail's settings tabs, for the Gmail look. */
 const LAYOUT_GMAIL = [
-  cat("general", "General", I.advanced, [page("general", "General", ["pictures", "classic-text", "replies", "signatures", "compose-font", "spelling", "completion", "subjects", "sound", "text-size", "speech"])]),
+  cat("general", "General", I.advanced, [page("general", "General", ["pictures", "classic-text", "replies", "signatures", "compose-font", "spelling", "completion", "subjects", "writing-help", "before-send", "sound", "text-size", "speech"])]),
   cat("labels", "Labels", I.organize, [page("labels", "Labels", ["labels", "organize", "mailboxes-mode", "views"])]),
   cat("inbox", "Inbox", I.read, [page("inbox", "Inbox", ["recent", "columns"])]),
   cat("accounts", "Accounts and Import", I.accounts, [page("accounts", "Accounts and Import", ["accounts", "shared", "import-export", "classic-copy"])]),
@@ -262,10 +268,10 @@ const LAYOUT_GMAIL = [
 /** Yahoo Mail's settings, for the Yahoo look. */
 const LAYOUT_YAHOO = [
   cat("viewing", "Viewing email", I.read, [page("viewing", "Viewing email", ["pictures", "classic-text", "organize", "recent", "columns"])]),
-  cat("writing", "Writing email", I.write, [page("writing", "Writing email", ["replies", "signatures", "compose-font", "spelling", "completion", "subjects"])]),
+  cat("writing", "Writing email", I.write, [page("writing", "Writing email", ["replies", "signatures", "compose-font", "spelling", "completion", "subjects", "writing-help", "before-send"])]),
   cat("mailboxes", "Mailboxes", I.accounts, [page("mailboxes", "Mailboxes", ["accounts", "shared", "download"])]),
   cat("filters", "Filters", I.organize, [page("filters", "Filters", ["rules", "labels", "mailboxes-mode", "views"])]),
-  cat("security", "Security and privacy", I.privacy, [page("security", "Security and privacy", ["spam", "api", "plugins", "signins"])]),
+  cat("security", "Security and privacy", I.privacy, [page("security", "Security and privacy", ["spam", "api", "plugins", "signins", "smime"])]),
   cat("lists", "Mailing Lists", I.organize, [page("lists", "Mailing Lists and Subscriptions", ["subscriptions"])]),
   cat("ai", "AI", I.write, [page("ai", "AI models and agents", ["ai-models", "ai-agents"])]),
   cat("customize", "Customize", I.look, [page("customize", "Customize", ["look", "text-size", "sound", "speech"])]),
@@ -282,12 +288,12 @@ const LAYOUT_MACMAIL = [
   cat("lists", "Mailing Lists", I.organize, [page("lists", "Mailing Lists and Subscriptions", ["subscriptions"])]),
   cat("fonts", "Fonts & Colors", I.look, [page("fonts", "Fonts & Colors", ["text-size", "compose-font", "labels"])]),
   cat("viewing", "Viewing", I.read, [page("viewing", "Viewing", ["columns", "pictures", "classic-text"])]),
-  cat("composing", "Composing", I.write, [page("composing", "Composing", ["replies", "compose-font", "spelling", "completion", "subjects"])]),
+  cat("composing", "Composing", I.write, [page("composing", "Composing", ["replies", "compose-font", "spelling", "completion", "subjects", "writing-help", "before-send"])]),
   cat("signatures", "Signatures", I.write, [page("signatures", "Signatures", ["signatures"])]),
   cat("rules", "Rules", I.organize, [page("rules", "Rules", ["rules", "mailboxes-mode"])]),
   cat("views", "Smart Mailboxes", I.organize, [page("views", "Smart Mailboxes", ["views"])]),
   cat("extensions", "Extensions", I.privacy, [page("extensions", "Extensions", ["plugins", "api", "ai-models", "ai-agents"])]),
-  cat("privacy", "Privacy", I.privacy, [page("privacy", "Privacy", ["signins"])]),
+  cat("privacy", "Privacy", I.privacy, [page("privacy", "Privacy", ["signins", "smime"])]),
   cat("calendar", "Calendar and Reminders", I.calendar, [page("calendar", "Calendar and Reminders", ["calendar", "meetings", "todo"])]),
   cat("more", "More", I.data, [page("more", "More", ["speech", "sync", "library-folder", "backup", "import-export", "classic-copy", "originals", "optimize", "memory", "maintenance"])]),
 ];
@@ -304,7 +310,7 @@ const LAYOUTS = {
 /** The look's own arrangement of Settings. */
 function lookLayout() {
   const k = state.skin || "eudora";
-  if (k === "eudora-classic") return "classic";
+  if (k === "eudora-classic" || k === "pandora") return "classic";
   if (k.startsWith("lookout")) return "outlook";
   if (k === "thunderbird" || k === "gmail" || k === "yahoo") return k;
   if (k === "mac-mail") return "macmail";
@@ -479,6 +485,17 @@ function showSettingsPage(want, inCat) {
   for (const g of p.groups) if (EMBEDS[g]) embedEditor(g);
   pages.setAttribute("aria-label", `${c.name}: ${p.name}`);
   pages.scrollTop = 0;
+  // asked for by a group that shares its page with others (the sidebar's Shared Mailboxes ▸
+  // Settings…): scrolled to it once the window is open, its heading taking the keyboard
+  const group = SETTINGS_OLD[want] || want;
+  if (group && p.groups.includes(group) && p.groups[0] !== group) {
+    setTimeout(() => {
+      const g = GROUPS.get(group);
+      g?.scrollIntoView({ block: "start" });
+      const h = g?.querySelector("h3");
+      if (h) { h.tabIndex = -1; h.focus({ preventScroll: true }); }
+    }, 0);
+  }
   renderSettingsNav(tree);
   refreshSettingsSummaries();
 }
@@ -653,5 +670,5 @@ $("p-language")?.addEventListener("change", async (e) => {
   } catch (err) { status(String(err)); }
   fillLanguages();
 });
-$("p-language-restart-btn")?.addEventListener("click", () => invoke("restart_eudora").catch((e) => status(String(e))));
+$("p-language-restart-btn")?.addEventListener("click", () => invoke("restart_eleonora").catch((e) => status(String(e))));
 fillLanguages();

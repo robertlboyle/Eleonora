@@ -63,6 +63,11 @@ pub struct Card {
     pub birthday: String,
     pub notes: String,
     pub categories: Vec<String>,
+    /// A photo as a data: address (a small JPEG or PNG; Pandora's contact photos): set in
+    /// Eleonora or read from a vCard, kept here when the server's copy has none, written into
+    /// vCards.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub photo: String,
 }
 
 impl Card {
@@ -286,6 +291,9 @@ pub fn to_vcard(card: &Card) -> String {
     if !card.categories.is_empty() {
         put(format!("CATEGORIES:{}", card.categories.iter().map(|c| vescape(c)).collect::<Vec<_>>().join(",")));
     }
+    if let Some((kind, data)) = card.photo.strip_prefix("data:image/").and_then(|r| r.split_once(";base64,")) {
+        put(format!("PHOTO;ENCODING=b;TYPE={}:{data}", kind.to_ascii_uppercase()));
+    }
     v.push_str("END:VCARD\r\n");
     v
 }
@@ -392,6 +400,16 @@ pub fn from_vcard(text: &str) -> Vec<Card> {
                         c.birthday = if b.len() == 8 && b.chars().all(|ch| ch.is_ascii_digit()) { format!("{}-{}-{}", &b[..4], &b[4..6], &b[6..]) } else { b.chars().take(10).collect() };
                     }
                     "NOTE" => c.notes = vunescape(value),
+                    // (vCard 3.0's base64 in the line, or 4.0's data: address; a web address is left out)
+                    "PHOTO" => {
+                        let v = value.trim();
+                        if v.starts_with("data:image/") {
+                            c.photo = v.to_string();
+                        } else if params.contains("encoding=b") || params.contains("base64") {
+                            let kind = if params.contains("png") { "png" } else if params.contains("gif") { "gif" } else { "jpeg" };
+                            c.photo = format!("data:image/{kind};base64,{}", v.replace(' ', ""));
+                        }
+                    }
                     "CATEGORIES" => c.categories = value.split(',').map(|x| vunescape(x).trim().to_string()).filter(|x| !x.is_empty()).collect(),
                     _ => {}
                 }
@@ -785,6 +803,16 @@ impl Library {
                     match known.get(id) {
                         Some((_, old)) if old == &version && version.is_some() => {}
                         Some((row, _)) => {
+                            // (a photo set here stays when the server's copy has none)
+                            let mut card = card.clone();
+                            if !card.contains("\"photo\"") {
+                                let kept: Option<String> = self.conn.query_row("SELECT json_extract(card, '$.photo') FROM cards WHERE id = ?1", params![row], |r| r.get(0)).optional()?.flatten();
+                                if let Some(photo) = kept.filter(|p| !p.is_empty()) {
+                                    let mut c: Card = serde_json::from_str(&card)?;
+                                    c.photo = photo;
+                                    card = serde_json::to_string(&c)?;
+                                }
+                            }
                             self.conn.execute(
                                 "UPDATE cards SET book = ?2, book_name = ?3, version = ?4, card = ?5, original = ?6, updated = ?7 WHERE id = ?1",
                                 params![row, book.clone().unwrap_or_default(), book_name, version, card, v.to_string(), now()],
@@ -1679,5 +1707,105 @@ mod tests {
         use base64::Engine;
         let vcf = String::from_utf8(base64::engine::general_purpose::STANDARD.decode(&d.attachments[0].data).unwrap()).unwrap();
         assert!(vcf.starts_with("BEGIN:VCARD") && vcf.contains("FN:Annie"));
+    }
+}
+
+impl Library {
+    /// The photo of the contact with this address (any address book), when one has a photo.
+    pub fn contact_photo(&self, address: &str) -> Result<Option<String>> {
+        let a = address.trim().to_lowercase();
+        if a.is_empty() {
+            return Ok(None);
+        }
+        let mut stmt = self.conn.prepare_cached("SELECT card FROM cards WHERE instr(lower(card), ?1) > 0 AND instr(card, '\"photo\"') > 0 LIMIT 20")?;
+        let found: Vec<String> = stmt.query_map(params![format!("\"{a}\"")], |r| r.get(0))?.collect::<rusqlite::Result<_>>()?;
+        Ok(found
+            .into_iter()
+            .filter_map(|c| serde_json::from_str::<Card>(&c).ok())
+            .find(|c| !c.photo.is_empty() && c.emails.iter().any(|e| e.value.trim().eq_ignore_ascii_case(&a)))
+            .map(|c| c.photo))
+    }
+
+    /// Make Address Book Entry (classic's, Pandora's contacts from several messages): a contact
+    /// for each sender of these messages not in the address book yet, in `account`'s address
+    /// book (None = the one New Contact uses). Returns (added, already there).
+    pub fn contacts_from_messages(&self, ids: &[i64], account: Option<i64>) -> Result<(usize, usize)> {
+        let account = match account {
+            Some(a) => a,
+            None => self.new_contact_account()?.ok_or_else(|| crate::error::Error::Other("no address book to add contacts to: add an account with contacts first".into()))?,
+        };
+        let book = self.contact_targets()?.into_iter().find(|t| t.account == account).map(|t| t.book).unwrap_or_default();
+        let mine: std::collections::HashSet<String> = self.own_addresses()?.into_iter().map(|a| a.to_lowercase()).collect();
+        let mut seen = std::collections::HashSet::new();
+        let (mut added, mut known) = (0, 0);
+        for id in ids {
+            let from: Option<(String, String)> = self
+                .conn
+                .query_row(
+                    "SELECT a.address, m.name FROM message_addresses m JOIN addresses a ON a.id = m.address WHERE m.message = ?1 AND m.role = 0 ORDER BY m.position LIMIT 1",
+                    params![id],
+                    |r| Ok((r.get(0)?, r.get(1)?)),
+                )
+                .optional()?;
+            let Some((address, name)) = from else { continue };
+            let address = address.to_lowercase();
+            if mine.contains(&address) || !seen.insert(address.clone()) {
+                continue;
+            }
+            let exists: bool = self.conn.query_row("SELECT EXISTS (SELECT 1 FROM cards WHERE instr(lower(card), ?1) > 0)", params![format!("\"{address}\"")], |r| r.get(0))?;
+            if exists {
+                known += 1;
+                continue;
+            }
+            let name = name.trim().trim_matches('"').trim().to_string();
+            let (given, family) = match name.split_once(", ") {
+                Some((last, first)) => (first.trim().to_string(), last.trim().to_string()),
+                None => match name.rsplit_once(' ') {
+                    Some((first, last)) if !name.contains('@') => (first.to_string(), last.to_string()),
+                    _ => (String::new(), String::new()),
+                },
+            };
+            let card = Card { name: if name.contains('@') { String::new() } else { name }, given, family, emails: vec![Labeled { kind: "work".into(), value: address }], ..Default::default() };
+            self.create_card(account, &book, &card)?;
+            added += 1;
+        }
+        Ok((added, known))
+    }
+}
+
+#[cfg(test)]
+mod photo_tests {
+    use super::*;
+    use crate::library::Access;
+    use crate::{ImportOptions, Silent, import};
+
+    #[test]
+    fn photos_travel_in_vcards() {
+        let card = Card { name: "Ann".into(), photo: "data:image/jpeg;base64,AAAA".into(), ..Default::default() };
+        let v = to_vcard(&card);
+        assert!(v.contains("PHOTO;ENCODING=b;TYPE=JPEG:AAAA"));
+        assert_eq!(from_vcard(&v)[0].photo, "data:image/jpeg;base64,AAAA");
+        let v4 = "BEGIN:VCARD\r\nVERSION:4.0\r\nFN:Bo\r\nPHOTO:data:image/png;base64,BBBB\r\nEND:VCARD\r\n";
+        assert_eq!(from_vcard(v4)[0].photo, "data:image/png;base64,BBBB");
+    }
+
+    #[test]
+    fn senders_become_contacts_once() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut library = Library::open(&dir.path().join("lib"), Access::Write, &Silent).unwrap();
+        let mut files = Vec::new();
+        for (n, from) in [(1, "Ann Smith <ann@a.com>"), (2, "Ann Smith <ANN@a.com>"), (3, "\"Jones, Bob\" <bob@b.com>")] {
+            let f = dir.path().join(format!("{n}.eml"));
+            std::fs::write(&f, format!("From: {from}\r\nTo: me@x.com\r\nSubject: s{n}\r\nMessage-ID: <{n}@x>\r\n\r\nhi\r\n")).unwrap();
+            files.push(f);
+        }
+        import(&mut library, &files, &ImportOptions { destination: Some("Inbox".into()), ..Default::default() }, &Silent).unwrap();
+        let account: i64 = library.conn.query_row("SELECT account FROM folders LIMIT 1", [], |r| r.get(0)).unwrap();
+        library.conn.execute("UPDATE accounts SET kind = 'imap', address = 'me@x.com' WHERE id = ?1", [account]).unwrap();
+        let ids: Vec<i64> = library.conn.prepare("SELECT id FROM messages").unwrap().query_map([], |r| r.get(0)).unwrap().map(|r| r.unwrap()).collect();
+        assert_eq!(library.contacts_from_messages(&ids, Some(account)).unwrap(), (2, 0));
+        assert_eq!(library.contacts_from_messages(&ids, Some(account)).unwrap(), (0, 2), "already there");
+        let names: Vec<String> = library.cards("", None).unwrap().into_iter().map(|c| c.card.shown()).collect();
+        assert!(names.contains(&"Ann Smith".to_string()), "{names:?}");
     }
 }

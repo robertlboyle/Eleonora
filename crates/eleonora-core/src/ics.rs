@@ -73,6 +73,12 @@ fn lines(text: &str) -> Vec<Line> {
         let raw = raw.strip_suffix('\r').unwrap_or(raw);
         match raw.chars().next() {
             Some(' ' | '\t') if !joined.is_empty() => joined.last_mut().unwrap().push_str(&raw[1..]),
+            // (vCalendar 1.0: a quoted-printable value goes on after a line ending in '=')
+            _ if joined.last().is_some_and(|l| l.ends_with('=') && qp_line(l)) => {
+                let last = joined.last_mut().unwrap();
+                last.pop();
+                last.push_str(raw);
+            }
             _ => joined.push(raw.to_string()),
         }
     }
@@ -98,6 +104,50 @@ fn lines(text: &str) -> Vec<Line> {
         .collect()
 }
 
+/// A line whose parameters say its value is quoted-printable (vCalendar 1.0).
+fn qp_line(line: &str) -> bool {
+    let head = line.split(':').next().unwrap_or("");
+    head.to_ascii_uppercase().contains("ENCODING=QUOTED-PRINTABLE")
+}
+
+/// Quoted-printable undone: "=XX" as its byte, "=" at a line's end joining the next.
+pub(crate) fn qp_decode(b: &[u8]) -> Vec<u8> {
+    let mut bytes = Vec::with_capacity(b.len());
+    let mut i = 0;
+    while i < b.len() {
+        let hex = |c: u8| (c as char).to_digit(16);
+        match (b[i], b.get(i + 1).copied(), b.get(i + 2).copied()) {
+            (b'=', Some(b'\r'), Some(b'\n')) => i += 3,
+            (b'=', Some(b'\n'), _) => i += 2,
+            (b'=', Some(h), Some(l)) if hex(h).is_some() && hex(l).is_some() => {
+                bytes.push((hex(h).unwrap() * 16 + hex(l).unwrap()) as u8);
+                i += 3;
+            }
+            (c, ..) => {
+                bytes.push(c);
+                i += 1;
+            }
+        }
+    }
+    bytes
+}
+
+/// A line's text: quoted-printable undone (vCalendar 1.0's ENCODING=QUOTED-PRINTABLE, in its
+/// CHARSET), then its escapes.
+fn value_of(l: &Line) -> String {
+    if !l.param("ENCODING").is_some_and(|e| e.eq_ignore_ascii_case("QUOTED-PRINTABLE")) {
+        return text_of(&l.value);
+    }
+    let text = match String::from_utf8(qp_decode(l.value.as_bytes())) {
+        Ok(t) => t,
+        Err(e) => {
+            let own = l.param("CHARSET").and_then(|c| encoding_rs::Encoding::for_label(c.as_bytes())).unwrap_or(encoding_rs::WINDOWS_1252);
+            own.decode(e.as_bytes()).0.into_owned()
+        }
+    };
+    text_of(&text.replace("\r\n", "\n"))
+}
+
 /// A text value with its escapes undone (\n, \, \; \\).
 fn text_of(value: &str) -> String {
     let mut out = String::new();
@@ -120,6 +170,7 @@ fn text_of(value: &str) -> String {
 fn person(l: &Line) -> (String, String) {
     let address = l.value.trim();
     let address = address.get(..7).filter(|p| p.eq_ignore_ascii_case("mailto:")).map(|_| &address[7..]).unwrap_or(address);
+    let address = if address.contains('@') { address } else { "" };
     (crate::text_repair::clean(l.param("CN").unwrap_or(""), 200), crate::text_repair::clean(address, 320))
 }
 
@@ -155,9 +206,15 @@ impl Zone {
     }
 }
 
+/// `nth` meaning "the Friday before the month's last Sunday" (Israel's daylight saving).
+const FRIDAY_BEFORE_LAST: u32 = 99;
+
 /// The `n`th `weekday` of a month (n from 1), or the last when `n` is 0.
 fn nth_weekday(year: i32, month: u32, weekday: Weekday, n: u32) -> NaiveDate {
     let month = month.clamp(1, 12);
+    if n == FRIDAY_BEFORE_LAST {
+        return nth_weekday(year, month, Weekday::Sun, 0) - Duration::days(2);
+    }
     if n == 0 {
         let mut d = NaiveDate::from_ymd_opt(year, month + 1, 1).unwrap_or_else(|| NaiveDate::from_ymd_opt(year + 1, 1, 1).unwrap()).pred_opt().unwrap();
         while d.weekday() != weekday {
@@ -276,7 +333,7 @@ const NAMED: &[(&str, i32, char)] = &[
     ("Europe/Zurich", 60, 'E'), ("Europe/Vienna", 60, 'E'), ("Europe/Stockholm", 60, 'E'), ("Europe/Copenhagen", 60, 'E'), ("Europe/Oslo", 60, 'E'), ("Europe/Warsaw", 60, 'E'),
     ("W. Europe Standard Time", 60, 'E'), ("Romance Standard Time", 60, 'E'), ("Central Europe Standard Time", 60, 'E'),
     ("Europe/Athens", 120, 'E'), ("Europe/Helsinki", 120, 'E'), ("GTB Standard Time", 120, 'E'), ("FLE Standard Time", 120, 'E'),
-    ("Asia/Jerusalem", 120, ' '), ("Asia/Dubai", 240, ' '), ("Asia/Kolkata", 330, ' '), ("India Standard Time", 330, ' '), ("Asia/Singapore", 480, ' '),
+    ("Asia/Jerusalem", 120, 'I'), ("Israel Standard Time", 120, 'I'), ("Asia/Dubai", 240, ' '), ("Asia/Kolkata", 330, ' '), ("India Standard Time", 330, ' '), ("Asia/Singapore", 480, ' '),
     ("Asia/Shanghai", 480, ' '), ("Asia/Hong_Kong", 480, ' '), ("Asia/Tokyo", 540, ' '), ("Tokyo Standard Time", 540, ' '),
     ("Australia/Sydney", 600, 'A'), ("Australia/Melbourne", 600, 'A'), ("AUS Eastern Standard Time", 600, 'A'), ("Australia/Brisbane", 600, ' '),
 ];
@@ -293,6 +350,8 @@ fn named_zone(id: &str) -> Option<Zone> {
             Some((change(3, 0, at(*standard), *standard, standard + 60), change(10, 0, at(standard + 60), standard + 60, *standard)))
         }
         'A' => Some((change(10, 1, two, *standard, standard + 60), change(4, 1, NaiveTime::from_hms_opt(3, 0, 0).unwrap(), standard + 60, *standard))),
+        // (the Friday before March's last Sunday: `nth` FRIDAY_BEFORE_LAST)
+        'I' => Some((Change { weekday: Weekday::Fri, ..change(3, FRIDAY_BEFORE_LAST, two, *standard, standard + 60) }, change(10, 0, two, standard + 60, *standard))),
         _ => None,
     };
     Some(Zone { standard: *standard, summer })
@@ -305,7 +364,7 @@ fn time_of(l: &Line, zones: &[(String, Zone)]) -> Option<(i64, bool, Option<Stri
         let d = NaiveDate::parse_from_str(v.get(..8)?, "%Y%m%d").ok()?;
         return Some((d.and_hms_opt(0, 0, 0)?.and_utc().timestamp(), true, None));
     }
-    let local = NaiveDateTime::parse_from_str(v.trim_end_matches(['Z', 'z']), "%Y%m%dT%H%M%S").ok()?;
+    let local = local_time(v)?;
     if v.ends_with(['Z', 'z']) {
         return Some((local.and_utc().timestamp(), false, None));
     }
@@ -323,6 +382,16 @@ fn time_of(l: &Line, zones: &[(String, Zone)]) -> Option<(i64, bool, Option<Stri
         }
         None => Some((here(), false, None)),
     }
+}
+
+/// "20240521T170000" (and the forms calendars get wrong: digits run on after the seconds,
+/// "20161118T1100000000000"; no seconds, "20240521T1700").
+fn local_time(v: &str) -> Option<NaiveDateTime> {
+    let v = v.trim().trim_end_matches(['Z', 'z']);
+    NaiveDateTime::parse_from_str(v, "%Y%m%dT%H%M%S")
+        .ok()
+        .or_else(|| v.get(..15).and_then(|p| NaiveDateTime::parse_from_str(p, "%Y%m%dT%H%M%S").ok()))
+        .or_else(|| (v.len() == 13).then(|| NaiveDateTime::parse_from_str(&format!("{v}00"), "%Y%m%dT%H%M%S").ok()).flatten())
 }
 
 /// A duration (DURATION:PT1H30M, P1D, P2W) in seconds.
@@ -396,6 +465,24 @@ pub fn read(text: &str) -> IcsFile {
         }
         i += 1;
     }
+    // a changed meeting of a series (RECURRENCE-ID) often gives only what changed: the rest is the series'
+    let masters: Vec<IcsEvent> = events.iter().filter(|e| e.recurrence_id.is_none()).cloned().collect();
+    for e in events.iter_mut().filter(|e| e.recurrence_id.is_some()) {
+        if let Some(m) = masters.iter().find(|m| m.uid == e.uid) {
+            if e.summary == "(no title)" {
+                e.summary = m.summary.clone();
+            }
+            if e.location.is_empty() {
+                e.location = m.location.clone();
+            }
+            if e.description.is_empty() {
+                e.description = m.description.clone();
+            }
+            if e.organizer.is_none() {
+                e.organizer = m.organizer.clone();
+            }
+        }
+    }
     IcsFile { method, events }
 }
 
@@ -415,15 +502,15 @@ fn event_of(own: &[&Line], zones: &[(String, Zone)]) -> Option<IcsEvent> {
     };
     // (an end before the start: the start's length is an hour, as calendars show it)
     let end = if end <= start { start + if all_day { 86_400 } else { 3600 } } else { end };
-    let summary = get("SUMMARY").map(|l| text_of(&l.value)).filter(|s| !s.is_empty()).unwrap_or_else(|| "(no title)".into());
+    let summary = get("SUMMARY").map(|l| value_of(l)).filter(|s| !s.is_empty()).unwrap_or_else(|| "(no title)".into());
     Some(IcsEvent {
         uid: get("UID").map(|l| text_of(&l.value)).unwrap_or_default(),
         summary: summary.chars().take(500).collect(),
         start,
         end,
         all_day,
-        location: get("LOCATION").map(|l| text_of(&l.value)).unwrap_or_default(),
-        description: get("DESCRIPTION").map(|l| text_of(&l.value)).unwrap_or_default(),
+        location: get("LOCATION").map(|l| value_of(l)).unwrap_or_default(),
+        description: get("DESCRIPTION").map(|l| value_of(l)).unwrap_or_default(),
         organizer: get("ORGANIZER").map(|l| person(l)),
         attendees: own.iter().filter(|l| l.name == "ATTENDEE").map(|l| person(l)).take(500).collect(),
         repeats: get("RRULE").map(|l| l.value.trim().chars().take(300).collect()),
@@ -940,5 +1027,160 @@ ORGANIZER;CN=Ann Smith:mailto:ann@x.com\r\nATTENDEE;PARTSTAT=NEEDS-ACTION;RSVP=T
         assert!(read("").events.is_empty());
         assert!(read("not a calendar\nBEGIN:VEVENT\nSUMMARY:no start\nEND:VEVENT").events.is_empty());
         assert_eq!(duration_of("P1W2DT3H"), Some(604_800 + 2 * 86_400 + 3 * 3600));
+    }
+
+    #[test]
+    fn calendar_files_written_carelessly_still_read() {
+        // vCalendar 1.0 with a quoted-printable place that runs onto the next line
+        let vcs = "BEGIN:VCALENDAR\r\nVERSION:1.0\r\nBEGIN:VEVENT\r\nDTSTART:20170712T174500Z\r\nDTEND:20170712T203000Z\r\nLOCATION;ENCODING=QUOTED-PRINTABLE:123 Example Road, =\r\nSpringfield=0D=0AXX\r\nSUMMARY:Service\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n";
+        let e = &read(vcs).events[0];
+        assert_eq!(e.location, "123 Example Road, Springfield\nXX");
+        // digits run on after the seconds
+        let odd = "BEGIN:VEVENT\r\nDTSTART:20161118T1100000000000Z\r\nSUMMARY:S\r\nEND:VEVENT\r\n";
+        assert_eq!(read(odd).events[0].start, at("2016-11-18T11:00:00Z"));
+        // a changed meeting of a series gives only its time: the rest is the series'
+        let series = "BEGIN:VEVENT\r\nUID:u\r\nDTSTART:20230105T190000Z\r\nRRULE:FREQ=WEEKLY\r\nSUMMARY:Weekly\r\nLOCATION:Room 1\r\nORGANIZER;CN=Joe:mailto:joe@x.com\r\nEND:VEVENT\r\nBEGIN:VEVENT\r\nUID:u\r\nRECURRENCE-ID:20230112T190000Z\r\nDTSTART:20230112T200000Z\r\nEND:VEVENT\r\n";
+        let f = read(series);
+        assert_eq!((f.events[1].summary.as_str(), f.events[1].location.as_str()), ("Weekly", "Room 1"));
+        assert_eq!(f.events[1].organizer.as_ref().map(|o| o.1.as_str()), Some("joe@x.com"));
+        // Google's stand-in organizer is no address
+        let google = "BEGIN:VEVENT\r\nDTSTART:20230105T190000Z\r\nORGANIZER;CN=Holidays:invalid:nomail\r\nEND:VEVENT\r\n";
+        assert_eq!(read(google).events[0].organizer.as_ref().map(|o| o.1.as_str()), Some(""));
+        // Israel keeps daylight saving (from the Friday before March's last Sunday)
+        let z = named_zone("Asia/Jerusalem").unwrap();
+        assert_eq!(z.utc(NaiveDateTime::parse_from_str("20240521T170000", "%Y%m%dT%H%M%S").unwrap()), at("2024-05-21T14:00:00Z"));
+        assert_eq!(nth_weekday(2024, 3, Weekday::Fri, FRIDAY_BEFORE_LAST), NaiveDate::from_ymd_opt(2024, 3, 29).unwrap());
+        assert_eq!(nth_weekday(2029, 3, Weekday::Fri, FRIDAY_BEFORE_LAST), NaiveDate::from_ymd_opt(2029, 3, 23).unwrap());
+    }
+
+    /// Every message in a real library with a calendar part, read as Eleonora reads it, and what
+    /// doesn't come out right listed (read-only:
+    /// `ELEONORA_TEST_LIBRARY=<folder> cargo test -p eleonora-core every_calendar_part -- --ignored --nocapture`).
+    #[test]
+    #[ignore]
+    fn every_calendar_part_in_a_library() {
+        use std::collections::BTreeMap;
+        let Some(dir) = std::env::var_os("ELEONORA_TEST_LIBRARY") else { return };
+        let library = crate::library::Library::open(std::path::Path::new(&dir), crate::library::Access::Read, &crate::Silent).unwrap();
+        let ids: Vec<(i64, String)> = {
+            let mut stmt = library
+                .conn
+                .prepare(
+                    "SELECT DISTINCT r.message, coalesce(m.subject, '') FROM attachment_refs r JOIN attachments a ON a.id = r.attachment JOIN messages m ON m.id = r.message
+                     WHERE lower(a.mime) LIKE '%calendar%' OR lower(a.mime) LIKE '%/ics%' OR lower(r.name) LIKE '%.ics' OR lower(r.name) LIKE '%.vcs'
+                     ORDER BY m.date DESC",
+                )
+                .unwrap();
+            stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?))).unwrap().map(|r| r.unwrap()).collect()
+        };
+        println!("{} messages with a calendar part", ids.len());
+        let mut problems: BTreeMap<&str, Vec<String>> = BTreeMap::new();
+        let mut kinds: BTreeMap<String, usize> = BTreeMap::new();
+        let (mut events, mut unread) = (0usize, 0usize);
+        let lo = chrono::NaiveDate::from_ymd_opt(1980, 1, 1).unwrap().and_hms_opt(0, 0, 0).unwrap().and_utc().timestamp();
+        let hi = chrono::NaiveDate::from_ymd_opt(2100, 1, 1).unwrap().and_hms_opt(0, 0, 0).unwrap().and_utc().timestamp();
+        for (n, (id, subject)) in ids.iter().enumerate() {
+            if n % 2000 == 0 {
+                eprintln!("message {n} of {}", ids.len());
+            }
+            let mut note = |kind: &'static str, what: String| {
+                let list = problems.entry(kind).or_default();
+                list.push(format!("{id} “{}”: {what}", subject.chars().take(80).collect::<String>()));
+            };
+            let raw = match library.raw_message(*id) {
+                Ok(r) => r,
+                Err(e) => {
+                    unread += 1;
+                    note("message unreadable", e.to_string());
+                    continue;
+                }
+            };
+            let texts = crate::invites::calendar_texts(&raw);
+            if texts.is_empty() {
+                note("no calendar part found by the parser", String::new());
+                continue;
+            }
+            for text in &texts {
+                let all = lines(text);
+                let component = all.iter().find(|l| l.name == "BEGIN" && !l.value.eq_ignore_ascii_case("VCALENDAR")).map(|l| l.value.trim().to_ascii_uppercase());
+                *kinds.entry(format!("{} {}", all.iter().find(|l| l.name == "METHOD").map(|l| l.value.trim().to_ascii_uppercase()).unwrap_or("-".into()), component.clone().unwrap_or("-".into()))).or_default() += 1;
+                if text.contains("Attachment not found") {
+                    note("classic Eudora's file was gone when it was imported", String::new());
+                    continue;
+                }
+                if !text.to_ascii_uppercase().contains("BEGIN:VCALENDAR") {
+                    note("not a calendar after decoding", text.chars().take(60).collect::<String>().escape_debug().to_string());
+                    continue;
+                }
+                if text.contains('\u{FFFD}') {
+                    note("characters lost (not UTF-8)", text.lines().find(|l| l.contains('\u{FFFD}')).unwrap_or("").chars().take(100).collect());
+                }
+                let has_event = all.iter().any(|l| l.name == "BEGIN" && l.value.eq_ignore_ascii_case("VEVENT"));
+                let file = read(text);
+                if has_event && file.events.is_empty() {
+                    let start = all.iter().find(|l| l.name == "DTSTART").map(|l| format!("{l:?}")).unwrap_or("no DTSTART".into());
+                    note("event not read", start);
+                }
+                // each zone the file describes, against the table where both know it
+                let zones = zones_in(&all);
+                for l in all.iter().filter(|l| matches!(l.name.as_str(), "DTSTART" | "DTEND")) {
+                    if let Some(id) = l.param("TZID") {
+                        if !zones.iter().any(|(n, _)| n == id.trim_start_matches('/')) && named_zone(id.trim_start_matches('/')).is_none() {
+                            note("time zone unknown", id.to_string());
+                        }
+                        if let (Some((_, z)), Some(table)) = (zones.iter().find(|(n, _)| n == id.trim_start_matches('/')), named_zone(id.trim_start_matches('/'))) {
+                            if let Ok(local) = NaiveDateTime::parse_from_str(l.value.trim(), "%Y%m%dT%H%M%S") {
+                                if z.utc(local) != table.utc(local) {
+                                    note("zone read differently from the table", format!("{id} {} file {} table {}", l.value.trim(), z.utc(local), table.utc(local)));
+                                }
+                            }
+                        }
+                    }
+                }
+                for e in &file.events {
+                    events += 1;
+                    if e.start < lo || e.start > hi {
+                        note("start out of range", format!("{} ({})", e.start, all.iter().find(|l| l.name == "DTSTART").map(|l| l.value.as_str()).unwrap_or("")));
+                    }
+                    if e.uid.is_empty() {
+                        note("no UID", String::new());
+                    }
+                    if e.summary == "(no title)" && all.iter().any(|l| l.name == "SUMMARY" && !l.value.trim().is_empty()) {
+                        note("title lost", String::new());
+                    }
+                    for (field, value) in [("title", &e.summary), ("place", &e.location), ("notes", &e.description)] {
+                        if value.contains("=?") && value.contains("?=") {
+                            note("encoded word left in", format!("{field}: {}", value.chars().take(80).collect::<String>()));
+                        }
+                        if value.contains("\\n") || value.contains("\\,") || value.contains("\\;") {
+                            note("escape left in", format!("{field}: {}", value.chars().take(80).collect::<String>()));
+                        }
+                        if ["Ã©", "Ã¨", "â€", "Â "].iter().any(|m| value.contains(m)) {
+                            note("text decoded twice (mojibake)", format!("{field}: {}", value.chars().take(80).collect::<String>()));
+                        }
+                    }
+                    if let Some((_, addr)) = &e.organizer {
+                        if !addr.contains('@') && !addr.is_empty() {
+                            note("organizer without an address", addr.clone());
+                        }
+                    }
+                }
+            }
+        }
+        println!("{events} events read; {unread} messages unreadable");
+        println!("\nKinds (METHOD and first part):");
+        for (k, n) in &kinds {
+            println!("  {n:6}  {k}");
+        }
+        println!("\nProblems:");
+        if problems.is_empty() {
+            println!("  none");
+        }
+        for (kind, list) in &problems {
+            println!("\n{kind}: {}", list.len());
+            for line in list.iter().take(15) {
+                println!("  {line}");
+            }
+        }
     }
 }

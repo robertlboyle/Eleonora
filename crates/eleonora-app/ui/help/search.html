@@ -1,11 +1,23 @@
-<section id="search" data-title="Searching your mail" data-index="search; find messages; Ctrl+F; search box; whole library; search results; No results; suggestions; Try; Did you mean; misspelled; spelling; typo">
+<section id="search" data-title="Searching your mail" data-index="search; Show All; all results; more than 2,000; find messages; Ctrl+F; search box; whole library; search results; No results; suggestions; Try; Did you mean; misspelled; spelling; typo">
 <h1>Searching your mail</h1>
 <p>Type in the search box at the top of the window (<span class="ui">Edit ▸ Find Messages…</span>, <kbd>Ctrl</kbd>+<kbd>F</kbd>) and press <kbd>Enter</kbd>. Eleonora searches every account, every folder, and every year at once (except mailboxes you <a href="#search-scope">left out of search</a>): subjects, senders and recipients, the text of messages, the names of attachments, and the text inside PDF attachments of receipts and payments.</p>
 <p>Results come newest first. Click a column heading to sort them another way. You can work with search results as with any list: read, reply, move, delete, or run the spam filter or your rules on them.</p>
+<p>A search lists its newest 2,000 messages at once; the count above the list says how many it found in all. When it found more, <b>Show All</b> beside the count lists every one, read a page at a time as you scroll, so you can scroll through them all, and <b>Select All</b> (<kbd>Ctrl</kbd>+<kbd>A</kbd>) then chooses every one for Export, Transfer, or Delete. Exporting a search's results also offers every message found, not only those listed.</p>
 <p>The last word you type also matches longer words starting with it: <code>walkerfi</code> finds walkerfield.example.</p>
 <p>When nothing matches, Eleonora says <b>No results.</b> When your search has a mistake, Eleonora repairs what it safely can, says what it did, and offers corrected searches under <b>Try:</b>. Click one to run it.</p>
 <p><b>Did you mean…?</b> When a search finds few messages or none, Eleonora looks through the words in your mail for ones spelled almost like yours: a letter added, left out, or changed, or two letters swapped (“Kestaru” for “Kestrau”). If one is in many more messages, it’s offered under <b>Try:</b> with how many it finds, for example <i>Did you mean “Kestrau”? That finds 54 messages.</i> Click it to search that way. Your search is never changed by itself.</p>
 <p class="see">To build a search from several conditions without typing search words, use <a href="#advanced-search">Advanced Search</a>, the button beside the search box. To find words in the message you're reading or writing, use <a href="#find-text">Find Text</a>.</p>
+</section>
+
+<section id="quick-filter" data-title="Filtering the open mailbox" data-index="filter; quick filter; Quick Search; filter this mailbox; narrow the list; date range; from date; to date; last 7 days; last 30 days; mailboxid:; Pandora">
+<h1>Filtering the open mailbox</h1>
+<p>The search box looks through all your mail. To narrow just the mailbox you have open, click <span class="ui">Filter</span> at the top right of the message list.</p>
+<ul>
+<li>Type words: the list shows only that mailbox's messages with them, as you type. Every search word works here too (<code>from:</code>, <code>is:unread</code>, <code>hasattachment:yes</code>…).</li>
+<li>Choose <span class="ui">From</span> and <span class="ui">To</span> dates, or <span class="ui">7 days</span>, <span class="ui">30 days</span>, or <span class="ui">A year</span>, to see only messages received then, with or without words.</li>
+<li><span class="ui">✕</span> or <kbd>Esc</kbd> shows the whole mailbox again; opening another mailbox does too.</li>
+</ul>
+<p>The filter finds the messages that are in that mailbox now, even ones moved there after they arrived. In a search of your own, <code>mailboxid:</code> with a mailbox's number does the same.</p>
 </section>
 
 <section id="advanced-search" data-title="Advanced Search (Find Messages)" data-index="Advanced Search; Find Messages; groups; Add Group; parentheses; NOT group; leave out; advanced find; search builder; build a search; several conditions; criteria; Match all; Match any; More; Fewer; boolean search; search by status; search by label; search by priority; search by account; unread messages; flagged messages; date range; between dates; size between; header search builder">
@@ -89,6 +101,7 @@
 <tr><td><code>from:</code>, <code>sender:</code></td><td>Who sent it; <code>from:me</code> = any of your own addresses (what you sent, wherever it's filed)</td><td><code>from:ann@example.com</code>, <code>from:me roofing</code></td></tr>
 <tr><td><code>to:</code>, <code>cc:</code>, <code>bcc:</code></td><td>One recipient field; <code>to:me</code> = written to one of your own addresses (<code>recipient:me</code>: To, Cc, or Bcc)</td><td><code>to:sales</code>, <code>to:me</code></td></tr>
 <tr><td><code>recipient:</code></td><td>To, Cc, or Bcc</td><td><code>recipient:bob</code></td></tr>
+<tr><td><code>alias:</code></td><td>Sent to one of your accounts' <a href="#aliases">aliases</a> (To, Cc, or Bcc): <code>alias:any</code> any of them, <code>alias:none</code> none; else one alias by its address, its part before the @, or its name</td><td><code>alias:billing</code>, <code>alias:any</code></td></tr>
 <tr><td><code>participants:</code></td><td>From, To, Cc, or Bcc</td><td><code>participants:ann</code></td></tr>
 <tr><td><code>subject:</code>, <code>title:</code></td><td>The subject</td><td><code>subject:"quarterly report"</code></td></tr>
 <tr><td><code>body:</code></td><td>The text</td><td><code>body:invoice</code></td></tr>
@@ -126,8 +139,11 @@
 <p class="note">These are the words Outlook and Gmail use, so what you know from them works here too.</p>
 </section>
 
-<section id="search-attachments" data-title="Finding attachments" data-index="attachments, finding; search attachments; attachment name; attachment type; file type; filetype:; ext:; filename:; attachment:; PDF attachments; Word documents; Excel spreadsheets; pictures attached; photos; zip files; invitations attached; ics; vcf; programs attached; exe; find a file someone sent">
+<section id="search-attachments" data-title="Finding attachments" data-index="attachments, finding; search attachments; attachment name; attachment type; file type; filetype:; ext:; filename:; attachment:; PDF attachments; Word documents; Excel spreadsheets; pictures attached; photos; zip files; invitations attached; ics; vcf; programs attached; exe; find a file someone sent; Find Attachments; list of attachments; every attachment; Pandora">
 <h1>Finding attachments</h1>
+<h2>Find Attachments: a list of every file</h2>
+<p><span class="ui">Edit ▸ Find Attachments…</span> (Classic Eudora look: <span class="ui">Edit ▸ Find ▸ Find Attachments…</span>) lists the files attached to your mail, newest first, without searching messages first. Type words from the file's name, choose a kind (documents, PDF files, spreadsheets, pictures, archives…), or both; the list follows at once. Each file shows its size, who sent it, when, and the message's subject, with <span class="ui">Open</span>, <span class="ui">Save…</span>, and <span class="ui">Show Message</span>. Pictures shown inside messages (logos, pictures in signatures) and mail that's only in the Trash are left out. Programs can ask for the same list (<code>v1.mail.find_attachments</code>).</p>
+<p>To find the <i>messages</i> that carry a kind of file instead, search with the words below.</p>
 <p>Every attachment's name is searched, and you can ask for attachments of a type. Eleonora also reads the text inside PDF attachments of receipts and payments, so their words are found as message text.</p>
 <h2>By name</h2>
 <table>

@@ -126,7 +126,7 @@ fn to_graph(t: &Todo, subject: Option<&str>) -> Value {
         None => Value::Null,
     };
     if let Some(mid) = &t.message_id {
-        v["linkedResources"] = json!([{ "applicationName": "Eleonora", "displayName": subject.unwrap_or(&t.title), "externalId": mid, "webUrl": format!("https://eudora.invalid/message/{}", mid.trim_matches(['<', '>'])) }]);
+        v["linkedResources"] = json!([{ "applicationName": "Eleonora", "displayName": subject.unwrap_or(&t.title), "externalId": mid, "webUrl": format!("https://eleonora.invalid/message/{}", mid.trim_matches(['<', '>'])) }]);
     }
     v
 }

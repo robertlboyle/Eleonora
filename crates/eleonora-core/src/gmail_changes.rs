@@ -129,6 +129,11 @@ pub(crate) fn due_and_noted(key: &str, every: i64) -> bool {
 /// own interval when one was chosen (`graph_sync::check_minutes`: a Gmail account checked every
 /// 10 minutes because Gmail was throttling it isn't asked every minute either).
 fn history_due(library: &Library, address: &str) -> bool {
+    // an account checked only when asked: never read back on its own (Check Now's pass reads
+    // its History itself)
+    if crate::graph_sync::check_manual(library, address) {
+        return false;
+    }
     let mut minutes = crate::graph_sync::check_intervals(library).get(&address.to_lowercase()).copied().unwrap_or(1);
     // nobody using Eleonora here: every few hours too (`graph_sync::gmail_resting`)
     if let Some(r) = crate::graph_sync::gmail_resting(library) {

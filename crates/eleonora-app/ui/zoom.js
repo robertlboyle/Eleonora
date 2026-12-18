@@ -10,7 +10,16 @@
 "use strict";
 
 (() => {
-  if (window.parent !== window) return; // (drawn at the window's own size)
+  if (window.parent !== window) {
+    // (drawn at the window's own size; its zoom keys go to the window, a message opened inside
+    // Eleonora's window included)
+    document.addEventListener("keydown", (e) => {
+      if (!(e.ctrlKey || e.metaKey) || e.altKey || !["=", "+", "-", "_", "0"].includes(e.key)) return;
+      e.preventDefault();
+      try { window.parent.document.dispatchEvent(new KeyboardEvent("keydown", { key: e.key, ctrlKey: e.ctrlKey, metaKey: e.metaKey, bubbles: true })); } catch { /* (another page's) */ }
+    });
+    return;
+  }
   const invoke = window.__TAURI__?.core?.invoke;
   if (!invoke) return;
   const STEPS = [0.8, 0.9, 1, 1.1, 1.25, 1.5, 1.75, 2, 2.5, 3];
@@ -53,6 +62,15 @@
     invoke("zoom_all", { scale: s }).catch(() => {});
     window.announce?.(`Text size ${Math.round(s * 100)} percent`);
     return s;
+  };
+
+  /** The text size now, and one step bigger (by 1) or smaller (by -1): View ▸ Text Size. */
+  window.textSizeNow = size;
+  window.stepTextSize = (by) => window.setTextSize(by > 0 ? STEPS.find((s) => s > size() + 0.001) ?? 3 : [...STEPS].reverse().find((s) => s < size() - 0.001) ?? STEPS[0]);
+  /** Pandora's View ▸ Style: Tablet = roomier rows and larger buttons, Desktop = neither. */
+  window.setTabletStyle = (on) => {
+    try { localStorage.setItem("eudora.roomy", JSON.stringify(on)); localStorage.setItem("eudora.bigButtons", JSON.stringify(on)); } catch { /* (not kept) */ }
+    apply();
   };
 
   document.addEventListener("keydown", (e) => {

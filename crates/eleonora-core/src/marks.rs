@@ -56,6 +56,12 @@ pub enum Status {
     Replied,
     Forwarded,
     Redirected,
+    /// Pandora's "Not …" statuses: each takes one mark off, the rest kept.
+    NotReplied,
+    NotForwarded,
+    NotRedirected,
+    /// Pandora's Clear All: replied, forwarded, and redirected all taken off.
+    ClearAll,
 }
 
 impl Status {
@@ -68,6 +74,10 @@ impl Status {
             "replied" | "2" => Status::Replied,
             "forwarded" | "3" => Status::Forwarded,
             "redirected" | "redirect" | "4" => Status::Redirected,
+            "not replied" | "not-replied" | "notreplied" | "unreplied" => Status::NotReplied,
+            "not forwarded" | "not-forwarded" | "notforwarded" => Status::NotForwarded,
+            "not redirected" | "not-redirected" | "notredirected" => Status::NotRedirected,
+            "clear all" | "clear-all" | "clearall" | "clear" => Status::ClearAll,
             _ => return None,
         })
     }
@@ -80,6 +90,10 @@ impl Status {
             Status::Replied => (flags & !UNREAD) | REPLIED,
             Status::Forwarded => (flags & !UNREAD) | FORWARDED,
             Status::Redirected => (flags & !UNREAD) | REDIRECTED,
+            Status::NotReplied => flags & !REPLIED,
+            Status::NotForwarded => flags & !FORWARDED,
+            Status::NotRedirected => flags & !REDIRECTED,
+            Status::ClearAll => flags & !(REPLIED | FORWARDED | REDIRECTED),
         }
     }
 }
@@ -109,26 +123,54 @@ const CLASSIC_LABELS: [(&str, &str); 7] = [
     ("Label 7", "#804040"),
 ];
 
-/// The labels in a classic Eudora settings file (`[Labels]` `Label1=255,128,0,Prospects`).
+/// The seven labels of a classic Eudora settings file, each as classic itself reads it
+/// (QCLabelDirector::Read): `[Labels]` `Label1=255,128,0,Prospects` (red, green, blue, name;
+/// Eudora 4.1 and later), else the older `[Settings]` `LabelColor1` / `LabelText1` (the color a
+/// Windows color number, 0x00BBGGRR: 255 is red), else classic's default for that label.
 pub fn classic_labels(ini: &str) -> Vec<LabelDef> {
-    let mut in_labels = false;
-    let mut found: Vec<(usize, LabelDef)> = Vec::new();
+    let mut section = String::new();
+    let mut labels: std::collections::HashMap<usize, String> = Default::default();
+    let mut old: std::collections::HashMap<String, String> = Default::default();
     for line in ini.lines() {
         let line = line.trim();
-        if line.starts_with('[') {
-            in_labels = line.eq_ignore_ascii_case("[Labels]");
+        if let Some(name) = line.strip_prefix('[').and_then(|l| l.strip_suffix(']')) {
+            section = name.to_ascii_lowercase();
             continue;
         }
-        let Some((key, value)) = line.split_once('=').filter(|_| in_labels) else { continue };
-        let Some(n) = key.strip_prefix("Label").and_then(|n| n.parse::<usize>().ok()).filter(|n| (1..=7).contains(n)) else { continue };
-        let mut parts = value.splitn(4, ',');
-        let rgb: Vec<u8> = parts.by_ref().take(3).filter_map(|p| p.trim().parse().ok()).collect();
-        let name = parts.next().map(str::trim).filter(|s| !s.is_empty()).map(str::to_string).unwrap_or_else(|| format!("Label {n}"));
-        let color = if rgb.len() == 3 { format!("#{:02x}{:02x}{:02x}", rgb[0], rgb[1], rgb[2]) } else { CLASSIC_LABELS[n - 1].1.to_string() };
-        found.push((n, LabelDef { name, color, ..Default::default() }));
+        let Some((key, value)) = line.split_once('=') else { continue };
+        let key = key.trim().to_ascii_lowercase();
+        if section == "labels" {
+            if let Some(n) = key.strip_prefix("label").and_then(|n| n.parse::<usize>().ok()).filter(|n| (1..=7).contains(n)) {
+                labels.insert(n, value.to_string());
+            }
+        } else if section == "settings" && (key.starts_with("labelcolor") || key.starts_with("labeltext")) {
+            old.insert(key, value.to_string());
+        }
     }
-    found.sort_by_key(|(n, _)| *n);
-    found.into_iter().map(|(_, l)| l).collect()
+    (1..=7)
+        .map(|n| {
+            // the newer line, when it reads as classic reads it (three numbers, each followed by a comma)
+            if let Some(value) = labels.get(&n) {
+                let mut parts = value.splitn(4, ',');
+                let rgb: Vec<u8> = parts.by_ref().take(3).filter_map(|p| p.trim().parse().ok()).collect();
+                if let (3, Some(name)) = (rgb.len(), parts.next()) {
+                    let name = name.trim();
+                    return LabelDef {
+                        name: if name.is_empty() { format!("Label {n}") } else { name.to_string() },
+                        color: format!("#{:02x}{:02x}{:02x}", rgb[0], rgb[1], rgb[2]),
+                        ..Default::default()
+                    };
+                }
+            }
+            let color = old
+                .get(&format!("labelcolor{n}"))
+                .and_then(|v| v.trim().parse::<u32>().ok())
+                .map(|c| format!("#{:02x}{:02x}{:02x}", c & 0xff, (c >> 8) & 0xff, (c >> 16) & 0xff))
+                .unwrap_or_else(|| CLASSIC_LABELS[n - 1].1.to_string());
+            let name = old.get(&format!("labeltext{n}")).map(|t| t.trim()).filter(|t| !t.is_empty()).map(str::to_string).unwrap_or_else(|| format!("Label {n}"));
+            LabelDef { name, color, ..Default::default() }
+        })
+        .collect()
 }
 
 impl Library {
@@ -322,7 +364,7 @@ impl Library {
         self.in_transaction(|| {
             let mut read = self.conn.prepare_cached("SELECT flags FROM messages WHERE id = ?1")?;
             let mut write = self.conn.prepare_cached("UPDATE messages SET flags = ?2 WHERE id = ?1")?;
-            let (mut changed, mut for_server, mut flag_changed) = (0, Vec::new(), Vec::new());
+            let (mut changed, mut for_server, mut flag_changed, mut answer_cleared) = (0, Vec::new(), Vec::new(), Vec::new());
             for id in ids {
                 let Ok(old) = read.query_row(params![id], |r| r.get::<_, i64>(0)) else { continue };
                 let new = f(old);
@@ -337,6 +379,9 @@ impl Library {
                 if (old ^ new) & FLAGGED != 0 {
                     flag_changed.push(*id);
                 }
+                if old & !new & (REPLIED | FORWARDED) != 0 {
+                    answer_cleared.push(*id);
+                }
             }
             drop((read, write));
             self.queue_marks(&for_server)?;
@@ -344,6 +389,11 @@ impl Library {
             // doesn't read flags back yet: sending it each time would clear flags set in Outlook)
             for id in &flag_changed {
                 self.conn.execute("UPDATE pending_ops SET payload = json_set(payload, '$.flag', json('true')) WHERE kind = 'mark' AND json_extract(payload, '$.message') = ?1", params![id])?;
+            }
+            // a replied / forwarded mark taken off here (Not Replied, Not Forwarded): Exchange's
+            // own "last action" is cleared too, or reading it back would put the mark back on
+            for id in &answer_cleared {
+                self.conn.execute("UPDATE pending_ops SET payload = json_set(payload, '$.verb', json('true')) WHERE kind = 'mark' AND json_extract(payload, '$.message') = ?1", params![id])?;
             }
             Ok(changed)
         })
@@ -412,6 +462,12 @@ mod tests {
         assert_eq!(priority_of(0), None);
         assert_eq!(Status::Unread.apply(REPLIED), REPLIED | UNREAD, "unread again keeps that it was answered");
         assert_eq!(Status::parse("Redirected"), Some(Status::Redirected));
+        let all = REPLIED | FORWARDED | REDIRECTED;
+        assert_eq!(Status::NotReplied.apply(all | UNREAD), FORWARDED | REDIRECTED | UNREAD, "only that mark comes off");
+        assert_eq!(Status::NotForwarded.apply(all), REPLIED | REDIRECTED);
+        assert_eq!(Status::NotRedirected.apply(all), REPLIED | FORWARDED);
+        assert_eq!(Status::ClearAll.apply(all | UNREAD), UNREAD, "Clear All leaves read / unread alone");
+        assert_eq!(Status::parse("Not Replied"), Some(Status::NotReplied));
         assert_eq!((importance(Some(1)), importance(None), importance(Some(5))), ("high", "normal", "low"));
     }
 
@@ -419,8 +475,14 @@ mod tests {
     fn classic_label_settings_are_read_with_their_colors() {
         let ini = "[Settings]\r\nLabel1=x\r\n[Labels]\r\nLabelCount=7\r\nLabel1=255,128,0,Prospects\r\nLabel2=255,0,0,Important!!!\r\nLabel7=128,64,64,\r\n[Persona-x]\r\n";
         let labels = classic_labels(ini);
-        assert_eq!(labels.len(), 3);
+        assert_eq!(labels.len(), 7);
         assert_eq!(labels[0], LabelDef { name: "Prospects".into(), color: "#ff8000".into(), ..Default::default() });
-        assert_eq!(labels[2], LabelDef { name: "Label 7".into(), color: "#804040".into(), ..Default::default() });
+        assert_eq!(labels[6], LabelDef { name: "Label 7".into(), color: "#804040".into(), ..Default::default() });
+        // a label the file doesn't name keeps classic's own default
+        assert_eq!(labels[3], LabelDef { name: "Label 4".into(), color: "#0080ff".into(), ..Default::default() });
+        // the older keys: a Windows color number (255 = red), the name apart
+        let old = classic_labels("[Settings]\r\nLabelColor4=255\r\nLabelText4=Urgent\r\nLabelColor2=16744448\r\n");
+        assert_eq!(old[3], LabelDef { name: "Urgent".into(), color: "#ff0000".into(), ..Default::default() });
+        assert_eq!(old[1].color, "#0080ff");
     }
 }

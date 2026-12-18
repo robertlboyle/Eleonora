@@ -61,12 +61,40 @@ pub fn read(bytes: &[u8]) -> Result<Item> {
 
 /// A .msg file as an internet message (MIME), ready for Eleonora to show, answer, or save.
 pub fn to_eml(bytes: &[u8]) -> Result<Vec<u8>> {
-    let mut item = read(bytes)?;
-    if let Some(whole) = smime_whole(&item) {
-        return Ok(whole);
+    Ok(item_to_eml(read(bytes)?, MADE_FROM))
+}
+
+/// A .msg file as an internet message, with the marks Outlook kept (`outlook_marks`).
+pub fn to_eml_marked(bytes: &[u8]) -> Result<(Vec<u8>, i64)> {
+    let item = read(bytes)?;
+    let marks = outlook_marks(&item.props);
+    Ok((item_to_eml(item, MADE_FROM), marks))
+}
+
+/// Outlook's marks on a message as Eleonora's (`marks::UNREAD`, `REPLIED`, `FORWARDED`): unread
+/// when its message flags (PidTagMessageFlags) lack "read"; replied / forwarded by the last thing
+/// done to it (PidTagLastVerbExecuted: 102 reply, 103 reply all, 104 forward).
+pub(crate) fn outlook_marks(props: &crate::fts::Props) -> i64 {
+    let mut marks = 0;
+    if props.int(0x0E07).is_some_and(|flags| flags & 1 == 0) {
+        marks |= crate::marks::UNREAD;
+    }
+    match props.int(0x1081) {
+        Some(102 | 103) => marks |= crate::marks::REPLIED,
+        Some(104) => marks |= crate::marks::FORWARDED,
+        _ => {}
+    }
+    marks
+}
+
+/// An Outlook message read from any of Outlook's files (.msg, .pst, .ost) as an internet message:
+/// a signed or encrypted one as the original it is, else the HTML from its RTF when it has none.
+pub(crate) fn item_to_eml(mut item: Item, made_from: &str) -> Vec<u8> {
+    if let Some(whole) = smime_whole(&item, made_from) {
+        return whole;
     }
     add_html_from_rtf(&mut item);
-    Ok(crate::fts::to_mime_as(&item, MADE_FROM))
+    crate::fts::to_mime_as(&item, made_from)
 }
 
 // ----------------------------------------------------------------------------- the file itself
@@ -80,14 +108,20 @@ fn stream(file: &mut Cfb, path: &str) -> Option<Vec<u8>> {
 
 /// The named properties' map (`__nameid_version1.0`): local id (0x8000 on) → (set, name).
 fn read_names(file: &mut Cfb) -> HashMap<u16, ([u8; 16], Name)> {
-    const PS_MAPI: [u8; 16] = [0x28, 0x03, 0x02, 0, 0, 0, 0, 0, 0xC0, 0, 0, 0, 0, 0, 0, 0x46];
-    const PS_PUBLIC_STRINGS: [u8; 16] = [0x29, 0x03, 0x02, 0, 0, 0, 0, 0, 0xC0, 0, 0, 0, 0, 0, 0, 0x46];
     let dir = "/__nameid_version1.0";
-    let mut out = HashMap::new();
     let (Some(guids), Some(entries)) = (stream(file, &format!("{dir}/__substg1.0_00020102")), stream(file, &format!("{dir}/__substg1.0_00030102"))) else {
-        return out;
+        return HashMap::new();
     };
     let strings = stream(file, &format!("{dir}/__substg1.0_00040102")).unwrap_or_default();
+    parse_names(&guids, &entries, &strings)
+}
+
+/// Outlook's named-property map from its three parts (the GUIDs, the entries, the names), as a
+/// .msg file and a .pst file both keep it: local id (0x8000 on) → (set, name).
+pub(crate) fn parse_names(guids: &[u8], entries: &[u8], strings: &[u8]) -> HashMap<u16, ([u8; 16], Name)> {
+    const PS_MAPI: [u8; 16] = [0x28, 0x03, 0x02, 0, 0, 0, 0, 0, 0xC0, 0, 0, 0, 0, 0, 0, 0x46];
+    const PS_PUBLIC_STRINGS: [u8; 16] = [0x29, 0x03, 0x02, 0, 0, 0, 0, 0, 0xC0, 0, 0, 0, 0, 0, 0, 0x46];
+    let mut out = HashMap::new();
     for e in entries.chunks_exact(8) {
         let value = u32::from_le_bytes([e[0], e[1], e[2], e[3]]);
         let info = u32::from_le_bytes([e[4], e[5], e[6], e[7]]);
@@ -308,7 +342,7 @@ fn storage_as_file(file: &mut Cfb, path: &str) -> Result<Vec<u8>> {
 /// A signed or encrypted message (`IPM.Note.SMIME…`) as the original it is: Outlook keeps it as
 /// one attachment holding the MIME it came as (signed), or the PKCS #7 blob (encrypted). None for
 /// any other message.
-fn smime_whole(item: &Item) -> Option<Vec<u8>> {
+fn smime_whole(item: &Item, made_from: &str) -> Option<Vec<u8>> {
     let class = item.props.text(MESSAGE_CLASS)?;
     if !class.to_ascii_lowercase().starts_with("ipm.note.smime") {
         return None;
@@ -320,7 +354,7 @@ fn smime_whole(item: &Item) -> Option<Vec<u8>> {
     if entity_headers.iter().any(|h| ["from", "received", "message-id", "date"].contains(&h.as_str())) {
         return Some(data.to_vec());
     }
-    let mut out = crate::fts::header_lines(item, MADE_FROM).into_bytes();
+    let mut out = crate::fts::header_lines(item, made_from).into_bytes();
     if entity_headers.iter().any(|h| h == "content-type") {
         // the MIME entity Outlook kept (multipart/signed): its own Content-Type, then its body
         out.extend_from_slice(data);
@@ -631,7 +665,7 @@ Please sign.\r\n\
         item.props.0.push(Prop { id: MESSAGE_CLASS, ptype: 0x001F, named: None, value: Value::Text("IPM.Note.SMIME.MultipartSigned".into()) });
         item.props.0.push(Prop { id: 0x007D, ptype: 0x001F, named: None, value: Value::Text("From: a@example.com\r\nSubject: Hi\r\nContent-Type: text/plain\r\n\r\n".into()) });
         item.attachments.push(Attachment { props: Props(vec![Prop { id: ATTACH_DATA, ptype: 0x0102, named: None, value: Value::Bytes(entity.to_vec()) }]), embedded: None });
-        let out = smime_whole(&item).unwrap();
+        let out = smime_whole(&item, MADE_FROM).unwrap();
         let text = String::from_utf8(out).unwrap();
         assert!(text.starts_with("From: a@example.com\r\nSubject: Hi\r\nMIME-Version: 1.0\r\n"), "{text}");
         assert!(text.ends_with(std::str::from_utf8(entity).unwrap()));

@@ -68,3 +68,7 @@ phone
 qrcode
 keyboard
 up-down-left-right
+rotate-right
+minus
+plus
+language

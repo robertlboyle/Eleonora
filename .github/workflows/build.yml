@@ -1,4 +1,4 @@
-# Builds and tests Eudora on every push and pull request, on GitHub's Windows, Mac, and Linux
+# Builds and tests Eleonora on every push and pull request, on GitHub's Windows, Mac, and Linux
 # machines, and keeps each build's packages as the run's artifacts (Actions ▸ the run ▸
 # Artifacts): the Windows installers (x64 and ARM64), the Mac disk image (Apple silicon and
 # Intel), and the Linux AppImage, .deb, and .rpm (x86-64 and ARM64).
@@ -64,8 +64,8 @@ jobs:
         run: .\scripts\build-installer.ps1 -Arch ${{ matrix.arch }}
       - uses: actions/upload-artifact@v4
         with:
-          name: eudora-windows-${{ matrix.arch }}
-          path: dist/Eudora-Setup-*.exe
+          name: eleonora-windows-${{ matrix.arch }}
+          path: dist/Eleonora-Setup-*.exe
           if-no-files-found: error
 
   mac:
@@ -81,8 +81,8 @@ jobs:
         run: bash scripts/build-mac.sh
       - uses: actions/upload-artifact@v4
         with:
-          name: eudora-mac
-          path: dist/Eudora-*.dmg
+          name: eleonora-mac
+          path: dist/Eleonora-*.dmg
           if-no-files-found: error
 
   linux:
@@ -102,7 +102,7 @@ jobs:
         run: python3 scripts/build_linux.py --arch ${{ matrix.arch }}
       - uses: actions/upload-artifact@v4
         with:
-          name: eudora-linux-${{ matrix.arch }}
+          name: eleonora-linux-${{ matrix.arch }}
           path: |
             dist/linux/*.AppImage
             dist/linux/*.deb

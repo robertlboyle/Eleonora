@@ -59,6 +59,24 @@ impl Library {
 
     /// Empties the Trash of these accounts. Returns how many messages left it.
     pub fn empty_trash(&self, accounts: &[i64]) -> Result<u64> {
+        self.empty_trash_of(accounts, None)
+    }
+
+    /// Shred (Shift+Delete, Pandora's): these messages leave for good, without waiting in the
+    /// Trash: moved there and that part of the Trash emptied at once, so the server deletes them
+    /// as Empty Trash does (Microsoft 365: into Recoverable Items; IMAP: expunged; Gmail: its
+    /// Trash, which Gmail empties after 30 days). Returns how many went.
+    pub fn shred(&self, ids: &[i64], from: i64) -> Result<u64> {
+        let account: i64 = self.conn.query_row("SELECT account FROM folders WHERE id = ?1", params![from], |r| r.get(0))?;
+        let trash = self.trash_folder(account)?;
+        if from != trash {
+            self.move_messages(ids, from, trash)?;
+        }
+        let only: std::collections::HashSet<i64> = ids.iter().copied().collect();
+        self.empty_trash_of(&[account], Some(&only))
+    }
+
+    fn empty_trash_of(&self, accounts: &[i64], only: Option<&std::collections::HashSet<i64>>) -> Result<u64> {
         let mut emptied = 0;
         let imap = self.imap_writable()?;
         // mail kept local (`local_only`): emptied here only, its server items kept (so it isn't
@@ -72,6 +90,7 @@ impl Library {
                 let mut stmt = self.conn.prepare("SELECT message FROM locations WHERE folder = ?1")?;
                 stmt.query_map(params![folder], |r| r.get(0))?.collect::<rusqlite::Result<_>>()?
             };
+            let ids: Vec<i64> = ids.into_iter().filter(|id| only.is_none_or(|o| o.contains(id))).collect();
             for chunk in ids.chunks(500) {
                 emptied += self.in_transaction(|| {
                     for id in chunk {
@@ -149,6 +168,46 @@ impl Library {
             .optional()?)
     }
 
+    /// Takes a folder and everything inside it out of the library: a message found only there is
+    /// removed, one also in another folder only loses its places there. For undoing an import
+    /// (local folders: nothing is changed on any server). Returns (messages removed, places
+    /// taken from messages kept elsewhere, folders removed); with `dry_run` nothing changes.
+    pub fn remove_folder_tree(&self, folder: i64, dry_run: bool) -> Result<(u64, u64, u64)> {
+        let (account, path): (i64, String) = self.conn.query_row("SELECT account, path FROM folders WHERE id = ?1", params![folder], |r| Ok((r.get(0)?, r.get(1)?)))?;
+        let tx = self.conn.unchecked_transaction()?;
+        let folders: Vec<i64> = {
+            let mut stmt = tx.prepare("SELECT id FROM folders WHERE account = ?1 AND (path = ?2 OR substr(path, 1, length(?2) + 1) = ?2 || '/')")?;
+            stmt.query_map(params![account, path], |r| r.get(0))?.collect::<rusqlite::Result<_>>()?
+        };
+        let list = folders.iter().map(|f| f.to_string()).collect::<Vec<_>>().join(",");
+        let only_here: Vec<i64> = {
+            let mut stmt = tx.prepare(&format!(
+                "SELECT DISTINCT l.message FROM locations l WHERE l.folder IN ({list})
+                 AND NOT EXISTS (SELECT 1 FROM locations o WHERE o.message = l.message AND o.folder NOT IN ({list}))"
+            ))?;
+            stmt.query_map([], |r| r.get(0))?.collect::<rusqlite::Result<_>>()?
+        };
+        for &id in &only_here {
+            self.purge_message(id)?;
+        }
+        let places = tx.execute(&format!("DELETE FROM locations WHERE folder IN ({list})"), [])? as u64;
+        tx.execute(&format!("DELETE FROM server_items WHERE folder IN ({list})"), [])?;
+        // (copies kept of messages also elsewhere keep their bytes, no longer the folder they came from)
+        tx.execute(&format!("UPDATE copies SET folder = NULL WHERE folder IN ({list})"), [])?;
+        for table in ["folder_counts", "sync_state", "listed_folders"] {
+            // (tables an older library may not have yet)
+            let _ = tx.execute(&format!("DELETE FROM {table} WHERE folder IN ({list})"), []);
+        }
+        tx.execute(&format!("UPDATE folders SET parent = NULL WHERE id IN ({list})"), [])?;
+        let removed = tx.execute(&format!("DELETE FROM folders WHERE id IN ({list})"), [])? as u64;
+        if dry_run {
+            tx.rollback()?;
+        } else {
+            tx.commit()?;
+        }
+        Ok((only_here.len() as u64, places, removed))
+    }
+
     /// Removes a message from the library: every row that names it (found by the column
     /// `message`, so tables added later are covered), except what the servers had
     /// (`server_items`: a download must not bring it back). The search index drops it when the
@@ -178,6 +237,30 @@ mod tests {
     use crate::library::{Access, Library};
     use crate::progress::Silent;
     use crate::{ImportOptions, import};
+
+    #[test]
+    fn removing_an_imported_folder_keeps_mail_that_is_also_elsewhere() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut library = Library::open(&dir.path().join("lib"), Access::Write, &Silent).unwrap();
+        let write = |name: &str, n: u32| {
+            let file = dir.path().join(name);
+            std::fs::write(&file, format!("From: ann@a.com\r\nTo: me@x.com\r\nSubject: Hi {n}\r\nMessage-ID: <{n}@a>\r\n\r\nHello\r\n")).unwrap();
+            file
+        };
+        let kept = write("1.eml", 1);
+        import(&mut library, &[kept.clone()], &ImportOptions { destination: Some("Mine".into()), ..Default::default() }, &Silent).unwrap();
+        let files = vec![kept, write("2.eml", 2)];
+        import(&mut library, &files, &ImportOptions { destination: Some("Imports/x/Inbox".into()), ..Default::default() }, &Silent).unwrap();
+        let top = library.find_folder("Imports/x").unwrap().unwrap_or_else(|| library.find_folder("Imports/x/Inbox").unwrap().unwrap());
+        let count = |sql: &str| -> i64 { library.conn.query_row(sql, [], |r| r.get(0)).unwrap() };
+        assert_eq!(library.remove_folder_tree(top, true).unwrap().0, 1);
+        assert_eq!(count("SELECT COUNT(*) FROM messages"), 2, "a dry run changes nothing");
+        let (messages, places, _) = library.remove_folder_tree(top, false).unwrap();
+        assert_eq!((messages, places), (1, 1), "one removed, one only loses its place");
+        assert_eq!(count("SELECT COUNT(*) FROM messages"), 1);
+        assert_eq!(count("SELECT COUNT(*) FROM locations"), 1);
+        assert_eq!(count("SELECT COUNT(*) FROM folders WHERE path LIKE 'Imports/x%'"), 0);
+    }
 
     #[test]
     fn empty_trash_deletes_on_the_server_and_keeps_the_archive() {
@@ -228,5 +311,30 @@ mod tests {
             .collect();
         assert_eq!(deletes, vec!["srv-1".to_string(), "srv-1b".to_string(), "srv-2".to_string()], "every copy on the server");
         assert_eq!(library.trash_summary().unwrap()[0].messages, 0, "the archive's are left");
+    }
+
+    #[test]
+    fn shred_deletes_at_once_on_the_server_and_leaves_the_rest() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut library = Library::open(&dir.path().join("lib"), Access::Write, &Silent).unwrap();
+        let mut files = Vec::new();
+        for n in 1..=2 {
+            let file = dir.path().join(format!("{n}.eml"));
+            std::fs::write(&file, format!("From: ann@a.com\r\nTo: me@x.com\r\nSubject: Hi {n}\r\nMessage-ID: <{n}@a>\r\n\r\nHello\r\n")).unwrap();
+            files.push(file);
+        }
+        import(&mut library, &files, &ImportOptions { destination: Some("Inbox".into()), ..Default::default() }, &Silent).unwrap();
+        let conn = &library.conn;
+        let inbox: i64 = conn.query_row("SELECT folder FROM locations LIMIT 1", [], |r| r.get(0)).unwrap();
+        let account: i64 = conn.query_row("SELECT account FROM folders WHERE id = ?1", [inbox], |r| r.get(0)).unwrap();
+        conn.execute("UPDATE accounts SET kind = 'graph', address = 'me@x.com' WHERE id = ?1", [account]).unwrap();
+        crate::db::ensure_folder(conn, account, "Deleted Items").unwrap();
+        let ids: Vec<i64> = conn.prepare("SELECT id FROM messages ORDER BY id").unwrap().query_map([], |r| r.get(0)).unwrap().map(Result::unwrap).collect();
+        conn.execute("UPDATE locations SET server_id = 'srv-' || message", []).unwrap();
+        assert_eq!(library.shred(&[ids[0]], inbox).unwrap(), 1);
+        let count = |sql: &str| -> i64 { library.conn.query_row(sql, [], |r| r.get(0)).unwrap() };
+        assert_eq!(count("SELECT COUNT(*) FROM messages"), 1, "shredded: gone from the library");
+        assert_eq!(count("SELECT COUNT(*) FROM pending_ops WHERE kind = 'move'"), 0, "no move to the Trash left waiting");
+        assert_eq!(count(&format!("SELECT COUNT(*) FROM pending_ops WHERE kind = 'delete' AND json_extract(payload, '$.server_id') = 'srv-{}' AND json_extract(payload, '$.folder') = {inbox}", ids[0])), 1, "deleted from where it is on the server");
     }
 }

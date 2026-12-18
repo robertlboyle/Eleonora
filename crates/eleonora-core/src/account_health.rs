@@ -155,9 +155,62 @@ pub fn set_ignored(root: &Path, address: &str, on: bool) {
     }
 }
 
+const INDEX: &str = "status/index.json";
+
+/// The search index's last save, for the window (one index file Windows wouldn't let
+/// Eleonora create stopped every check of an account; now the mail downloads regardless and the
+/// index catches up by itself, and while it can't, the window says so).
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct IndexHealth {
+    pub ok: bool,
+    /// Why the last save failed, in words.
+    pub error: String,
+    /// When it was written (Unix seconds).
+    pub at: i64,
+    /// Since when saves have failed (Unix seconds; 0 while they work).
+    pub since: i64,
+}
+
+/// The search index's last save (`ok` when none was ever recorded).
+pub fn read_index(root: &Path) -> IndexHealth {
+    let path = root.join(INDEX);
+    if !path.exists() {
+        return IndexHealth { ok: true, ..Default::default() };
+    }
+    read_json(&path)
+}
+
+/// Records a save of the search index: worked (`None`), or why not. Written only when it changes
+/// (a save works every few seconds while mail arrives).
+pub fn record_index(root: &Path, failed: Option<&str>) {
+    let before = read_index(root);
+    let health = match failed {
+        None if before.ok => return,
+        None => IndexHealth { ok: true, at: now(), ..Default::default() },
+        Some(e) => IndexHealth { ok: false, error: e.to_string(), at: now(), since: if before.ok || before.since == 0 { now() } else { before.since } },
+    };
+    write_json(&root.join(INDEX), &health);
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_index_failing_is_kept_with_when_it_started_until_a_save_works() {
+        let dir = std::env::temp_dir().join(format!("eleonora-index-health-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        assert!(read_index(&dir).ok);
+        record_index(&dir, Some("Access is denied."));
+        let h = read_index(&dir);
+        assert!(!h.ok && h.since > 0 && h.error == "Access is denied.", "{h:?}");
+        record_index(&dir, Some("Access is denied again."));
+        assert_eq!(read_index(&dir).since, h.since);
+        record_index(&dir, None);
+        assert!(read_index(&dir).ok);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 
     #[test]
     fn a_failure_is_kept_until_the_account_works_and_ignoring_ends_then() {

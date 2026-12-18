@@ -1,6 +1,6 @@
 # Classic Eudora's UI, and what Eleonora does with it
 
-An inventory of Eudora 7.1 for Windows (`Eudora_W_source\Eudora71\Eleonora\EudoraRes.rc` and
+An inventory of Eudora 7.1 for Windows (`Eudora_W_source\Eudora71\Eudora\EudoraRes.rc` and
 `resource.h`, from the Computer History Museum's BSD-licensed release), with a decision for
 each part:
 

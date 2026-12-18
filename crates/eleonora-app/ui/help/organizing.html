@@ -3,17 +3,19 @@
 <ul>
 <li><b>Transfer To…</b> (<kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>T</kbd>, <span class="ui">Transfer</span> on the toolbar): it opens on the mailbox the message is in, showing only that account's folders; <span class="ui">Other accounts</span> at the bottom shows the rest. Resting the pointer on a folder with folders inside opens it, as classic Eudora's Transfer menu did. In the right-click menu, resting the pointer on <span class="ui">Transfer To…</span> or <span class="ui">Copy To…</span> for a second opens the chooser too. Type part of a folder's name to find it in any account, then <kbd>Enter</kbd>. The arrow keys open and close folders in the list.</li>
 <li><b>Copy To…</b>: the same, keeping the message where it is too.</li>
+<li><b>Drag onto a mailbox:</b> drag a message (or several chosen ones) from the list onto any mailbox in the sidebar, a pinned one at the top included, to move it there. The mailbox under the pointer is outlined; one with mailboxes inside opens after a moment so you can reach them, and the pane scrolls when you hold the pointer near its top or bottom. <b>Hold <kbd>Shift</kbd></b> to copy instead: a <b>+</b> shows on what you're dragging. <kbd>Esc</kbd> calls the drag off. Drag past the edge of Eleonora's window to save the messages as files instead (see <a href="#save-as-files">Saving messages as files</a>). <span class="ui">Edit ▸ Undo</span> puts moved messages back.</li>
 <li><b>Transfer ▸ To a New Mailbox…</b>: makes a folder and moves the messages into it.</li>
 <li><b>Delete</b> (<kbd>Ctrl</kbd>+<kbd>D</kbd> or the <kbd>Delete</kbd> key): moves the messages to the account's Trash (Deleted Items in Microsoft 365).</li>
 <li><b>Edit ▸ Undo</b> (<kbd>Ctrl</kbd>+<kbd>Z</kbd>) moves them back.</li>
 </ul>
+<p><b>"also in" beside a subject:</b> in a mailbox's list, the gray names after "also in" are the other mailboxes the same message is in. Copies of a message with the same Message-ID are one message in Eleonora, in each of those mailboxes (classic Eudora kept a separate copy in each, for example one in Trash after a copy had been deleted). Deleting it from this mailbox leaves it in the others.</p>
 <p>Moves happen in Eleonora at once and are made on the server in the background, even if you're offline at the time. A move between two accounts is a copy: the original stays on its own server.</p>
 <p>These work on a selection of many messages, and on search results (each message from its own folder).</p>
 </section>
 
 <section id="save-as-files" data-title="Saving messages as files (.msg and .eml)" data-index="Save as Files; Export as .eml or .msg Files; File Export Messages; export messages; export search results; skip duplicates; drag message; drag to desktop; drag to folder; save message; export message; msg; .msg; Outlook msg; eml; .eml; original message; legal evidence; e-discovery; v1.mail.save_as">
 <h1>Saving messages as files (.msg and .eml)</h1>
-<p>Drag messages from the message list onto your desktop or into a folder in File Explorer (the Finder on a Mac) to save them there as files, each named by the message's date and time and then its subject, as <code>202504211530 Re Whatever</code> (year, month, day, hour, and minute in your computer's time), so the files sort by date and two messages with the same subject don't clash. Colons are left out of the subject, and slashes become dashes, as Windows doesn't allow them in a file name. The date is the one the message list shows, else when the message came into Eleonora, so every file has one. Select several first (<kbd>Ctrl</kbd>+click, <kbd>Shift</kbd>+click, <kbd>Ctrl</kbd>+<kbd>A</kbd>) and drag any of them to save them all.</p>
+<p>Drag messages from the message list out of Eleonora's window onto your desktop or into a folder in File Explorer (the Finder on a Mac) to save them there as files, each named by the message's date and time and then its subject, as <code>202504211530 Re Whatever</code> (year, month, day, hour, and minute in your computer's time), so the files sort by date and two messages with the same subject don't clash. Colons are left out of the subject, and slashes become dashes, as Windows doesn't allow them in a file name. The date is the one the message list shows, else when the message came into Eleonora, so every file has one. Select several first (<kbd>Ctrl</kbd>+click, <kbd>Shift</kbd>+click, <kbd>Ctrl</kbd>+<kbd>A</kbd>) and drag any of them to save them all.</p>
 <ul>
 <li><b>Drag</b>: Outlook's <b>.msg</b> files, which Outlook and most legal and archiving tools open.</li>
 <li><b>Hold <kbd>Ctrl</kbd> or <kbd>Shift</kbd> while dragging</b>: <b>.eml</b> files, the original message exactly as Eleonora received it, byte for byte. Outlook, Eleonora, and other mail programs open these too.</li>
@@ -71,10 +73,11 @@
 <p>Turn it off to see each account's folders under it again: nothing is lost, and mail you filed into this computer's mailboxes stays in them (shown under <b>Mailboxes (this computer)</b> in Accounts).</p>
 </section>
 
-<section id="marks" data-title="Status, priority, and labels" data-index="status; read; unread; replied; forwarded; priority; labels; categories; colors; Change Label; Label column; sort by label; Categorize; Tag; Label as; label button; label keys; row color; reverse label; negative label; WholeSummaryLabelColor; Outlook categories; edit labels">
+<section id="marks" data-title="Status, priority, and labels" data-index="status; read; unread; replied; forwarded; not replied; not forwarded; not redirected; Pandora; priority; labels; categories; colors; Change Label; Label column; sort by label; Categorize; Tag; Label as; label button; label keys; row color; reverse label; negative label; WholeSummaryLabelColor; Outlook categories; edit labels">
 <h1>Status, priority, and labels</h1>
 <h2>Status</h2>
 <p><span class="ui">Message ▸ Change Status</span>: Unread, Read, Replied, Forwarded, Redirected. Read and unread reach the server.</p>
+<p>In the <b>Pandora-style</b> look, as in Pandora, there are also <b>Not Replied</b>, <b>Not Forwarded</b>, and <b>Not Redirected</b> (Message ▸ Change ▸ Status, and the rules' Set status action): each takes that one mark off and leaves the others, and read or unread, as they were. Taking off Replied or Forwarded clears it on the server too (IMAP's answered and forwarded flags; Microsoft 365's "last action", which Outlook shows), so it doesn't come back with the next check. Gmail keeps no such marks. A rule that sets one keeps working in every look; Classic Eudora has no such status, so Export to Classic Eudora leaves that rule out and says why.</p>
 <h2>Priority</h2>
 <p><span class="ui">Message ▸ Change Priority</span>: Highest to Lowest, Raise, Lower, or As the Message Says. High priority shows as a flag on IMAP servers and as a star in Gmail.</p>
 <h2>Labels</h2>
@@ -98,7 +101,7 @@
 <h2>Labels in color</h2>
 <ul>
 <li><b>The Label column</b>, as in classic Eudora, shows each message's labels; click its heading to sort by label. The Classic Eudora look shows it at first; any look can add it from the column menu (right-click the headings).</li>
-<li><b>Rows in their label's color:</b> a labeled message's whole row is tinted with its label's color, as classic Eudora did. Choose where in <span class="ui">Settings ▸ Organizing ▸ Labels</span>: in the Classic Eudora look (at first), in every look, or never (then labels show as colored tags). A message with several labels takes the color of the first one in the list.</li>
+<li><b>Rows in their label's color:</b> in the Classic Eudora and Pandora-style looks a labeled message's row is written in its label's color, as classic Eudora wrote it, and a chosen labeled row is filled with that color; in the other looks the whole row is tinted with it. Choose where in <span class="ui">Settings ▸ Organizing ▸ Labels</span>: in the Classic Eudora look (at first), in every look, or never (then labels show as colored tags). A message with several labels takes the color of the first one in the list.</li>
 <li><b>Reverse</b> (a tick beside each label): the row's words are written in the label's color, on white in light mode and black in dark mode; when the color wouldn't stand out on that (a yellow on white, a navy on black), the other is used. With many labels, a reversed label looks different from a tinted one of the same color, so twice as many stand apart.</li>
 </ul>
 </section>
@@ -117,6 +120,35 @@
 <li><b>Doesn't change:</b> the message itself. Its copy on your mail server, what you forward, redirect, or send again, and what you save as .eml or .msg or export keep the subject it came with. Mail servers don't let a program change a received message's subject, and an exact original matters for records. Your other computers keep the original too.</li>
 </ul>
 <p class="note">A rule's <span class="ui">Change subject</span> action does the same, whether or not this setting is on. Programs can use <span class="ui">v1.mail.subject</span>.</p>
+</section>
+
+<section id="reminders" data-title="Reminders on messages" data-index="reminder; remind me; follow up later; scheduled; snooze; come back to a message; Remind Me; Reminders; Pandora">
+<h2>Reminders on messages</h2>
+<p>To come back to a message later, open it and choose <span class="ui">Remind Me…</span> (in the menu with Flag as To Do, and on the message list's right-click). Pick a time (In an hour, This evening, Tomorrow 8 AM, Next Monday 8 AM, In a week, or any date and time) and, if you like, a note.</p>
+<p>When the time comes, Eleonora's taskbar button flashes and a window shows the message's subject, sender, and your note, with <span class="ui">Open</span>, <span class="ui">Snooze 10 Minutes</span>, <span class="ui">Snooze an Hour</span>, <span class="ui">Tomorrow 8 AM</span>, and <span class="ui">Done</span>. A reminder that comes while Eleonora is closed shows the next time it opens.</p>
+<p><span class="ui">Reminders…</span> lists every reminder still to come, soonest first, with Open, Done, and Delete. Reminders sync with your other computers (with Settings ▸ Sync), and each finds the message by its Message-ID. Programs can set them too (<code>v1.reminders.add</code>).</p>
+</section>
+
+<section id="shred" data-title="Shred: deleting for good at once" data-index="Shred; Shift+Delete; delete permanently; delete forever; skip the Trash; permanently delete; Pandora">
+<h2>Shred: deleting for good at once</h2>
+<p>Delete moves a message to the Trash, where it waits until you empty it. <b>Shred</b> skips the Trash: the message is deleted at once, here and on its mail server, as if it had gone to the Trash and the Trash had been emptied.</p>
+<ol>
+<li>Choose the messages in the list.</li>
+<li>Press <kbd>Shift</kbd>+<kbd>Delete</kbd>, or choose <span class="ui">Shred…</span> from the menu with Delete (Outlook look: <span class="ui">Permanently Delete…</span>; Thunderbird: <span class="ui">Delete Permanently…</span>; Gmail and Yahoo looks: <span class="ui">Delete Forever…</span>).</li>
+<li>Eleonora always asks first, since it can't be undone.</li>
+</ol>
+<p>On the server it goes as Empty Trash sends it: Microsoft 365 keeps it in its Recoverable Items for its retention time, an IMAP server deletes it, and Gmail puts it in its own Trash, which Gmail empties after 30 days. Mail in the Online Archive, or kept on this computer only, is shredded here only.</p>
+</section>
+
+<section id="edit-message" data-title="Editing a received message" data-index="edit message; change message text; edit received message; remove attachment from message; add attachment to message; Show the Original; original kept; Pandora">
+<h2>Editing a received message</h2>
+<p>As classic Eudora allowed, you can change a message you received: trim it to what matters, add a note to yourself, take out a huge attachment you've saved elsewhere, or attach a file that belongs with it. Open the message and choose <span class="ui">Edit Message…</span> (in the menu with Edit Subject; Classic: <span class="ui">Message ▸ Change ▸ Message Text…</span>).</p>
+<ul>
+<li>Change the text in the frame on the left (no scripts run in it and no pictures are fetched).</li>
+<li>Untick attachments to take them out; <span class="ui">Add a File…</span> adds more.</li>
+<li><span class="ui">Save the Edit</span>: it shows within a few seconds, and the list, search, and exports use it.</li>
+</ul>
+<p><b>The original is always kept, byte for byte.</b> An edited message says so above it, with <span class="ui">Show the Original</span>, which puts the original back in front (your edit is kept too, as a copy of the message). Nothing changes on the mail server: other programs and computers still see the message as it came.</p>
 </section>
 
 <section id="trash" data-title="Emptying the Trash" data-index="Empty Trash; delete forever; Deleted Items; Recoverable Items; purge">
@@ -142,7 +174,7 @@
 <li>Click an attachment to open it with its program, or its arrow to save it; <b>Save All…</b> saves every one.</li>
 </ul>
 <p><b>The same safety as Eleonora's window:</b> the message can't run scripts or load anything from the internet. Pictures from the web show only when you click <b>Show pictures</b>, or by themselves for senders on your always-show list (<a href="#pictures">Pictures from the web</a>). A message that looks like a fraud is marked in red, its links don't work, and its pictures and attachments aren't opened, with no way to turn that off. Attachments that are programs are never opened (save one only if you trust it), and every file the viewer saves is marked as downloaded from the internet, so Windows and Office treat it with care. The viewer reads your library's whitelist and always-show list when it can do so at once; when it can't, it trusts no one and asks about pictures every time.</p>
-<p>A .msg is Outlook's own kind of file (properties, not the message as it came). Eleonora turns it back into an internet message: the header block exactly as Outlook kept it, the text, the formatted (HTML) text (also when Outlook kept it only inside rich text), every attachment byte for byte, forwarded messages as messages, and a signed or encrypted message whole. From a command prompt, <code>eleonora-cli msg-to-eml FILE.msg</code> writes the same .eml beside it (<code>--json</code> describes it instead); <code>eudora FILE.msg</code> opens the viewer.</p>
+<p>A .msg is Outlook's own kind of file (properties, not the message as it came). Eleonora turns it back into an internet message: the header block exactly as Outlook kept it, the text, the formatted (HTML) text (also when Outlook kept it only inside rich text), every attachment byte for byte, forwarded messages as messages, and a signed or encrypted message whole. From a command prompt, <code>eleonora-cli msg-to-eml FILE.msg</code> writes the same .eml beside it (<code>--json</code> describes it instead); <code>eleonora FILE.msg</code> opens the viewer.</p>
 <p><span class="ui">File ▸ Open File…</span> (<kbd>Ctrl</kbd>+<kbd>O</kbd>) in Eleonora's window opens messages (.eml in a message window there, as if it were in your library; .msg in the viewer), calendar files, and contact files in their windows; mailbox files you choose there are imported.</p>
 <p>A <b>calendar file</b> (<b>.ics</b>, <b>.cal</b>, or <b>.ical</b>) opens in a window listing its events: time (in your time zone), place, organizer, people, and notes, and asks <b>Add this event to your calendar?</b> Choose <b>which calendar</b> at the top (any calendar you can add to, in any of your accounts; the one you chose last time comes first), then <b>Add to my calendar</b> beside the event, or <b>Add All</b> for a file of several events. The event goes on your calendar only: its people aren't invited or sent anything. A repeating event adds its first meeting. <b>Close</b> adds nothing.</p>
 <p>A <b>.vcf</b> contact card (a vCard, one contact or a whole address book) opens in a window listing each contact in it: name, company, email addresses, phone numbers, and addresses. Eleonora looks for each one in your address book by its email addresses and phone numbers:</p>

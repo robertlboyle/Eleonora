@@ -37,6 +37,8 @@ body.compose { display: flex; flex-direction: column; user-select: auto; }
 #c-files:empty { display: none; }
 #c-files .chip button { border: 0; background: transparent; cursor: pointer; color: var(--muted); padding: 0 0 0 4px; }
 #c-files .chip.off { opacity: 0.45; text-decoration: line-through; }
+#c-files .chip-open { cursor: pointer; }
+#c-files .chip-open:hover, #c-files .chip-open:focus-visible { text-decoration: underline; }
 /* address completion */
 .c-suggest { position: fixed; z-index: 30; max-height: 280px; overflow: auto; padding: 4px; background: var(--reader); color: var(--text); border: 1px solid var(--line-strong); border-radius: 6px; box-shadow: 0 6px 18px #0000002e; }
 .c-suggest[hidden] { display: none; }
@@ -57,6 +59,33 @@ body.skin-gmail #c-bar { background: var(--reader); }
 body.skin-gmail #c-bar .primary { border-radius: 18px; padding: 6px 18px; }
 body.skin-yahoo #c-bar .primary { background: #6001d2; border-color: #6001d2; }
 body.skin-eudora .c-row > span { font-weight: 600; color: var(--text); }
+
+/* a reply to a message that isn't the conversation's latest (red: someone wrote since;
+   orange: only your own messages followed) */
+.c-newer {
+  margin: 0; padding: 8px 14px 10px; border-bottom: 1px solid #a3141f;
+  background: #c8102e; color: #fff;
+  font: 13px/1.4 system-ui, -apple-system, "Segoe UI", sans-serif;
+}
+.c-newer.c-newer-own { background: #e8700f; border-bottom-color: #b55306; color: #fff; }
+.c-newer[hidden] { display: none; }
+.c-newer-head { display: flex; align-items: center; gap: 8px; }
+.c-newer-head strong { flex: 1; }
+.c-newer-mark { font-size: 16px; }
+.c-newer-close { background: transparent; border: 0; color: inherit; font-size: 14px; cursor: pointer; padding: 2px 6px; }
+.c-newer-list { margin: 4px 0 6px 26px; padding: 0; list-style: none; }
+.c-newer-item {
+  background: transparent; border: 0; padding: 1px 0; color: inherit; cursor: pointer;
+  text-align: left; font: inherit; text-decoration: underline; text-underline-offset: 2px;
+}
+.c-newer-more { opacity: .85; font-style: italic; }
+.c-newer-buttons { display: flex; gap: 8px; margin-left: 26px; }
+.c-newer-buttons button {
+  background: #fff; color: #1d1d1f; border: 1px solid rgba(0,0,0,.25); border-radius: 4px;
+  padding: 3px 10px; font: inherit; cursor: pointer;
+}
+.c-newer button:focus-visible { outline: 2px solid #fff; outline-offset: 2px; }
+.c-newer-buttons button:focus-visible { outline-color: #1d1d1f; }
 
 #c-body {
   flex: 1; overflow: auto; padding: 14px 18px; outline: 0;
@@ -90,3 +119,42 @@ body.skin-mac-mail #c-bar .primary { background: #007aff; border-color: #007aff;
 .c-colors .c-swatch-auto { grid-column: 1 / -1; width: auto; height: 24px; font-size: 12px; background: transparent; }
 .c-colors .c-swatch-more { grid-column: 1 / -1; display: flex; align-items: center; justify-content: space-between; font-size: 12px; gap: 6px; }
 .c-colors .c-swatch-more input { width: 36px; height: 22px; padding: 0; border: 0; background: none; }
+
+/* A picture chosen in the message: a frame with a handle at each corner, its size, and a bar to
+   resize or rotate it (compose-pictures.js). None of it is part of the message. */
+#c-body img { cursor: pointer; }
+.pic-box {
+  position: fixed; z-index: 40; pointer-events: none; box-sizing: border-box;
+  border: 2px solid #1a5fd6; box-shadow: 0 0 0 1px rgba(255,255,255,.8);
+}
+.pic-handle {
+  position: absolute; width: 12px; height: 12px; pointer-events: auto; box-sizing: border-box;
+  background: #fff; border: 2px solid #1a5fd6; border-radius: 2px; touch-action: none;
+}
+.pic-nw { left: -7px; top: -7px; cursor: nwse-resize; }
+.pic-se { right: -7px; bottom: -7px; cursor: nwse-resize; }
+.pic-ne { right: -7px; top: -7px; cursor: nesw-resize; }
+.pic-sw { left: -7px; bottom: -7px; cursor: nesw-resize; }
+.pic-size {
+  position: absolute; right: 4px; bottom: 4px; padding: 1px 6px; border-radius: 3px;
+  background: rgba(0,0,0,.65); color: #fff; font: 11px/1.4 system-ui, "Segoe UI", sans-serif;
+}
+.pic-bar {
+  position: fixed; z-index: 41; display: flex; gap: 2px; padding: 3px;
+  background: #fff; border: 1px solid rgba(0,0,0,.2); border-radius: 6px;
+  box-shadow: 0 2px 8px rgba(0,0,0,.18);
+}
+.pic-bar[hidden], .pic-box[hidden] { display: none; }
+.pic-bar button {
+  min-width: 28px; height: 26px; padding: 0 6px; border: 0; border-radius: 4px;
+  background: transparent; color: #1d1d1f; font: 12px system-ui, "Segoe UI", sans-serif; cursor: pointer;
+  display: inline-flex; align-items: center; justify-content: center;
+}
+.pic-bar button:hover { background: #e8eefb; }
+.pic-bar button:focus-visible { outline: 2px solid #1a5fd6; outline-offset: 1px; }
+body.pic-dragging, body.pic-dragging * { cursor: nwse-resize !important; user-select: none; }
+@media (prefers-color-scheme: dark) {
+  .pic-bar { background: #2a2d33; border-color: rgba(255,255,255,.15); }
+  .pic-bar button { color: #e8e8ea; }
+  .pic-bar button:hover { background: #3a3f48; }
+}

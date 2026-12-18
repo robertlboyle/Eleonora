@@ -1,0 +1,20 @@
+To: ann@example.com
+From: bob@example.com
+Subject: Secret
+MIME-Version: 1.0
+Content-Disposition: attachment; filename="smime.p7m"
+Content-Type: application/x-pkcs7-mime; smime-type=enveloped-data; name="smime.p7m"
+Content-Transfer-Encoding: base64
+
+MIIB/wYJKoZIhvcNAQcDoIIB8DCCAewCAQAxggFnMIIBYwIBADBLMDMxETAPBgNV
+BAMMCGFubiB0ZXN0MR4wHAYJKoZIhvcNAQkBFg9hbm5AZXhhbXBsZS5jb20CFCKR
+PE4MvMFjMfvgRyU2TO4X8yMsMA0GCSqGSIb3DQEBAQUABIIBAC3Xx6rpDQbOMLqs
+v+4OUrTu/i7JSBEFJKZo2N//OfyLVCgcAJKOBP7RLGG1J+1DBo+J3nvbd0vVkNbz
+QtIu9hOGrb9Pa9LbQabInWJ2ZmKCoImEl3zYQyMis1eqrCpLxv0KCI0X5oPa5jFh
+nAlPPcFGUpilfpfD+VQtCrLmIDcxJ//jB24T9KRIE4pgYl2kbkOLbAhbb9+uV8Yc
+bH7N2SJsMDwUQVsECNnAc56BoCCFtaF79m+qBMO5sJMWiUjyjcvkZ8Q6mD2qwLGw
+4NHV7baLOyIslDCqozcrdS6zwxvufQmDD1psvf4QwQXMaM4eCGlBeUJ1uhCLe1OL
+5rGdnn0wfAYJKoZIhvcNAQcBMB0GCWCGSAFlAwQBKgQQJZHKuwHQPrBtJcLRk/ea
+CoBQ7DEABa19jm8Rdrcc18sDltNsi9Aw5c3oxeWxUwg3sY5FPcurnNjVCU6iEH/x
+hdvzTQCL5BulsnsEoYLCsim9rBJmI99SbWwj7X8ZQm3u3nU=
+

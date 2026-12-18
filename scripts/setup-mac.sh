@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Sets up a Mac (macOS 11 or newer) to build Eudora (BUILDING.md). Checks what's installed and
+# Sets up a Mac (macOS 11 or newer) to build Eleonora (BUILDING.md). Checks what's installed and
 # installs only what's missing.
 #
 #   bash scripts/setup-mac.sh          # the Mac version (Apple silicon and Intel)

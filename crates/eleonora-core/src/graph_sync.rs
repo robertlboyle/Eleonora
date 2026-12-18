@@ -119,6 +119,9 @@ pub struct SyncReport {
     pub canceled: bool,
     /// Stopped early to start again at once: an account was added while it ran (Check Mail).
     pub restart: bool,
+    /// Stopped early for something asked in the window (Check Now, a shared mailbox made
+    /// active): the next pass starts at once and checks only that.
+    pub again: bool,
 }
 
 enum Place {
@@ -163,8 +166,14 @@ struct Wanted {
 /// an account not in it, every [`DEFAULT_CHECK_MINUTES`].
 pub const CHECK_EVERY: &str = "check-every";
 pub const DEFAULT_CHECK_MINUTES: u32 = 5;
-/// The choices offered (minutes).
-pub const CHECK_CHOICES: &[u32] = &[1, 5, 10, 15, 30, 60];
+/// Never / manual: the account (or shared mailbox) is left out of every automatic check, Check
+/// Mail and the Inbox looked at every minute; only Check Now ([`request_check_folders`]) checks
+/// it. Changes made in it still go to the server.
+pub const MANUAL: u32 = 0;
+/// The choices offered (minutes; [`MANUAL`] last).
+pub const CHECK_CHOICES: &[u32] = &[1, 5, 10, 15, 30, 60, MANUAL];
+/// The interval an account had before it was set to manual, so turning manual off brings it back.
+const CHECK_BEFORE_MANUAL: &str = "check-every-before-manual";
 
 /// Each account's own interval, as chosen (accounts at the default aren't listed).
 pub fn check_intervals(library: &Library) -> HashMap<String, u32> {
@@ -190,9 +199,42 @@ pub fn set_check_minutes(library: &Library, address: &str, minutes: u32) -> Resu
     library.set_setting(CHECK_EVERY, &serde_json::to_string(&all)?)
 }
 
-/// The shortest interval of any account: how often the watching download wakes.
+/// Whether an account is checked only when asked (Check Now).
+pub fn check_manual(library: &Library, address: &str) -> bool {
+    check_intervals(library).get(&address.to_lowercase()) == Some(&MANUAL)
+}
+
+/// The accounts checked only when asked (lowercase addresses, sorted).
+pub fn manual_accounts(library: &Library) -> Vec<String> {
+    let mut all: Vec<String> = check_intervals(library).into_iter().filter(|(_, m)| *m == MANUAL).map(|(a, _)| a).collect();
+    all.sort();
+    all
+}
+
+/// Turns manual checking on or off for an account; off brings back the interval it had before.
+pub fn set_check_manual(library: &Library, address: &str, manual: bool) -> Result<()> {
+    let key = address.to_lowercase();
+    let mut before: HashMap<String, u32> = library.setting(CHECK_BEFORE_MANUAL)?.and_then(|j| serde_json::from_str(&j).ok()).unwrap_or_default();
+    if manual {
+        if check_manual(library, &key) {
+            return Ok(());
+        }
+        before.insert(key.clone(), check_minutes(library, &key));
+        set_check_minutes(library, &key, MANUAL)?;
+    } else {
+        if !check_manual(library, &key) {
+            return Ok(());
+        }
+        let back = before.remove(&key).filter(|m| *m != MANUAL && CHECK_CHOICES.contains(m)).unwrap_or(DEFAULT_CHECK_MINUTES);
+        set_check_minutes(library, &key, back)?;
+    }
+    library.set_setting(CHECK_BEFORE_MANUAL, &serde_json::to_string(&before)?)
+}
+
+/// The shortest interval of any account: how often the watching download wakes (accounts checked
+/// only when asked don't count; the passes still carry changes made here to the servers).
 pub fn shortest_check(library: &Library) -> u32 {
-    check_intervals(library).values().copied().chain([DEFAULT_CHECK_MINUTES]).min().unwrap_or(DEFAULT_CHECK_MINUTES)
+    check_intervals(library).values().copied().filter(|m| *m != MANUAL).chain([DEFAULT_CHECK_MINUTES]).min().unwrap_or(DEFAULT_CHECK_MINUTES)
 }
 
 /// How much mail this library downloads from the servers: setting `download-period` = {"days":
@@ -268,8 +310,8 @@ pub static CHECK_EVERY_ACCOUNT: std::sync::atomic::AtomicBool = std::sync::atomi
 /// wakes a moment early isn't put off a whole interval). Whether the Inbox of a Microsoft account
 /// has mail Eleonora doesn't have yet: its newest 10 asked of Microsoft (one small request), each
 /// compared with what's here. `seen` keeps the ones already reported, so one that can't be
-/// downloaded doesn't start a check every minute. Checked every minute between checks; new mail
-/// starts that account's check at once (`make_due`).
+/// downloaded doesn't start a check every minute. Checked every minute between checks; new mail has
+/// that Inbox fetched at once, alone (`fetch_inbox_now`).
 pub(crate) fn inbox_has_new(library: &Library, client: &mut GraphClient, seen: &mut HashSet<String>) -> Result<bool> {
     let folder: Option<i64> = library
         .conn
@@ -295,7 +337,23 @@ pub(crate) fn inbox_has_new(library: &Library, client: &mut GraphClient, seen: &
 /// Accounts to check at the next pass whatever their interval (new mail seen in the Inbox).
 static DUE_NOW: Mutex<Vec<String>> = Mutex::new(Vec::new());
 
+/// Accounts whose Inbox has new mail: the next pass fetches that Inbox alone, at once. Until
+/// then new mail started a check of the whole account: its 930 folders read one request at a
+/// time, each looked at, before the new mail was written. The account's own interval still
+/// checks all of it.
+static INBOX_NOW: Mutex<Vec<String>> = Mutex::new(Vec::new());
+
+/// Fetches this account's Inbox at the next pass, alone (lowercase address).
+pub(crate) fn fetch_inbox_now(address: &str) {
+    let key = address.to_lowercase();
+    let mut now = INBOX_NOW.lock().unwrap_or_else(|e| e.into_inner());
+    if !now.contains(&key) {
+        now.push(key);
+    }
+}
+
 /// Checks this account at the next pass (lowercase address).
+#[cfg(test)]
 pub(crate) fn make_due(address: &str) {
     let key = address.to_lowercase();
     let mut now = DUE_NOW.lock().unwrap_or_else(|e| e.into_inner());
@@ -304,8 +362,163 @@ pub(crate) fn make_due(address: &str) {
     }
 }
 
+/// What of an account a pass checks.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) enum Due {
+    No,
+    /// Every folder (its interval passed, Check Mail, new mail in its Inbox).
+    All,
+    /// Only these folders (their paths): Check Now on them.
+    Only(HashSet<String>),
+}
+
+/// What Check Now asked of an account in this pass: None, not asked; Some(None), all of it;
+/// Some(Some(paths)), those folders.
+fn forced_for(address: &str) -> Option<Option<HashSet<String>>> {
+    FORCED.lock().unwrap_or_else(|e| e.into_inner()).as_ref().and_then(|f| f.get(&address.to_lowercase()).cloned())
+}
+
+/// Check Now's requests for this pass: account (lowercase) → None (all of it) or its folders' paths.
+static FORCED: Mutex<Option<HashMap<String, Option<HashSet<String>>>>> = Mutex::new(None);
+
+/// What of an account this pass checks: all of it when due by its interval (never for a manual
+/// one), else what Check Now asked for.
+pub(crate) fn due_folders(library: &Library, address: &str) -> Due {
+    let forced = forced_for(address);
+    if forced == Some(None) || interval_due(library, address) {
+        return Due::All;
+    }
+    match forced {
+        Some(Some(paths)) => Due::Only(paths),
+        _ => Due::No,
+    }
+}
+
+/// Whether an account is checked in this pass, whole or some of its folders.
 fn account_due(library: &Library, address: &str) -> bool {
+    due_folders(library, address) != Due::No
+}
+
+/// Where Check Now leaves its requests for the running download: {folders: [ids], accounts: [addresses]}.
+pub const CHECK_FOLDERS_FILE: &str = "status/check-folders.json";
+
+#[derive(Clone, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct CheckRequest {
+    #[serde(default)]
+    pub folders: Vec<i64>,
+    #[serde(default)]
+    pub accounts: Vec<String>,
+}
+
+/// Check Now: asks the running download to check these folders (and these accounts whole) at
+/// once, whatever their interval, manual ones included. Added to what's already waiting.
+pub fn request_check_folders(root: &std::path::Path, folders: &[i64], accounts: &[String]) -> Result<()> {
+    let file = root.join(CHECK_FOLDERS_FILE);
+    let mut all: CheckRequest = std::fs::read(&file).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
+    for f in folders {
+        if !all.folders.contains(f) {
+            all.folders.push(*f);
+        }
+    }
+    for a in accounts {
+        if !all.accounts.iter().any(|x| x.eq_ignore_ascii_case(a)) {
+            all.accounts.push(a.to_lowercase());
+        }
+    }
+    if let Some(dir) = file.parent() {
+        std::fs::create_dir_all(dir).context(|| format!("creating {}", dir.display()))?;
+    }
+    std::fs::write(&file, serde_json::to_vec(&all)?).context(|| format!("writing {}", file.display()))
+}
+
+/// Whether Check Now is waiting for the download.
+pub fn check_folders_waiting(root: &std::path::Path) -> bool {
+    root.join(CHECK_FOLDERS_FILE).exists()
+}
+
+/// Takes Check Now's requests for the pass about to start (the request is used up) and says what
+/// will be checked; [`end_forced`] after the pass. Returns how many folders and accounts.
+pub fn take_check_folders(library: &Library, progress: &dyn Progress) -> (usize, usize) {
+    let file = library.root.join(CHECK_FOLDERS_FILE);
+    let asked: CheckRequest = std::fs::read(&file).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
+    let _ = std::fs::remove_file(&file);
+    let mut forced = resolve_check(library, &asked);
+    let (folders, accounts) = (asked.folders.len(), forced.len());
+    // new mail seen in an Inbox: that Inbox alone, now (`fetch_inbox_now`)
+    for address in std::mem::take(&mut *INBOX_NOW.lock().unwrap_or_else(|e| e.into_inner())) {
+        if let Some(paths) = forced.entry(address).or_insert_with(|| Some(HashSet::new())) {
+            paths.insert("Inbox".to_string());
+        }
+    }
+    if accounts > 0 {
+        let mut names: Vec<String> = forced
+            .iter()
+            .map(|(a, f)| match f {
+                None => format!("{a} (all of it)"),
+                Some(p) => {
+                    let mut p: Vec<&str> = p.iter().map(String::as_str).collect();
+                    p.sort();
+                    format!("{a}: {}", p.join(", "))
+                }
+            })
+            .collect();
+        names.sort();
+        progress.event(&format!("Check Now: checking {} in {} {} now ({}).", count_of(folders, "folder", "folders"), thousands(accounts as u64), if accounts == 1 { "account" } else { "accounts" }, names.join("; ")));
+    }
+    *FORCED.lock().unwrap_or_else(|e| e.into_inner()) = Some(forced);
+    (folders, accounts)
+}
+
+fn count_of(n: usize, one: &str, many: &str) -> String {
+    format!("{} {}", thousands(n as u64), if n == 1 { one } else { many })
+}
+
+/// Check Now's folders as account → paths (a whole account wins over its folders).
+fn resolve_check(library: &Library, asked: &CheckRequest) -> HashMap<String, Option<HashSet<String>>> {
+    let mut forced: HashMap<String, Option<HashSet<String>>> = HashMap::new();
+    for a in &asked.accounts {
+        forced.insert(a.to_lowercase(), None);
+    }
+    for &folder in &asked.folders {
+        let found: Option<(String, Option<String>)> = library
+            .conn
+            .query_row("SELECT f.path, a.address FROM folders f JOIN accounts a ON a.id = f.account WHERE f.id = ?1", params![folder], |r| Ok((r.get(0)?, r.get(1)?)))
+            .optional()
+            .ok()
+            .flatten();
+        let Some((path, Some(address))) = found else { continue };
+        let entry = forced.entry(address.to_lowercase()).or_insert_with(|| Some(HashSet::new()));
+        if let Some(paths) = entry {
+            paths.insert(path);
+        }
+    }
+    forced
+}
+
+/// The pass Check Now's requests were for is over.
+pub fn end_forced() {
+    *FORCED.lock().unwrap_or_else(|e| e.into_inner()) = None;
+}
+
+/// Whether a folder (path) is checked in this pass, given what of its account is due.
+fn due_path(due: &Due, path: &str) -> bool {
+    match due {
+        Due::No => false,
+        Due::All => true,
+        // (the Inbox whatever its server calls it: IMAP's INBOX)
+        Due::Only(paths) => paths.contains(path) || (path.eq_ignore_ascii_case("inbox") && paths.iter().any(|p| p.eq_ignore_ascii_case("inbox"))),
+    }
+}
+
+/// Whether an account's interval has passed (or Check Mail, or new mail in its Inbox, asked for
+/// it); never for an account checked only when asked.
+fn interval_due(library: &Library, address: &str) -> bool {
     let key = address.to_lowercase();
+    if check_manual(library, &key) {
+        // (new mail seen in its Inbox doesn't check it either)
+        DUE_NOW.lock().unwrap_or_else(|e| e.into_inner()).retain(|a| a != &key);
+        return false;
+    }
     let mut minutes = check_minutes(library, &key);
     // a Gmail account while nobody uses Eleonora here: every few hours
     if let Some(r) = gmail_resting(library).filter(|_| crate::google::signed_in_accounts().iter().any(|a| a.eq_ignore_ascii_case(&key))) {
@@ -426,9 +639,14 @@ pub fn download(library: &mut Library, mut client: Option<&mut GraphClient>, opt
     // 1. The folders: the user's own mailbox, its archive, and the shared mailboxes added.
     let mut plan: Vec<Planned> = Vec::new();
     let mut mailboxes: Vec<Option<(String, String)>> = Vec::new();
-    // (each account only when its own interval has passed: `account_due`)
-    if options.primary && client.as_deref().is_some_and(|c| account_due(library, &c.account)) {
+    // what of each mailbox this pass checks (its address; None: the user's own)
+    let mut due_of: HashMap<Option<String>, Due> = HashMap::new();
+    // (each account only when its own interval has passed, never a manual one unless Check Now
+    // asked: `due_folders`)
+    let primary_due = (options.primary).then(|| client.as_deref().map(|c| (due_folders(library, &c.account), check_manual(library, &c.account)))).flatten();
+    if let Some((due, _)) = primary_due.as_ref().filter(|(d, _)| *d != Due::No) {
         mailboxes.push(None);
+        due_of.insert(None, due.clone());
     }
     if options.shared {
         // only the shared mailboxes marked active; every one when no choice was ever made (the
@@ -436,14 +654,26 @@ pub fn download(library: &mut Library, mut client: Option<&mut GraphClient>, opt
         let active = shared_active(library);
         // (none being removed, and none the user can no longer open: `shared_list`)
         let skipped = library.shared_skipped().unwrap_or_default();
-        mailboxes.extend(
-            db::shared_mailboxes(&library.conn)?
-                .into_iter()
-                .filter(|(address, _)| !skipped.contains(&address.trim().to_lowercase()))
-                .filter(|(address, _)| active.as_ref().is_none_or(|list| list.iter().any(|a| a.eq_ignore_ascii_case(address))))
-                .filter(|(address, _)| account_due(library, address))
-                .map(Some),
-        );
+        for (address, name) in db::shared_mailboxes(&library.conn)? {
+            if skipped.contains(&address.trim().to_lowercase()) {
+                continue;
+            }
+            // (an inactive one only when Check Now asks for it)
+            let active_here = active.as_ref().is_none_or(|list| list.iter().any(|a| a.eq_ignore_ascii_case(&address)));
+            let due = if active_here {
+                due_folders(library, &address)
+            } else {
+                match forced_for(&address) {
+                    Some(None) => Due::All,
+                    Some(Some(paths)) => Due::Only(paths),
+                    None => Due::No,
+                }
+            };
+            if due != Due::No {
+                due_of.insert(Some(address.to_lowercase()), due);
+                mailboxes.push(Some((address, name)));
+            }
+        }
     }
     for (n, shared) in mailboxes.into_iter().enumerate() {
         let Some(client) = client.as_deref_mut() else { break };
@@ -451,7 +681,12 @@ pub fn download(library: &mut Library, mut client: Option<&mut GraphClient>, opt
         reader.set_mailbox(shared.as_ref().map(|(address, _)| address.clone()));
         let name = shared.as_ref().map_or_else(|| "the mailbox".to_string(), |(address, _)| address.clone());
         progress.report(0, 0, &format!("Reading the folders of {name} (mailbox {})…", n + 1));
-        let listed = reader.folders();
+        let due = due_of.get(&shared.as_ref().map(|(address, _)| address.to_lowercase())).cloned().unwrap_or(Due::All);
+        // (only top-level folders asked for, new mail in the Inbox say: those alone, one request)
+        let listed = match &due {
+            Due::Only(paths) if paths.iter().all(|p| !p.contains('/')) => reader.top_folders(),
+            _ => reader.folders(),
+        };
         if let Some(line) = crate::graph::throttling_said() {
             progress.event(&format!("Reading the folders of {name}: {line}"));
         }
@@ -475,7 +710,7 @@ pub fn download(library: &mut Library, mut client: Option<&mut GraphClient>, opt
             path.truncate(f.depth);
             path.push(f.display_name.replace('/', "-"));
             let p = path.join("/");
-            if (f.is_hidden && !options.hidden) || crate::sync_stores::is_sync_folder(&f.display_name) || crate::graph::is_system_folder(&p) || !wanted(&p) {
+            if (f.is_hidden && !options.hidden) || crate::sync_stores::is_sync_folder(&f.display_name) || crate::graph::is_system_folder(&p) || !wanted(&p) || !due_path(&due, &p) {
                 continue;
             }
             plan.push(Planned { shared: shared.clone(), path: p, total: f.total_item_count, place: Place::Primary { id: f.id } });
@@ -497,7 +732,25 @@ pub fn download(library: &mut Library, mut client: Option<&mut GraphClient>, opt
             library.set_setting(LISTED_UNDER, &period_now)?;
         }
     }
-    let archive_id = match (options.archive && space.is_none(), client.as_deref_mut().filter(|c| c.may_read_archive())) {
+    // the Online Archive goes with its account: every 6 hours as before, never automatically when
+    // the account is checked only when asked, and its folders Check Now asked for at once
+    let in_archive = |p: &str| p == "Online Archive" || p.starts_with("Online Archive/");
+    let archive_due = match &primary_due {
+        // (a pass stopped for something asked in the window left the archive part done: it
+        // goes on now, whatever else this pass checks; never for an account checked only when asked)
+        _ if options.archive && ARCHIVE_LEFT.load(Ordering::Relaxed) && !primary_due.as_ref().is_some_and(|(_, manual)| *manual) => Due::All,
+        Some((Due::Only(_), false)) if options.archive => Due::All,
+        Some((Due::Only(paths), _)) => Due::Only(paths.iter().filter(|p| in_archive(p)).cloned().collect()),
+        Some((_, true)) => Due::No,
+        _ if options.archive => Due::All,
+        _ => Due::No,
+    };
+    let archive_wanted = match &archive_due {
+        Due::No => false,
+        Due::All => true,
+        Due::Only(paths) => !paths.is_empty(),
+    };
+    let archive_id = match (archive_wanted && space.is_none(), client.as_deref_mut().filter(|c| c.may_read_archive())) {
         (true, Some(client)) => {
             let (_, archive) = client.mailbox_ids()?;
             if archive.is_none() {
@@ -507,6 +760,7 @@ pub fn download(library: &mut Library, mut client: Option<&mut GraphClient>, opt
         }
         _ => None,
     };
+    let archive_in_pass = archive_id.is_some();
     if let (Some(archive), Some(client)) = (archive_id, client.as_deref_mut()) {
         // the archive's folders not answering never stops the pass: new mail comes first
         let folders = match client.mailbox_folders(&archive, &|n| progress.report(0, 0, &format!("Reading the Online Archive's folders: {}…", thousands(n as u64)))) {
@@ -522,7 +776,7 @@ pub fn download(library: &mut Library, mut client: Option<&mut GraphClient>, opt
             path.push(f.display_name.replace('/', "-"));
             let p = path.join("/");
             // (calendar, contacts, tasks and notes too: the archive is brought in whole)
-            if (f.is_hidden && !options.hidden) || crate::graph::is_system_folder(&p) || !wanted(&p) {
+            if (f.is_hidden && !options.hidden) || crate::graph::is_system_folder(&p) || !wanted(&p) || !due_path(&archive_due, &p) {
                 continue;
             }
             plan.push(Planned { shared: None, path: p, total: f.total_item_count, place: Place::Archive { owner: GraphClient::folder_owner(&archive, f), id: f.id.clone() } });
@@ -532,15 +786,25 @@ pub fn download(library: &mut Library, mut client: Option<&mut GraphClient>, opt
     let mut imap_configs: HashMap<String, crate::imap_sync::ImapConfig> = HashMap::new();
     let imap_at_start = imap_addresses(library, options);
     let microsoft_at_start = GraphClient::signed_in_accounts();
+    // the shared mailboxes active when this pass started: one made active meanwhile is checked
+    // at once (a pass with the archive in it runs for hours)
+    let active_at_start: Option<HashSet<String>> = options.shared.then(|| shared_active(library)).flatten().map(|l| l.iter().map(|a| a.to_lowercase()).collect());
+    if archive_in_pass {
+        ARCHIVE_LEFT.store(false, Ordering::Relaxed);
+    }
     if options.imap && !options.originals {
         for config in library.imap_accounts()? {
-            if !account_due(library, &config.address) {
-                continue;
-            }
+            let due = match due_folders(library, &config.address) {
+                Due::No => continue,
+                // (POP3 has only its Inbox: Check Now on it checks the account)
+                Due::Only(_) if config.is_pop3() => Due::All,
+                due => due,
+            };
             progress.report(0, 0, &format!("Reading the folders of {}…", config.address));
             let listed = crate::imap_sync::Connection::open(&config, None).and_then(|mut connection| {
-                // (only the folders the account chose: Settings ▸ Accounts ▸ Change… ▸ Download)
-                let folders = connection.chosen_folders(&config);
+                // (only the folders the account chose: Settings ▸ Accounts ▸ Change… ▸ Download;
+                // counted only those checked now: the Inbox alone when new mail was announced)
+                let folders = connection.chosen_folders_counting(&config, &|p| due_path(&due, p));
                 connection.logout();
                 folders
             });
@@ -548,7 +812,7 @@ pub fn download(library: &mut Library, mut client: Option<&mut GraphClient>, opt
             match listed {
                 Ok(folders) => {
                     for f in folders {
-                        if !wanted(&f.path) {
+                        if !wanted(&f.path) || !due_path(&due, &f.path) {
                             continue;
                         }
                         plan.push(Planned {
@@ -812,6 +1076,10 @@ pub fn download(library: &mut Library, mut client: Option<&mut GraphClient>, opt
         gmail_from,
     };
     let mut restart = false;
+    // stopped early for something asked in the window (Check Now, a shared mailbox made
+    // active): the next pass starts at once, checking only that
+    let mut again = false;
+    let mut asked_looked = Instant::now();
     let n = options.workers.clamp(1, 4);
     let link = client.as_deref().map_or_else(Default::default, |c| c.link.clone());
     // Microsoft 365's clients (none without a sign-in: then only the mail servers run)
@@ -1072,6 +1340,10 @@ pub fn download(library: &mut Library, mut client: Option<&mut GraphClient>, opt
                 crate::job_log::start_run();
                 if let Err(e) = file_sent_copies(library, &mut writer, &compression) {
                     progress.event(&format!("Couldn't file a sent copy yet ({e}); trying again."));
+                }
+                // messages the user edited in the window (`message_edit`)
+                if let Err(e) = file_edits(library, &mut writer, &compression) {
+                    progress.event(&format!("Couldn't save an edited message yet ({e}); trying again."));
                 }
                 // the rules for arriving mail, on what reached an Inbox since the last look
                 let held = crate::activity::paused_jobs(&library.root);
@@ -1408,6 +1680,16 @@ pub fn download(library: &mut Library, mut client: Option<&mut GraphClient>, opt
                 shared.check.fetch_add(1, Ordering::SeqCst);
                 progress.event("Checking for new mail now (Check Mail).");
             }
+            // what the user asks for never waits behind background work: this pass stops, the
+            // next checks only what was asked, and the archive goes on after it (`ARCHIVE_LEFT`)
+            if asked_looked.elapsed() >= Duration::from_secs(3) {
+                asked_looked = Instant::now();
+                if let Some(line) = asked_meanwhile(library, active_at_start.as_ref()) {
+                    progress.event(&line);
+                    again = true;
+                    break;
+                }
+            }
             if let Some(chunk) = chunk {
                 let _timed = crate::speed::Timer::new("Storing downloaded mail (a batch)");
                 let stored = match chunk {
@@ -1473,6 +1755,12 @@ pub fn download(library: &mut Library, mut client: Option<&mut GraphClient>, opt
                 Some((for_, _)) => format!("Waiting for the network (no connection for {}); {} of {} done", span(*for_), thousands(done), thousands(total)),
                 // (nothing to fetch: a check, said as one)
                 None if total == 0 && c.imported == 0 => format!("Checking for new mail · {at}"),
+                // a check, not a big download: the folders looked at and the new mail, not every
+                // folder's whole count passed over
+                None if c.imported + c.merged < 1_000 => match c.imported {
+                    0 => format!("Checking for new mail · {at}"),
+                    n => format!("Checking for new mail: {} new · {at}", thousands(n)),
+                },
                 None => format!(
                     "Checked {} of {} items: {} new, {} already here as other copies · {at}",
                     thousands(done),
@@ -1578,6 +1866,10 @@ pub fn download(library: &mut Library, mut client: Option<&mut GraphClient>, opt
     let mut report = shared.report.into_inner().unwrap();
     report.canceled = matches!(outcome, Err(Error::Canceled));
     report.restart = restart;
+    report.again = again;
+    if archive_in_pass && (restart || again || report.canceled) {
+        ARCHIVE_LEFT.store(true, Ordering::Relaxed);
+    }
     progress.report(0, 0, "Making the new messages searchable…");
     commit_index(library)?;
     library.commit_header_index()?;
@@ -1592,8 +1884,15 @@ pub fn download(library: &mut Library, mut client: Option<&mut GraphClient>, opt
         "UPDATE imports SET status = ?2, finished = ?3, counts = ?4 WHERE id = ?1",
         params![import_id, status, now(), serde_json::to_string(&report.counts)?],
     )?;
-    let file = library.root.join("imports").join(format!("download-{import_id}.json"));
+    // the last pass's report, one file (a file per pass, read by nothing, could pile up to tens of
+    // thousands in the imports folder); those older ones go, once per run
+    let file = library.root.join("imports").join(LAST_DOWNLOAD_REPORT);
     std::fs::write(&file, serde_json::to_vec_pretty(&report)?).context(|| format!("writing {}", file.display()))?;
+    static TIDIED: std::sync::Once = std::sync::Once::new();
+    let dir = library.root.join("imports");
+    TIDIED.call_once(|| {
+        std::thread::spawn(move || remove_old_download_reports(&dir));
+    });
     let (state, line) = match &outcome {
         Ok(()) if report.failed > 0 => ("done", format!("Finished; {} items couldn't be downloaded (run it again to retry them)", thousands(report.failed))),
         Ok(()) => ("done", "Finished: everything is here".to_string()),
@@ -2160,6 +2459,51 @@ pub fn take_looks(root: &std::path::Path) -> Vec<i64> {
 }
 
 /// Whether Check Mail was asked for since the last look (the request is used up).
+/// The last download pass's report, in the library's `imports` folder.
+pub const LAST_DOWNLOAD_REPORT: &str = "download-last.json";
+
+/// Removes the reports earlier versions wrote for every pass (`download-<number>.json`); file
+/// imports' reports (`import-<number>.json`) stay. Returns how many went.
+pub fn remove_old_download_reports(dir: &std::path::Path) -> usize {
+    let Ok(entries) = std::fs::read_dir(dir) else { return 0 };
+    let mut gone = 0;
+    for e in entries.flatten() {
+        let name = e.file_name().to_string_lossy().into_owned();
+        let numbered = name.strip_prefix("download-").and_then(|r| r.strip_suffix(".json")).is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()));
+        if numbered && std::fs::remove_file(e.path()).is_ok() {
+            gone += 1;
+        }
+    }
+    gone
+}
+
+/// A pass stopped before the Online Archive's part was done: the next pass takes it up again,
+/// whatever its six hours (`watch::keep_up`).
+pub(crate) static ARCHIVE_LEFT: AtomicBool = AtomicBool::new(false);
+
+/// Whether the archive's download was left part done by a pass stopped early.
+pub fn archive_left() -> bool {
+    ARCHIVE_LEFT.load(Ordering::Relaxed)
+}
+
+/// Something the user asked for in the window since this pass started that it doesn't cover:
+/// Check Now on a mailbox, or a shared mailbox made active (then asked for as Check Now on all
+/// of it). Returns what to say, and the pass stops so the next one does it at once.
+fn asked_meanwhile(library: &Library, active_at_start: Option<&HashSet<String>>) -> Option<String> {
+    if check_folders_waiting(&library.root) {
+        return Some("Check Now: checking what you asked for first; the rest goes on after it.".into());
+    }
+    let at_start = active_at_start?;
+    let now = shared_active(library)?;
+    let skipped = library.shared_skipped().unwrap_or_default();
+    let new: Vec<String> = now.iter().map(|a| a.to_lowercase()).filter(|a| !at_start.contains(a) && !skipped.contains(a)).collect();
+    if new.is_empty() {
+        return None;
+    }
+    request_check_folders(&library.root, &[], &new).ok()?;
+    Some(format!("{} made active: bringing in its folders and mail now; the rest goes on after it.", new.join(", ")))
+}
+
 pub fn check_requested(root: &std::path::Path) -> bool {
     std::fs::remove_file(root.join(CHECK_FILE)).is_ok()
 }
@@ -2197,7 +2541,11 @@ fn produce(
 ) -> Result<()> {
     let nothing = HashSet::new();
     // (Pause: before each folder and each chunk; meanwhile new mail still comes in)
-    let mut hold = |workers: &mut [GraphClient]| hold_while_paused(which, label, jobs, workers, known, since, compression, shared, out);
+    // (and every 20 seconds, the Inbox's new mail first: `hold_while_paused`)
+    let mut looked = Instant::now();
+    let mut hold = |workers: &mut [GraphClient]| hold_while_paused(which, label, jobs, workers, known, since, compression, shared, out, &mut looked);
+    // folders whose recent mail is listed again after the new mail: (mailbox, server id, folder, count)
+    let mut read_back: Vec<(Option<String>, String, i64, u64)> = Vec::new();
     for (n, job) in jobs.iter().enumerate() {
         if shared.stop.load(Ordering::Relaxed) {
             return Ok(());
@@ -2224,16 +2572,12 @@ fn produce(
         }
         // Moves and deletes made elsewhere come back: when the folder's count changed since its
         // last look, its recent mail (the download period, else the last 30 days) is listed,
-        // and what left it here leaves too.
+        // and what left it here leaves too. (done after every folder's new mail is fetched:
+        // listing a month of a busy Inbox first held its new mail back)
         if let Place::Primary { id } = &job.place {
-            let mut looked = READ_BACK.lock().unwrap_or_else(|e| e.into_inner());
-            let seen = looked.get_or_insert_with(HashMap::new);
-            if seen.get(&job.folder) != Some(&job.total) {
-                let since = shared.cutoff.unwrap_or_else(|| now() - READ_BACK_DAYS * 86_400);
-                if let Ok(ids) = client.message_ids_since(id, Some(since), &|_| {}) {
-                    let _ = out.send(Chunk::Present { folder: job.folder, ids: ids.into_iter().map(|(i, _)| i).collect(), since: Some(since) });
-                    seen.insert(job.folder, job.total);
-                }
+            let looked = READ_BACK.lock().unwrap_or_else(|e| e.into_inner());
+            if looked.as_ref().and_then(|seen| seen.get(&job.folder)) != Some(&job.total) {
+                read_back.push((job.mailbox.clone(), id.clone(), job.folder, job.total));
             }
         }
         let known = known.get(&job.folder).unwrap_or(&nothing);
@@ -2362,6 +2706,22 @@ fn produce(
         shared.at.lock().unwrap()[which] = where_.clone();
         fetch_chunks(job, &items, workers, compression, shared, out, &mut hold, true)?;
     }
+    // the folders whose count changed: their recent mail listed, and what left them on the server
+    // leaves them here too
+    let back_since = shared.cutoff.unwrap_or_else(|| now() - READ_BACK_DAYS * 86_400);
+    for (n, (mailbox, id, folder, total)) in read_back.iter().enumerate() {
+        if shared.stop.load(Ordering::Relaxed) {
+            return Ok(());
+        }
+        if client.mailbox != *mailbox {
+            client.set_mailbox(mailbox.clone());
+        }
+        shared.at.lock().unwrap()[which] = format!("{label}: moves and deletions made elsewhere, folder {} of {}", n + 1, read_back.len());
+        if let Ok(ids) = client.message_ids_since(id, Some(back_since), &|_| {}) {
+            let _ = out.send(Chunk::Present { folder: *folder, ids: ids.into_iter().map(|(i, _)| i).collect(), since: Some(back_since) });
+            READ_BACK.lock().unwrap_or_else(|e| e.into_inner()).get_or_insert_with(HashMap::new).insert(*folder, *total);
+        }
+    }
     Ok(())
 }
 
@@ -2378,6 +2738,7 @@ fn hold_while_paused(
     compression: &Compression,
     shared: &Shared,
     out: &Sender<Chunk>,
+    looked: &mut Instant,
 ) -> Result<()> {
     let mut next: Option<Instant> = None;
     let mut asked = shared.check.load(Ordering::SeqCst);
@@ -2386,13 +2747,21 @@ fn hold_while_paused(
             return Ok(());
         }
         match shared.pause() {
-            Pause::None => return Ok(()),
+            Pause::None => {
+                // a long check (thousands of older messages): the Inbox's newest looked at every
+                // 20 seconds, as between checks, and new mail fetched before the old goes on
+                if looked.elapsed() >= INBOX_LOOK {
+                    *looked = Instant::now();
+                    new_mail_once(which, label, jobs, 0, workers, known, since, compression, shared, out)?;
+                }
+                return Ok(());
+            }
             Pause::All => shared.at.lock().unwrap()[which] = format!("{label}: paused"),
             Pause::Old => {
                 let check = shared.check.load(Ordering::SeqCst);
                 if next.is_none_or(|at| Instant::now() >= at) || check != asked {
                     asked = check;
-                    let new = new_mail_once(which, label, jobs, true, workers, known, since, compression, shared, out)?;
+                    let new = new_mail_once(which, label, jobs, 1, workers, known, since, compression, shared, out)?;
                     next = Some(Instant::now() + NEW_MAIL_CHECK);
                     shared.at.lock().unwrap()[which] = format!(
                         "{label}: old mail paused{} · new mail checked again at {}",
@@ -2414,14 +2783,15 @@ fn hold_if_all_paused(shared: &Shared) -> Result<()> {
     Ok(())
 }
 
-/// One look at the newest messages of this side's folders (`recent_only`: just the Inbox and
-/// Sent), fetching those that arrived since the download started. Returns how many.
+/// One look at the newest messages of this side's folders (`up_to`: the folders of that
+/// `folder_rank` or lower: 0 the Inbox, 1 with Sent, 2 every folder), fetching those that arrived
+/// since the download started. Returns how many.
 #[allow(clippy::too_many_arguments)]
 fn new_mail_once(
     which: usize,
     label: &str,
     jobs: &[Job],
-    recent_only: bool,
+    up_to: u8,
     workers: &mut [GraphClient],
     known: &HashMap<i64, HashSet<String>>,
     since: &str,
@@ -2433,7 +2803,8 @@ fn new_mail_once(
     let mut new = 0;
     for job in jobs {
         let Place::Primary { id } = &job.place else { continue };
-        if recent_only && folder_rank(&job.path) > 1 {
+        // (the Inbox alone: the user's own, as between checks; shared mailboxes keep their interval)
+        if folder_rank(&job.path) > up_to || (up_to == 0 && job.mailbox.is_some()) {
             continue;
         }
         if shared.stop.load(Ordering::Relaxed) {
@@ -2463,6 +2834,9 @@ fn new_mail_once(
     Ok(new)
 }
 
+/// How often a long check looks at the Inbox for new mail meanwhile (as `watch`'s between checks).
+const INBOX_LOOK: Duration = Duration::from_secs(20);
+
 /// How often a side that's done looks for new mail while the others still download.
 const NEW_MAIL_CHECK: Duration = Duration::from_secs(300);
 
@@ -2481,11 +2855,14 @@ fn watch_new_mail(
     shared: &Shared,
     out: &Sender<Chunk>,
 ) -> Result<()> {
+    let mut until = Instant::now() + NEW_MAIL_CHECK;
+    let mut found = 0usize;
     loop {
-        // wait, unless everything else is done (or stopping), or Check Mail was asked for
-        let until = Instant::now() + NEW_MAIL_CHECK;
+        // wait, unless everything else is done (or stopping), or Check Mail was asked for; the
+        // user's own Inbox is looked at every 20 seconds meanwhile, as between checks
+        let inbox_at = Instant::now() + INBOX_LOOK;
         let asked = shared.check.load(Ordering::SeqCst);
-        while (Instant::now() < until && shared.check.load(Ordering::SeqCst) == asked) || shared.pause() == Pause::All {
+        while (Instant::now() < until.min(inbox_at) && shared.check.load(Ordering::SeqCst) == asked) || shared.pause() == Pause::All {
             if shared.stop.load(Ordering::Relaxed) || shared.running.load(Ordering::SeqCst) == 0 {
                 return Ok(());
             }
@@ -2494,12 +2871,17 @@ fn watch_new_mail(
             }
             std::thread::sleep(Duration::from_secs(1));
         }
-        // (an old-mail pause: just the Inbox and Sent)
-        let new = new_mail_once(which, label, jobs, shared.pause() == Pause::Old, workers, known, since, compression, shared, out)?;
+        let every_folder = Instant::now() >= until || shared.check.load(Ordering::SeqCst) != asked;
+        // (an old-mail pause: just the Inbox and Sent; between those, the Inbox alone)
+        let up_to = if !every_folder { 0 } else if shared.pause() == Pause::Old { 1 } else { 2 };
+        found += new_mail_once(which, label, jobs, up_to, workers, known, since, compression, shared, out)?;
+        if every_folder {
+            until = Instant::now() + NEW_MAIL_CHECK;
+        }
         shared.at.lock().unwrap()[which] = format!(
-            "{label}: up to date{} · next check at {}",
-            if new > 0 { format!(" ({new} new)") } else { String::new() },
-            crate::locale::time_of(&(chrono::Local::now() + chrono::Duration::from_std(NEW_MAIL_CHECK).unwrap()))
+            "{label}: up to date{} · every folder again at {}",
+            if found > 0 { format!(" ({found} new)") } else { String::new() },
+            crate::locale::time_of(&(chrono::Local::now() + chrono::Duration::from_std(until.saturating_duration_since(Instant::now())).unwrap_or_default()))
         );
     }
 }
@@ -2518,6 +2900,35 @@ fn file_sent_copies(library: &mut Library, writer: &mut WriterState, compression
         let folder = db::ensure_folder(&library.conn, account, "Sent")?;
         let item = prepare(raw, DateHints { envelope: None, file: None }, format!("sent from Eleonora ({name})"), "Sent", folder, None, compression, false)?;
         writer.store(library, &[item])?;
+        std::fs::remove_file(&file).context(|| format!("removing {}", file.display()))?;
+    }
+    Ok(())
+}
+
+/// Edits the window left in `spool/edited` ("<message>-<time>.eml", or "<message>-original" to
+/// show the original again), oldest first.
+fn file_edits(library: &mut Library, writer: &mut WriterState, compression: &Compression) -> Result<()> {
+    let dir = library.root.join(crate::message_edit::SPOOL);
+    let Ok(entries) = std::fs::read_dir(&dir) else { return Ok(()) };
+    let mut files: Vec<std::path::PathBuf> = entries.filter_map(|e| e.ok().map(|e| e.path())).filter(|p| !p.extension().is_some_and(|x| x == "part")).collect();
+    files.sort();
+    for file in files {
+        let name = file.file_name().and_then(|n| n.to_str()).unwrap_or("").to_string();
+        let Some(message) = name.split('-').next().and_then(|m| m.parse::<i64>().ok()) else {
+            let _ = std::fs::remove_file(&file);
+            continue;
+        };
+        let exists: bool = library.conn.query_row("SELECT EXISTS (SELECT 1 FROM messages WHERE id = ?1)", params![message], |r| r.get(0))?;
+        if exists {
+            let item = if name.ends_with("-original") {
+                None
+            } else {
+                let raw = std::fs::read(&file).context(|| format!("reading {}", file.display()))?;
+                let folder: i64 = library.conn.query_row("SELECT folder FROM locations WHERE message = ?1 LIMIT 1", params![message], |r| r.get(0)).optional()?.unwrap_or(0);
+                Some(prepare(raw, DateHints { envelope: None, file: None }, format!("edited in Eleonora ({name})"), "", folder, None, compression, false)?)
+            };
+            writer.file_edit(library, message, item)?;
+        }
         std::fs::remove_file(&file).context(|| format!("removing {}", file.display()))?;
     }
     Ok(())
@@ -2936,6 +3347,22 @@ fn imap_changes_said(b: crate::server_changes::BatchRecorded) -> Option<String> 
 /// here yet, newest first; then, while the other sides still download, new mail every few
 /// minutes. Network trouble: signs in again and carries on where it was (waiting as long as it
 /// takes); a folder the server refuses is skipped until the next run.
+/// The most messages a look for new mail fetches at once in an IMAP folder (the rest come with
+/// the folder's own turn).
+const NEW_ONLY_MAX: usize = 200;
+
+/// The IMAP Inboxes of this pass whose server announced new mail (`imap_idle`), by place in `jobs`.
+fn announced_inboxes(jobs: &[Job]) -> Vec<usize> {
+    if !crate::imap_idle::any_new() {
+        return Vec::new();
+    }
+    jobs.iter()
+        .enumerate()
+        .filter(|(_, j)| folder_rank(&j.path) == 0 && matches!(&j.place, Place::Imap { address, .. } if crate::imap_idle::has_new(address)))
+        .map(|(i, _)| i)
+        .collect()
+}
+
 fn produce_imap(
     jobs: &[Job],
     configs: &HashMap<String, crate::imap_sync::ImapConfig>,
@@ -3013,11 +3440,17 @@ fn produce_imap(
             }
             let mut wanted: Vec<&imap_sync::Item> = listed.iter().filter(|i| !known.contains(&i.id) && !seen.contains(&(job.folder, i.id.clone()))).collect();
             wanted.reverse(); // newest first
+            // (new mail only: the newest few; older mail missing here comes with the folder's turn)
+            if only_new {
+                wanted.truncate(NEW_ONLY_MAX);
+            }
             // POP3 messages over the account's size limit stay on the server, and say so
             let mut too_big = 0u64;
             if let Some(mb) = configs.get(&address.to_lowercase()).filter(|c| c.is_pop3()).and_then(|c| c.pop_skip_over_mb) {
                 let limit = mb as u64 * 1_000_000;
-                let (big, rest): (Vec<&imap_sync::Item>, Vec<&imap_sync::Item>) = wanted.into_iter().partition(|i| i.size.is_some_and(|s| s > limit));
+                // (messages asked for anyway in Mail on Server come down whatever their size)
+                let anyway: HashSet<String> = configs.get(&address.to_lowercase()).map(|c| c.pop_fetch_anyway.iter().map(|u| format!("pop:{u}")).collect()).unwrap_or_default();
+                let (big, rest): (Vec<&imap_sync::Item>, Vec<&imap_sync::Item>) = wanted.into_iter().partition(|i| i.size.is_some_and(|s| s > limit) && !anyway.contains(&i.id));
                 wanted = rest;
                 too_big = big.len() as u64;
                 if !big.is_empty() {
@@ -3046,6 +3479,11 @@ fn produce_imap(
                 // paused: old mail stops here (read again on resume); new mail only when everything is
                 let pause = shared.pause();
                 if pause == Pause::All || (pause == Pause::Old && !only_new) {
+                    interrupted = true;
+                    return Ok(());
+                }
+                // new mail announced in an Inbox (IMAP IDLE): fetched first, then this goes on
+                if !only_new && !announced_inboxes(jobs).is_empty() {
                     interrupted = true;
                     return Ok(());
                 }
@@ -3127,6 +3565,13 @@ fn produce_imap(
                 std::thread::sleep(Duration::from_secs(1));
                 continue;
             }
+        }
+        // an Inbox whose server announced new mail (IMAP IDLE): before older mail
+        for i in announced_inboxes(jobs) {
+            if let Place::Imap { address, .. } = &jobs[i].place {
+                crate::imap_idle::take_one(address);
+            }
+            fetch_folder(i, &jobs[i], true)?;
         }
         let (_, interrupted) = fetch_folder(n, &jobs[n], false)?;
         if !interrupted {
@@ -3549,6 +3994,104 @@ mod tests {
     }
 
     #[test]
+    fn old_per_pass_download_reports_are_removed_and_import_reports_kept() {
+        let dir = tempfile::tempdir().unwrap();
+        for name in ["download-2.json", "download-20435.json", "download-last.json", "import-3.json", "download-notes.json"] {
+            std::fs::write(dir.path().join(name), b"{}").unwrap();
+        }
+        assert_eq!(remove_old_download_reports(dir.path()), 2);
+        let mut left: Vec<String> = std::fs::read_dir(dir.path()).unwrap().map(|e| e.unwrap().file_name().to_string_lossy().into_owned()).collect();
+        left.sort();
+        assert_eq!(left, ["download-last.json", "download-notes.json", "import-3.json"]);
+    }
+
+    #[test]
+    fn what_the_user_asks_for_mid_pass_stops_it_and_the_archive_goes_on_after() {
+        let dir = tempfile::tempdir().unwrap();
+        let library = Library::open(&dir.path().join("lib"), crate::library::Access::Write, &crate::progress::Silent).unwrap();
+        library.add_shared_mailbox("team-mid@example.com").unwrap();
+        library.add_shared_mailbox("sales-mid@example.com").unwrap();
+        library.set_setting(SHARED_ACTIVE, r#"["Team-Mid@Example.com"]"#).unwrap();
+        let at_start: HashSet<String> = shared_active(&library).unwrap().iter().map(|a| a.to_lowercase()).collect();
+        assert_eq!(asked_meanwhile(&library, Some(&at_start)), None, "nothing new: the pass goes on");
+        // a shared mailbox made active while the pass runs: asked for whole, the pass stops
+        library.set_setting(SHARED_ACTIVE, r#"["Team-Mid@Example.com","Sales-Mid@Example.com"]"#).unwrap();
+        let said = asked_meanwhile(&library, Some(&at_start)).expect("stops for it");
+        assert!(said.contains("sales-mid@example.com"), "{said}");
+        assert!(check_folders_waiting(&library.root));
+        take_check_folders(&library, &crate::progress::Silent);
+        assert_eq!(due_folders(&library, "sales-mid@example.com"), Due::All, "checked whole at once");
+        end_forced();
+        // Check Now on a mailbox: the pass stops too
+        request_check_folders(&library.root, &[], &["team-mid@example.com".into()]).unwrap();
+        let fresh: HashSet<String> = shared_active(&library).unwrap().iter().map(|a| a.to_lowercase()).collect();
+        assert!(asked_meanwhile(&library, Some(&fresh)).is_some());
+        let _ = take_check_folders(&library, &crate::progress::Silent);
+        end_forced();
+        // the archive left part done is taken up by the next pass
+        ARCHIVE_LEFT.store(true, Ordering::Relaxed);
+        assert!(archive_left());
+        ARCHIVE_LEFT.store(false, Ordering::Relaxed);
+    }
+
+    #[test]
+    fn a_manual_account_is_checked_only_by_check_now() {
+        let dir = tempfile::tempdir().unwrap();
+        let library = Library::open(&dir.path().join("lib"), crate::library::Access::Write, &crate::progress::Silent).unwrap();
+        let (cara, dan) = ("cara-manual@example.com", "dan-manual@example.com");
+        set_check_minutes(&library, cara, 10).unwrap();
+        set_check_manual(&library, "Cara-Manual@Example.com", true).unwrap();
+        assert!(check_manual(&library, cara));
+        assert_eq!(manual_accounts(&library), vec![cara.to_string()]);
+        assert_eq!(shortest_check(&library), DEFAULT_CHECK_MINUTES, "a manual account doesn't make the download wake");
+        // never due: not its first check in the run, not Check Mail, not new mail in its Inbox
+        assert_eq!(due_folders(&library, cara), Due::No);
+        CHECK_EVERY_ACCOUNT.store(true, Ordering::Relaxed);
+        assert_eq!(due_folders(&library, cara), Due::No, "Check Mail leaves it out");
+        CHECK_EVERY_ACCOUNT.store(false, Ordering::Relaxed);
+        make_due(cara);
+        assert_eq!(due_folders(&library, cara), Due::No, "new mail in its Inbox leaves it out");
+        // Check Now: its folders asked for, only those; a whole account asked for, all of it
+        let account = db::graph_account(&library.conn, "graph", cara, "", now()).unwrap();
+        let inbox = db::ensure_folder(&library.conn, account, "Inbox").unwrap();
+        let other = db::ensure_folder(&library.conn, account, "Projects/2026").unwrap();
+        request_check_folders(&library.root, &[inbox], &[]).unwrap();
+        request_check_folders(&library.root, &[inbox, other], &["Dan-Manual@Example.com".into()]).unwrap();
+        assert!(check_folders_waiting(&library.root));
+        assert_eq!(take_check_folders(&library, &crate::progress::Silent), (2, 2), "requests add up, each once");
+        assert!(!check_folders_waiting(&library.root), "used up");
+        let Due::Only(paths) = due_folders(&library, cara) else { panic!("only its folders") };
+        assert!(due_path(&Due::Only(paths.clone()), "Inbox") && due_path(&Due::Only(paths), "Projects/2026"));
+        assert!(!due_path(&due_folders(&library, cara), "Sent Items"), "not the folders not asked for");
+        assert_eq!(due_folders(&library, dan), Due::All, "a whole account");
+        end_forced();
+        assert_eq!(due_folders(&library, cara), Due::No, "after the pass: manual again");
+        // new mail seen in an Inbox (in this test, as both use the pass's one set of requests):
+        // that Inbox alone at the next pass, not the whole account
+        let erin = "erin-inbox@example.com";
+        set_check_minutes(&library, erin, 10).unwrap();
+        assert_eq!(due_folders(&library, erin), Due::All, "its first check in this run");
+        assert_eq!(due_folders(&library, erin), Due::No, "then not until its interval");
+        fetch_inbox_now("Erin-Inbox@Example.com");
+        fetch_inbox_now(erin);
+        assert_eq!(take_check_folders(&library, &crate::progress::Silent), (0, 0), "not Check Now's: said apart");
+        assert_eq!(due_folders(&library, erin), Due::Only(HashSet::from(["Inbox".to_string()])));
+        end_forced();
+        take_check_folders(&library, &crate::progress::Silent);
+        assert_eq!(due_folders(&library, erin), Due::No, "used up by its pass");
+        end_forced();
+        // turned off: the interval it had comes back
+        set_check_manual(&library, cara, false).unwrap();
+        assert_eq!(check_minutes(&library, cara), 10);
+        set_check_manual(&library, dan, true).unwrap();
+        set_check_manual(&library, dan, false).unwrap();
+        assert_eq!(check_minutes(&library, dan), DEFAULT_CHECK_MINUTES, "no interval of its own: the default");
+        // the choice can be made directly too (the API's minutes = 0)
+        set_check_minutes(&library, dan, MANUAL).unwrap();
+        assert!(check_manual(&library, dan));
+    }
+
+    #[test]
     fn a_failed_item_waits_longer_each_time_and_is_given_up_at_last() {
         let dir = tempfile::tempdir().unwrap();
         let library = Library::open(&dir.path().join("lib"), crate::library::Access::Write, &crate::progress::Silent).unwrap();
@@ -3598,5 +4141,30 @@ mod tests {
     fn new_mail_while_paused_is_the_inbox_and_sent() {
         assert!(folder_rank("Inbox") <= 1 && folder_rank("sam@example.com: Sent Items") <= 1 && folder_rank("INBOX") <= 1);
         assert!(folder_rank("Online Archive/Old Sent Items/2010") > 1);
+    }
+
+    #[test]
+    fn an_edited_message_is_shown_and_the_original_comes_back() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut library = Library::open(&dir.path().join("lib"), crate::library::Access::Write, &crate::Silent).unwrap();
+        let file = dir.path().join("1.eml");
+        std::fs::write(&file, "From: Ann <ann@a.com>\r\nTo: me@x.com\r\nSubject: Report\r\nMessage-ID: <1@a>\r\n\r\nOld text\r\n").unwrap();
+        crate::import(&mut library, &[file], &crate::ImportOptions { destination: Some("Inbox".into()), ..Default::default() }, &crate::Silent).unwrap();
+        let id: i64 = library.conn.query_row("SELECT id FROM messages", [], |r| r.get(0)).unwrap();
+        let original = library.raw_message(id).unwrap();
+        library.edit_message(id, &crate::message_edit::Edit { html: "<p>New text</p>".into(), text: "New text".into(), ..Default::default() }).unwrap();
+        let mut writer = WriterState::new(0, Default::default());
+        let compression = library.compression();
+        file_edits(&mut library, &mut writer, &compression).unwrap();
+        assert!(library.message_edited(id).unwrap());
+        assert!(String::from_utf8_lossy(&library.raw_message(id).unwrap()).contains("New text"));
+        let snippet: String = library.conn.query_row("SELECT snippet FROM messages WHERE id = ?1", [id], |r| r.get(0)).unwrap();
+        assert!(snippet.contains("New text"), "{snippet}");
+        library.show_original(id).unwrap();
+        file_edits(&mut library, &mut writer, &compression).unwrap();
+        assert!(!library.message_edited(id).unwrap());
+        assert_eq!(library.raw_message(id).unwrap(), original, "the original, byte for byte");
+        let copies: i64 = library.conn.query_row("SELECT COUNT(*) FROM copies WHERE message = ?1", [id], |r| r.get(0)).unwrap();
+        assert_eq!(copies, 2, "both kept");
     }
 }

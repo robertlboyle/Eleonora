@@ -925,7 +925,13 @@ pub fn decide_full(s: &Signals, subject: &str, text: &str, facts: Option<&Facts>
     let foreign = foreign_subject(subject, &ctx.languages)
         .or_else(|| foreign_writing(&body_without_footer(text), &ctx.languages))
         .or_else(|| foreign_writing(&hay, &ctx.languages));
-    let (category, action) = if let Some((pattern, action, inc)) = blocked {
+    // a high priority sender (the user's own word, from an address's right-click): always
+    // stays in the Inbox, before every other rule, the blacklist included
+    let vip = lists.vip_match(&s.from).filter(|p| gate.hit(&format!("vip:{p}"), true).is_some());
+    let (category, action) = if let Some(pattern) = &vip {
+        decided("HIGH_PRIORITY_SENDER", format!("vip:{pattern}"), format!("{} is one of your high priority senders ({pattern}): it always stays in the Inbox", s.from));
+        (Category::Priority, None)
+    } else if let Some((pattern, action, inc)) = blocked {
         decided("BLACKLIST", format!("block:{pattern}"), if inc { format!("your inclusion for the blacklist entry {pattern}") } else { format!("{} is blacklisted ({pattern})", s.from) });
         (Category::Blocked, Some(action.clone()))
     } else if let Some(inc) = security {
@@ -999,7 +1005,7 @@ pub fn decide_full(s: &Signals, subject: &str, text: &str, facts: Option<&Facts>
     } else {
         (None, None)
     };
-    Decision { category, priority: (priority || security.is_some()) && !matches!(category, Category::Spam | Category::Blocked), action, spam_score, symbols, sender_key, sender_name }
+    Decision { category, priority: (priority || security.is_some() || vip.is_some()) && !matches!(category, Category::Spam | Category::Blocked), action, spam_score, symbols, sender_key, sender_name }
 }
 
 /// The spam filter's own rules: (key, name, what it does). Each can be switched off, and given
@@ -1407,6 +1413,13 @@ impl Library {
             let r#where = entry_mailboxes(&entries, "block", &e.pattern);
             out.push(row(format!("block:{}", e.pattern), "block", format!("Blacklist: {}", e.pattern), format!("{action}{note}{where}")));
         }
+        for e in entries.iter().filter(|e| e.kind == "vip") {
+            if !seen.insert(("vip", e.pattern.clone())) {
+                continue;
+            }
+            let r#where = entry_mailboxes(&entries, "vip", &e.pattern);
+            out.push(row(format!("vip:{}", e.pattern), "vip", format!("High priority sender: {}", e.pattern), format!("Always stays in the Inbox: never sorted, filtered, or moved out by a rule{where}")));
+        }
         for r in self.like_rules()? {
             let state = if r.enabled { "" } else { " (made inactive)" };
             let r#where = if r.mailbox.is_empty() { String::new() } else { format!(" · in {} only", r.mailbox) };
@@ -1806,7 +1819,7 @@ impl Library {
             let facts = crate::rules::Facts::of(&raw, "");
             let Some(list_id) = crate::triage::signals(&facts.headers).list_id else { continue };
             // (a rule of yours already handles it, the spam filter's own excepted)
-            if rules.iter().any(|r| r.enabled && !r.actions.contains(&crate::rules::Action::Sort) && r.matches(&facts)) {
+            if rules.iter().any(|r| r.enabled && !r.actions.contains(&crate::rules::Action::Sort) && !r.outcome(&facts).is_empty()) {
                 continue;
             }
             let name = folder.strip_prefix(&prefix).unwrap_or(&folder).to_string();
@@ -1918,6 +1931,10 @@ mod tests {
             ("list-unsubscribe", "<mailto:eudora-dev-request@hades.listmoms.net?subject=unsubscribe>"),
         ]);
         assert!(crate::triage::signals(&post).discussion_list);
+        // …and still one when it marks its posts "Precedence: bulk", as ListMom does
+        let mut bulk_post = post.clone();
+        bulk_post.push(("precedence".into(), "bulk".into()));
+        assert!(crate::triage::signals(&bulk_post).discussion_list);
         // a bounce address alone is any bulk sender's
         let bounced = h(&[("from", "Bob <bob@example.org>"), ("to", "someone@example.net"), ("return-path", "<deals-bounces@shop.example>"), ("list-id", "<deals.shop.example>")]);
         assert!(!crate::triage::signals(&bounced).discussion_list);

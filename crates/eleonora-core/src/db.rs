@@ -989,11 +989,21 @@ pub fn ensure_folder(conn: &Connection, account: i64, path: &str) -> Result<i64>
             so_far.push('/');
         }
         so_far.push_str(name);
+        // the same name in other capitals is the same mailbox ("Lists/Eudora-Dev" made by the spam
+        // filter, "Lists/eudora-dev" by Auto-Sort): mail servers (Microsoft 365, Gmail, most IMAP
+        // servers) treat them as one folder, and two here showed each message twice
         let existing: Option<i64> = conn
-            .query_row("SELECT id FROM folders WHERE account = ?1 AND path = ?2", params![account, so_far], |r| r.get(0))
+            .query_row(
+                "SELECT id FROM folders WHERE account = ?1 AND lower(path) = lower(?2) ORDER BY path = ?2 DESC, server_id IS NULL, id LIMIT 1",
+                params![account, so_far],
+                |r| r.get(0),
+            )
             .optional()?;
         id = match existing {
-            Some(id) => id,
+            Some(id) => {
+                so_far = conn.query_row("SELECT path FROM folders WHERE id = ?1", params![id], |r| r.get(0))?;
+                id
+            }
             None => {
                 conn.execute(
                     "INSERT INTO folders (account, path, name, parent) VALUES (?1, ?2, ?3, ?4)",

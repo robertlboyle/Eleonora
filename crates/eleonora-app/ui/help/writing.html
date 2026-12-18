@@ -1,9 +1,9 @@
-<section id="new-message" data-title="Writing a new message" data-index="Tab key; indent; tab stops; new message; compose; Ctrl+N; message window; To; Cc; Bcc; subject; recipients; address separators">
+<section id="new-message" data-title="Writing a new message" data-index="Tab key; indent; tab stops; new message; compose; Ctrl+N; message window; To; Cc; Bcc; subject; recipients; address separators; paste a list of addresses; one address per line; addresses on separate lines; spreadsheet">
 <h1>Writing a new message</h1>
 <p>Choose <span class="ui">Message ▸ New Message</span> (<kbd>Ctrl</kbd>+<kbd>N</kbd>) or <span class="ui">New</span> on the toolbar. A message window opens in the main window's look.</p>
 <ol>
 <li>Choose who it's <b>From</b> (see <a href="#from">Sending from another address</a>).</li>
-<li>Type the people in <b>To</b>, <b>Cc</b>, and <b>Bcc</b>. Separate them with commas, semicolons, or spaces. Eleonora suggests addresses as you type (see <a href="#completion">Address completion</a>).</li>
+<li>Type the people in <b>To</b>, <b>Cc</b>, and <b>Bcc</b>. Separate them with commas, semicolons, or spaces. When you paste a list with one address per line (copied from a spreadsheet, a text file, or another message), each address becomes a separate recipient, separated by commas (semicolons in the Outlook looks). The People box of a calendar invitation works the same way. Eleonora suggests addresses as you type (see <a href="#completion">Address completion</a>).</li>
 <li>Type the <b>Subject</b> and the message.</li>
 <li>Choose <span class="ui">Send</span> (<kbd>Ctrl</kbd>+<kbd>E</kbd>, <span class="ui">Message ▸ Send Immediately</span>).</li>
 </ol>
@@ -11,17 +11,25 @@
 <p>The people in Bcc receive the message, but their addresses aren't in what's sent.</p>
 </section>
 
-<section id="reply-forward" data-title="Replying, forwarding, redirecting" data-index="reply; reply to all; duplicate recipients; same address twice; forward; redirect; send again; quoting; Ctrl+R; Ctrl+Shift+R; forward as attachment; forward several; bottom posting; top posting; > quoting; classic quoting; Shift Reply; Ctrl Reply">
+<section id="reply-forward" data-title="Replying, forwarding, redirecting" data-index="reply; reply to all; not the latest message; newer messages in the conversation; thread; conversation warning; reply to the newest; duplicate recipients; same address twice; forward; redirect; send again; quoting; Ctrl+R; Ctrl+Shift+R; forward as attachment; forward several; bottom posting; top posting; > quoting; classic quoting; Shift Reply; Ctrl Reply; quote selection; reply to part of a message">
 <h1>Replying, forwarding, redirecting</h1>
 <p><b>Each person gets a message once.</b> When you send any message, an address that appears more than once is kept only in its highest place: To before Cc, Cc before Bcc, and only the first time within one field (whatever its capitals or the name written with it). A field nothing was taken out of goes exactly as you typed it.</p>
 <table>
-<tr><th>Reply</th><td><kbd>Ctrl</kbd>+<kbd>R</kbd></td><td>To the sender (or the address they asked replies to go to), with the original quoted under "At 05:29 PM 12/31/1999, Ann Smith wrote:". The reply comes from the address the message was sent to.</td></tr>
+<tr><th>Reply</th><td><kbd>Ctrl</kbd>+<kbd>R</kbd></td><td>To the sender (or the address they asked replies to go to), with the original quoted under "At 05:29 PM 12/31/1999, Ann Smith wrote:". <b>Select part of the message first</b> and only that part is quoted, as classic Eudora did, also from a message open in a window of its own (the toolbar's Reply answers the message window in front). The reply comes from the address the message was sent to.</td></tr>
 <tr><th>Reply to All</th><td><kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>R</kbd></td><td>To the sender and everyone else on the message except you; Cc stays Cc. Anyone named twice gets it once (see below).</td></tr>
 <tr><th>Forward</th><td></td><td>"Fwd:" with the original and its attachments. Untick any attachment you don't want to send along. With several messages selected, each is attached whole to one message.</td></tr>
 <tr><th>Redirect</th><td></td><td>Sends the message on as it is, from you "by way of" the original sender; replies go to the original sender.</td></tr>
 <tr><th>Send Again</th><td></td><td>Opens the message again as a new message, ready to send: the same recipients (To, Cc, and Bcc), subject, text, and attachments, all of which you can change before sending. For a message that needs sending again, or one to send to someone else as it was. <b>Hold <kbd>Shift</kbd> or <kbd>Ctrl</kbd> while clicking Send Again</b> (the toolbar button or the right-click menu) to start it with no recipients, ready to send to other people as a new message. On the toolbar beside Forward, in the Message menu, the right-click menu on a message, Outlook look's <span class="ui">Resend This Message…</span>, Thunderbird look's <span class="ui">Edit as New Message…</span>, and Gmail and Yahoo looks' <span class="ui">Send again</span>.</td></tr>
 </table>
 <p>Once sent, the original is marked replied, forwarded, or redirected, on the server too (Outlook and your phone show it). Mail you answer in Outlook, on your phone, or in webmail is marked in Eleonora too: Microsoft 365 is asked about its newest messages every few minutes, an IMAP server about each folder it checks. (Gmail keeps no such mark.)</p>
+<h2 id="reply-not-latest">Replying to a message that isn't the latest</h2>
+<p>When you reply to a message and more messages of the same conversation were sent or received after it, a banner across the top of the reply's text says so: <b>This isn't the latest message in this conversation</b>, with how many came after it and the newest five (when, who, and the subject). It's <b>red</b> when someone else wrote since (what they said may change your answer) and <b>orange</b> when only your own messages followed.</p>
+<ul>
+<li>Click a message in the banner to read it in a window of its own; <b>Show the Newest</b> opens the newest one.</li>
+<li><b>Reply to the Newest Instead</b> starts a reply to the newest message and closes this one (asking first if you've already written something).</li>
+<li><b>✕</b> hides the banner; the reply is sent as usual either way. Nothing is ever held back.</li>
+</ul>
+<p>A conversation is followed through the messages' own references to each other (Message-ID, In-Reply-To, and References), so replies on side branches count too. Messages only in Drafts, Trash, or Junk / Spam don't count, nor do copies of the message you're answering. Screen readers announce the banner when the reply opens.</p>
 <h2 id="quoting">How replies quote the original</h2>
 <p><span class="ui">Settings ▸ Writing ▸ Replies and quoting</span> chooses one of two ways:</p>
 <ul>
@@ -29,15 +37,16 @@
 <li><b>Classic Eudora</b>: the reply is plain text, with "&gt; " before each line of the original ("&gt;&gt; " for lines it had quoted already, long lines wrapped first), and you write <b>below</b> it (bottom posting). The cursor waits under the quote, and your signature goes at the end.</li>
 </ul>
 <p><b>Just this once the other way:</b> hold <kbd>Shift</kbd> or <kbd>Ctrl</kbd> while you click <b>Reply</b> or <b>Reply to All</b> (on the toolbar, in the right-click menu, or on the message). The keyboard shortcuts always use the way chosen in Settings.</p>
-<p>As in classic Eudora 7.1, the "&gt;" lines are for a plain-text original: a reply to an <b>HTML</b> message quotes it with classic's gray excerpt bar down its side instead, formatting and all, and you still write below it. A classic reply to plain text is plain text; switch it to HTML with the message window's <a href="#formatting">HTML / Plain Text</a> switch if you want to format it: the "&gt;" lines stay as they are.</p>
+<p>As in classic Eudora 7.1, the "&gt;" lines are for a plain-text original: a reply to an <b>HTML</b> message quotes it with classic's gray excerpt bar down its side instead, formatting and all, and you still write below it. The quote keeps the original's own layout (its style sheet goes along, kept to the quoted part, so the reply you're writing isn't restyled), and pictures stay inside the quote's bar. A classic reply to plain text is plain text; switch it to HTML with the message window's <a href="#formatting">HTML / Plain Text</a> switch if you want to format it: the "&gt;" lines stay as they are.</p>
 <p>In <span class="ui">Settings ▸ Appearance ▸ Look and theme</span> you can map <kbd>Ctrl</kbd>+<kbd>R</kbd> to Reply to All, as classic Eudora allowed.</p>
 <p>In the Gmail-style look, replies and forwards are written in the message's place rather than in a window.</p>
 </section>
 
-<section id="from" data-title="Sending from another address" data-index="From; personalities; identities; send as; send on behalf; shared mailbox; alias; which account sends">
+<section id="from" data-title="Sending from another address" data-index="From; personalities; identities; send as; send on behalf; shared mailbox; alias; aliases; reply from alias; which account sends">
 <h1>Sending from another address</h1>
 <p>Click the <b>From</b> line to choose any address you can send from: each account's address and each shared mailbox. The message is sent through the account that owns the address: Microsoft 365 or Gmail through its own connection, other accounts through their outgoing (SMTP) server. A copy goes into that account's Sent folder.</p>
-<p>Classic Eudora personalities are listed too, grayed out, when no account can send as them.</p>
+<p>Each account's <b>aliases</b> are listed under it, marked <i>alias of …</i>, and sent through that account (see <a href="#aliases">Aliases</a>, which also says what Microsoft 365 and Gmail allow). A reply to mail sent to one of your addresses is from that address, and from the alias when it was sent to an alias.</p>
+<p>Classic Eudora personalities are listed too, grayed out, when no account can send as them; add one as an alias of an account to send from it.</p>
 <p><span class="ui">File ▸ Accounts…</span> (Classic: <span class="ui">Tools ▸ Personalities…</span>) opens Settings at its Accounts page, where each account's address and name are set.</p>
 </section>
 
@@ -62,7 +71,7 @@
 <p><b>Correcting a name while writing:</b> if a suggestion has someone's name wrong (say "Mikee Jones &lt;mike@jones.com&gt;"), fix it in To, Cc, or Bcc ("Mike Jones &lt;mike@jones.com&gt;") and send the message. From then on Eleonora suggests the name as you wrote it. The correction stays even when Eleonora rereads your mail for its suggestions, and travels to your other computers with your settings. (The Address Book itself isn't changed: edit the contact there to change it everywhere.)</p>
 </section>
 
-<section id="formatting" data-title="Formatting, plain text, and pictures" data-index="HTML; plain text; mailing list; listserv; base64; character set; format; strikethrough; highlight; Ctrl+Shift+X; Ctrl+Shift+H; right-click formatting; remove formatting; HTML / Plain Text switch; lose formatting; bold; italic; link; list; paste picture; screenshot; inline image; priority">
+<section id="formatting" data-title="Formatting, plain text, and pictures" data-index="HTML; plain text; mailing list; listserv; base64; character set; format; strikethrough; highlight; Ctrl+Shift+X; Ctrl+Shift+H; right-click formatting; remove formatting; HTML / Plain Text switch; lose formatting; bold; italic; link; list; paste picture; screenshot; inline image; resize picture; rotate picture; picture size; priority">
 <h1>Formatting, plain text, and pictures</h1>
 <p><b>Tab while writing:</b> <kbd>Tab</kbd> in the text puts in spaces up to the next tab stop (every four characters), as classic Eudora did; in a bulleted or numbered list it indents the item, and <kbd>Shift</kbd>+<kbd>Tab</kbd> takes it back out. Elsewhere <kbd>Shift</kbd>+<kbd>Tab</kbd> moves from the text back to the fields above it, so the keyboard can always leave the text; <kbd>Ctrl</kbd>+<kbd>Tab</kbd> goes to the next window. A plain-text message sends the spaces as ordinary spaces.</p>
 <p>The <b>HTML / Plain Text</b> switch on the message window's toolbar chooses how the message is sent, any time before you send it. The half in use is filled in. With the keyboard, <kbd>Tab</kbd> to it and use the arrow keys.</p>
@@ -84,6 +93,7 @@
 <p><b>Switching to plain text loses the formatting, so Eleonora warns first.</b> It lists exactly what would go (bold, italic, or underlined text; fonts, sizes, and colors; lists; tables; pictures in the text; clickable links) and lets you keep HTML. Quoted parts become "&gt; " lines, and each link's address is kept in the text after its words. Switching back to HTML doesn't bring the lost formatting back. A message with nothing but words switches without asking.</p>
 <p>A reply to a plain-text message starts as plain text, as does a reply quoted <a href="#reply-forward">classic Eudora's way</a>.</p>
 <p><b>Pasting a picture</b> (a screenshot, say): in an HTML message it goes in where the cursor is. In a plain-text message Eleonora asks whether to switch to HTML and paste it, or attach it as a file. Pictures in the text are sent as parts of the message, which every mail program shows.</p>
+<p><b>Resizing and rotating a picture:</b> click a picture in the message (or move over it with <kbd>Shift</kbd>+arrow keys) and a frame comes up around it, with a handle at each corner and a small bar above it. Drag a corner to make the picture smaller or larger; it keeps its shape, and its size shows in its corner as you drag. The bar's buttons make it <b>Smaller</b> or <b>Larger</b>, put it back to its <b>Actual Size</b> (100%), or <b>Rotate Left</b> or <b>Rotate Right</b> a quarter turn. With a picture chosen, the keys <kbd>-</kbd> and <kbd>+</kbd> resize it, <kbd>[</kbd> and <kbd>]</kbd> rotate it, and <kbd>Esc</kbd> finishes. A picture is rotated by turning the picture itself, and resized by setting its width, so it arrives the way you see it in every mail program. <span class="ui">Edit ▸ Undo</span> (<kbd>Ctrl</kbd>+<kbd>Z</kbd>) takes back each change. Only pictures pasted or dropped into the message can be rotated (not ones in a quoted message from the web).</p>
 <p><b>Priority</b> marks the message highest to lowest for the people who receive it.</p>
 </section>
 
@@ -99,13 +109,28 @@
 <h1>Attaching files</h1>
 <p>Click <b>Attach</b> in the message window, or choose <span class="ui">Message ▸ Attach File…</span> (<kbd>Ctrl</kbd>+<kbd>H</kbd>). A list opens of the <b>files you used most recently on this computer</b> (up to 20, newest first, each with its folder, size, and when it was used): click one to attach it. <kbd>Ctrl</kbd> or <kbd>Shift</kbd> + click attaches it and keeps the list open, for attaching several. <b>Browse…</b> at the bottom opens the usual window for any other file. The arrow keys move in the list, <kbd>Enter</kbd> attaches, and <kbd>Esc</kbd> closes it.</p>
 <p>The list is the one your computer already keeps: on Windows, the Recent files Explorer and your programs record; on the Mac, the files Spotlight has seen you use in the last 30 days (the Finder's Recents); on Linux, the recently used list most programs keep. Folders, programs, and files that are gone are left out. Eleonora reads it only when you click Attach, and it never leaves your computer.</p>
-<p>You can also drag files into the message window. Each attached file is listed; × takes it off. Files pasted into the window are attached too.</p>
+<p>You can also drag files into the message window. Each attached file is listed; <b>click its name to open it</b> with its program (to check it before sending; a program isn't started), and × takes it off. Files copied in Explorer or the Finder and pasted into the window, with <kbd>Ctrl</kbd>+<kbd>V</kbd>, <span class="ui">Edit ▸ Paste</span>, or <b>Paste</b> on the right-click menu, are attached too; a picture pasted into the text goes into the message where you are typing.</p>
+</section>
+
+<section id="stationery" data-title="Stationery" data-index="stationery; templates; message templates; canned replies; form letters; fill-ins; placeholders; {to-first}; .sta; classic stationery; Pandora">
+<h2>Stationery</h2>
+<p>Stationery is a message kept to start from: a subject and formatted text you use again and again (a thank-you, directions to the office, a standard answer). Make it in <span class="ui">Tools ▸ Stationery…</span> (each look has it in its own menus, near Settings): <span class="ui">New</span>, give it a name, a subject if you like, and its text; <span class="ui">Save</span>.</p>
+<p>While writing, choose it from the <span class="ui">Stationery…</span> list in the message window's tool bar (shown once you have some). Its text goes in at the top of the message, and its subject when the message has none yet. These fill-ins are put in as it goes in:</p>
+<table class="ref">
+<tr><td><code>{to-name}</code></td><td>The first person's name on the To line (else their address)</td></tr>
+<tr><td><code>{to-first}</code></td><td>Their first name</td></tr>
+<tr><td><code>{my-name}</code></td><td>Your name, as the From address has it</td></tr>
+<tr><td><code>{date}</code>, <code>{time}</code></td><td>Today's date and the time, written as your computer writes them</td></tr>
+<tr><td><code>{subject}</code></td><td>The subject of the message you're answering (without Re:)</td></tr>
+<tr><td><code>{original-sender}</code></td><td>Who wrote the message you're answering</td></tr>
+</table>
+<p><span class="ui">Import Classic Stationery…</span> brings in classic Eudora's stationery (the .sta files in its Stationery folder); a name you already have is left as it is. Stationery syncs with your other computers (with Settings ▸ Sync).</p>
 </section>
 
 <section id="signatures" data-title="Signatures" data-index="signature; signatures; Tools Signatures; default signature">
 <h1>Signatures</h1>
 <p><span class="ui">Tools ▸ Signatures…</span> keeps as many named signatures as you like, with formatting. Choose which one each From address starts with (or No signature), and one for any other address. On the Signatures page in Settings, Settings’ <span class="ui">Save</span> saves them with everything else; opened from the Tools menu, the window has its own <span class="ui">Save</span>. Canceling (or Esc) after a change asks first: <span class="ui">Save Changes</span>, <span class="ui">Don’t Save</span>, or <span class="ui">Keep Editing</span>.</p>
-<p>A new message ends with the signature; a reply or forward has it right under where you type, above the original. Changing From swaps the signature, unless you edited it. The message window's <b>Signature</b> menu picks another or none. Signatures travel to your other computers with <a href="#sync">sync</a>.</p>
+<p>A new message ends with the signature; a reply or forward has it under where you type, above the original. There is always a blank line above the signature, so you can start typing at once. Changing From swaps the signature, unless you edited it. The message window's <b>Signature</b> menu picks another or none. Signatures travel to your other computers with <a href="#sync">sync</a>.</p>
 </section>
 
 <section id="spelling" data-title="Checking spelling" data-index="spelling; spell check; turn off spell checking; no red wavy lines; underline misspelled words; right-click a misspelled word; spelling suggestions; red wavy line; Ctrl+6; Add to Dictionary; Ignore Once; Ignore Always; Change Always; autocorrect; fix as you type; typos; your dictionary; custom dictionary; uignore.tlx; dictionary; spelling language; language for spelling; check spelling in another language">
@@ -185,6 +210,61 @@
 <p>When Eleonora is closed to install an update (<b>Restart Now</b>, or Setup run while it's open), it doesn't ask: every message you're writing is saved as a draft on this computer first, and when Eleonora starts again those messages open again, where you left them.</p>
 </section>
 
+<section id="word-completion" data-title="Word completion and emoji" data-index="word completion; autocomplete words; suggest words; finish words; emoji; emoticons; smileys; colon; :smile; :thumbsup; Pandora">
+<h2>Word completion and emoji</h2>
+<p><b>Word completion.</b> Start a long word you often write in your own mail (six letters or more, written in at least two of your messages) and the rest of it is offered under the text. Press <kbd>Tab</kbd> to take it; keep typing to ignore it. The words come from your own sent mail on this computer (not the originals you answered), made when you first write after Eleonora starts and kept for a day. Nothing is sent anywhere.</p>
+<p><b>Emoji.</b> Type a colon and a few letters of a name: <code>:smile</code>, <code>:thumbsup</code>, <code>:heart</code>, <code>:tada</code>, <code>:coffee</code>. A short list of emoji opens; <kbd>↑</kbd> <kbd>↓</kbd> choose, <kbd>Enter</kbd> or <kbd>Tab</kbd> puts the emoji in place of what you typed, <kbd>Esc</kbd> closes the list. Words such as <code>:yes</code>, <code>:idea</code>, or <code>:party</code> find their emoji too.</p>
+<p>Either can be turned off in <span class="ui">Settings ▸ Word completion and emoji</span> (in the Writing pages of each look's Settings).</p>
+</section>
+
+<section id="blank-lines" data-title="Blank lines in pasted text and replies" data-index="blank lines; empty lines; extra lines; line breaks; spacing; paragraphs; paste; CRLF; tidy">
+<h2>Blank lines in pasted text and replies</h2>
+<p>Text copied from a web page, a document, or another message often brings runs of empty lines with it, and so do many messages' originals when you reply or forward. Eleonora makes each such run a single blank line, so there is at most one blank line between paragraphs:</p>
+<ul>
+<li>in what you <b>paste</b> into a message (<kbd>Ctrl</kbd>+<kbd>V</kbd>, Paste as Plain Text, and Edit ▸ Paste), formatted or plain;</li>
+<li>in the <b>original</b> quoted under a reply, or passed on in a forward.</li>
+</ul>
+<p>Blank lines you type yourself are left alone: press <kbd>Enter</kbd> as many times as you like and they stay. Nothing else in the text changes, and a redirect passes the message on exactly as it is.</p>
+<p>It's on at first. To turn it off, untick <b>At most one blank line between paragraphs in what I paste and in the original of a reply or forward</b> in <span class="ui">Settings ▸ Word completion and emoji</span> (in the Writing pages of each look's Settings). It goes with your other settings to your other computers.</p>
+</section>
+
+<section id="before-send" data-title="Checks before sending" data-index="forgotten attachment; attachment reminder; attached but nothing attached; enclosed; spam look; looks like spam; spam words; capitals in subject; exclamation marks; shortened link; bit.ly; Send Anyway; Before sending; Pandora">
+<h2>Checks before sending</h2>
+<p>When you click <span class="ui">Send</span> (or queue a message with Send Later), Eleonora looks the message over and asks first in two cases. Both are on at first and can be turned off in <span class="ui">Settings ▸ Before sending</span> (in the Writing pages of each look's Settings).</p>
+<ul>
+<li><b>A forgotten attachment.</b> Your own words (not the original you're answering or forwarding) or the subject say a file is attached, “attached”, “enclosed”, “see attached”, “in allegato”, “ci-joint”, “im Anhang” and their like in the languages Eleonora speaks, but nothing is attached. Choose <span class="ui">Attach a File…</span>, <span class="ui">Send Anyway</span>, or <span class="ui">Go Back</span>.</li>
+<li><b>A message that may look like spam.</b> Spam filters at the other end judge mail by how it looks, and a perfectly honest message can land in someone's Junk folder. Eleonora warns only about blatant signs, in what you wrote yourself: a new message's subject all in capital letters or with a row of exclamation marks or dollar signs, blatant spam wording (“act now”, “claim your prize”, “100% free”…), a shortened link (bit.ly and the like) that hides where it goes, a link that shows one address but goes to another, or a great many links for little text. A reply or forward is never judged by the message it quotes or by its Re: subject. <span class="ui">Go Back</span> lets you change it; <span class="ui">Send Anyway</span> sends it as it is.</li>
+</ul>
+<p>Nothing is ever changed or held by these checks: they only ask. Programs using Eleonora's API can run the same checks (<code>v1.compose.check</code>).</p>
+</section>
+
+<section id="send-separately" data-title="Sending separately to each person" data-index="send separately; separately; one message per recipient; individual messages; mail merge; hide recipients; each sees only their address; Pandora">
+<h2>Sending separately to each person</h2>
+<p>Tick <span class="ui">Send separately</span> in the message window's tool bar and Eleonora sends one copy of the message to each person on To, Cc, and Bcc. Each copy has only that person on its To line, so nobody sees who else got it, and a reply comes back to you alone. An address on more than one line gets one copy.</p>
+<p>Each copy waits in the Out mailbox and goes like any other message (Send Later works too: they all go at the time you choose). A draft remembers the choice.</p>
+</section>
+
+<section id="smime" data-title="Signed and encrypted mail (S/MIME)" data-index="S/MIME; smime; sign; signed mail; digital signature; encrypt; encrypted mail; encryption; certificate; certificates; .pfx; .p12; PEM; .cer; private key; public key; smime.p7s; smime.p7m; lock; Pandora; Outlook encryption">
+<h2>Signed and encrypted mail (S/MIME)</h2>
+<p>S/MIME is the kind of signing and encryption Outlook, Apple Mail, and Thunderbird use. A <b>signed</b> message shows the people who get it that it's from you and that nothing in it was changed on the way. An <b>encrypted</b> message can be read only by the people it was sent to (and by you, in Sent): nobody in between, not even the mail servers, can read it.</p>
+<h3>Your certificate</h3>
+<p>Signing and opening encrypted mail need a <b>certificate</b> of your own, from a certificate authority (some give them free for email) or your organization. Export it with its private key as a <b>.pfx</b> or <b>.p12</b> file (Windows' certificate manager, the Mac's Keychain Access, and certificate authorities do this), then in <span class="ui">Settings ▸ Privacy and security ▸ Certificates</span> choose <span class="ui">Import Your Certificate…</span> and type the file's password. PEM files (a certificate and its private key together) work too. The private key is kept in this computer's own password store (Windows' Credential Manager, the Mac's Keychain); each computer you use needs it imported there. Backups made with a password carry it.</p>
+<p>Only RSA certificates can be used for now (nearly every email certificate is one).</p>
+<h3>Signing and encrypting a message</h3>
+<p>Tick <span class="ui">Sign</span> and / or <span class="ui">Encrypt</span> in the message window's tool bar. <span class="ui">Sign new messages</span> and <span class="ui">Encrypt new messages</span> in the same Settings page tick them for every new message. A draft remembers the choice; the copy of a draft kept on the server isn't signed or encrypted (only the message sent is), as Outlook does.</p>
+<p>To encrypt to someone, Eleonora needs <b>their</b> certificate. It keeps it the first time they send you a signed message, so ask them to send you one. You can also add a certificate someone gave you (<span class="ui">Add a Certificate…</span>: a .cer, .crt, or PEM file). If anyone on To, Cc, or Bcc has no certificate, Eleonora says who before anything is sent, and you can send it without encrypting.</p>
+<h3>Reading signed and encrypted mail</h3>
+<p>A line above a signed or encrypted message says what it is:</p>
+<ul>
+<li><b>🔒 Encrypted</b>: it was opened with your certificate. If none of your certificates on this computer opens it, the line says why (import yours here, or it was encrypted for someone else).</li>
+<li><b>✔ Signed by …</b>: the signature matches, so nothing was changed after it was signed, the certificate is for the address it's from, and it's in date.</li>
+<li><b>⚠</b> in amber: the message was changed after it was signed, the certificate is for another address, or it's out of date. Be careful with such a message.</li>
+</ul>
+<p>Eleonora doesn't yet check whether a certificate authority vouches for a signer's certificate: a good signature says the message wasn't changed and which certificate signed it, so a certificate a stranger made themself also shows as signed. Mail is opened each time it's shown: the message is kept as it came, so a certificate imported later opens mail that came before it. Encrypted mail can't be found by searching its text.</p>
+<p><b>A different certificate for someone:</b> when a signed message carries a certificate other than the one Eleonora keeps for that address, the line says so, and the one kept is still used when you encrypt to them. Choose <span class="ui">Use This Certificate for Them</span> only if you know they changed certificates: someone could send a forged signed message to put their own certificate in its place and read what you encrypt.</p>
+<p class="note">From the command line: <code>eleonora-cli smime</code> lists the certificates, <code>smime import FILE --password-env VAR</code> imports yours, <code>smime add FILE</code> adds someone's, and <code>smime remove ADDRESS [--own]</code> removes one. Programs using Eleonora's local API can list and remove certificates (<code>v1.smime.certificates</code>, <code>v1.smime.remove</code>) but never import one: a program could put its own certificate in place of someone's.</p>
+</section>
+
 <section id="send-later" data-title="Send Later and the Out mailbox" data-index="send later; queue; queuing; scheduled send; Out mailbox; outbox; Send Queued Messages; Ctrl+T; Ctrl+0">
 <h1>Send Later and the Out mailbox</h1>
 <p>In the message window choose <span class="ui">Send Later…</span> (<span class="ui">Message ▸ Change ▸ Queuing…</span> in Classic mode) and pick a date and time, or <b>In an hour</b> or <b>Tomorrow 8 AM</b>. The message waits in the <b>Out</b> mailbox and is sent by itself when its time comes, while Eleonora is open. If Eleonora was closed at that time, it goes as soon as Eleonora starts.</p>
@@ -208,7 +288,15 @@
 </ul>
 </section>
 
-<section id="printing" data-title="Printing" data-index="print; Ctrl+P">
+<section id="printing" data-title="Printing" data-index="print; Ctrl+P; Print Preview; Print Setup; print template; header lines; print all headers; print text size; print attachments; shaded quotes; Pandora">
 <h1>Printing</h1>
-<p><span class="ui">File ▸ Print…</span> (<kbd>Ctrl</kbd>+<kbd>P</kbd>) prints the message you're reading, with its From, To, Date, and Subject lines, through your computer's print window. Messages always print in light colors.</p>
+<p><span class="ui">File ▸ Print…</span> (<kbd>Ctrl</kbd>+<kbd>P</kbd>) prints the message you're reading through your computer's print window. Messages always print in light colors.</p>
+<p><span class="ui">File ▸ Print Preview…</span> shows the page as it will print, with <b>Print Setup</b> beside it; each change shows at once and is kept for every message you print afterward (and on your other computers, with sync):</p>
+<ul>
+<li><b>Header lines:</b> From, To, Cc, Date, and Subject (at first); every header line the message came with; or none.</li>
+<li><b>Text size</b> of the header lines and of messages without their own formatting.</li>
+<li><b>The attachments' names</b> under the header lines.</li>
+<li><b>Quoted text shaded</b>, so the original you answered stands apart.</li>
+<li><b>A line at the top</b> with the mailbox and when it was printed.</li>
+</ul>
 </section>

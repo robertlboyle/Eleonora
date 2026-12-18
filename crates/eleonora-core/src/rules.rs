@@ -26,14 +26,55 @@ pub struct Rule {
     /// stop the rule when they match.
     pub all: bool,
     pub tests: Vec<Test>,
+    /// Tests in parentheses, joined to `tests` the way `all` says: each group its own all / any,
+    /// NOT, and groups inside it, as deep as wanted ("(A and B) or (C and D and not E)").
+    pub groups: Vec<Group>,
     pub actions: Vec<Action>,
+    /// What it does when the tests don't match ("otherwise" / else); empty = nothing.
+    pub otherwise: Vec<Action>,
+}
+
+/// Tests in parentheses.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Group {
+    /// true = every test and group in it; false = any of them.
+    pub all: bool,
+    /// The group counts when it doesn't match (NOT ( … )).
+    pub not: bool,
+    pub tests: Vec<Test>,
+    pub groups: Vec<Group>,
+}
+
+impl Group {
+    /// Whether it matches; None when it holds no test at all (then it's left out).
+    pub fn check(&self, f: &Facts) -> Option<bool> {
+        let hit = combine(self.all, &self.tests, &self.groups, f)?;
+        Some(hit != self.not)
+    }
+
+    fn tests_all(&self) -> Box<dyn Iterator<Item = &Test> + '_> {
+        Box::new(self.tests.iter().chain(self.groups.iter().flat_map(|g| g.tests_all())))
+    }
+}
+
+/// Tests and groups joined by all / any, "unless" tests then stopping it; None when there's
+/// nothing to test.
+fn combine(all: bool, tests: &[Test], groups: &[Group], f: &Facts) -> Option<bool> {
+    let mut parts = tests.iter().filter(|t| !t.unless).map(|t| Some(t.matches(f))).chain(groups.iter().map(|g| g.check(f))).flatten().peekable();
+    if parts.peek().is_none() {
+        return None;
+    }
+    let hit = if all { parts.all(|x| x) } else { parts.any(|x| x) };
+    Some(hit && !tests.iter().filter(|t| t.unless).any(|t| t.matches(f)))
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Test {
     /// "From:", "To:", "Subject:", any header name with its colon, or one of
-    /// "«Any Header»", "«Any Recipient»", "«Body»", "«Personality»".
+    /// "«Any Header»", "«Any Recipient»", "«Body»", "«Personality»", "«Alias»" (the account's
+    /// alias the message came to: `aliases`).
     pub field: String,
     pub verb: Verb,
     pub value: String,
@@ -58,6 +99,9 @@ pub enum Verb {
     RegexIgnoreCase,
     Greater,
     Less,
+    /// Contains the words as a whole word, not inside another (Pandora's "contains whole word").
+    ContainsWord,
+    NotContainsWord,
 }
 
 impl Verb {
@@ -76,6 +120,8 @@ impl Verb {
             "regex_icase" => Verb::RegexIgnoreCase,
             "greater" => Verb::Greater,
             "less" => Verb::Less,
+            "word" => Verb::ContainsWord,
+            "!word" => Verb::NotContainsWord,
             _ => return None,
         })
     }
@@ -129,6 +175,12 @@ pub struct Facts {
     pub body: String,
     /// The account / identity it came to (classic «Personality»).
     pub personality: String,
+    /// The account's alias it came to (To, Cc, or Delivered-To), or empty («Alias»).
+    pub alias: String,
+    /// The message's state, read from the library when a rule tests it (`rule_facts`: «Age in
+    /// Days», «Status», «Attachments», «Attachment Name», «Mailbox», «Spam Filter», «Sender in
+    /// Address Book»): each field and a value, a field several times for several values.
+    pub extra: Vec<(String, String)>,
 }
 
 impl Facts {
@@ -137,7 +189,17 @@ impl Facts {
         let headers = crate::header_index::read_headers(raw);
         let parsed = crate::parse::parse(raw, Default::default(), crate::library::now());
         let recipients = parsed.to.iter().chain(&parsed.cc).chain(&parsed.bcc).map(|a| a.address.clone()).collect();
-        Facts { headers, recipients, body: parsed.body_text, personality: personality.to_string() }
+        Facts { headers, recipients, body: parsed.body_text, personality: personality.to_string(), alias: String::new(), extra: Vec::new() }
+    }
+
+    /// The same, with the alias of `aliases` it came to (To, Cc, then the delivery headers).
+    pub fn with_aliases(raw: &[u8], personality: &str, aliases: &[String]) -> Facts {
+        let mut f = Facts::of(raw, personality);
+        if !aliases.is_empty() {
+            let delivered = crate::aliases::delivery_addresses(&f.headers);
+            f.alias = crate::aliases::alias_among(f.recipients.iter().map(String::as_str).chain(delivered.iter().map(String::as_str)), aliases).unwrap_or_default();
+        }
+        f
     }
 }
 
@@ -147,7 +209,13 @@ impl Test {
             "«Any Header»" => f.headers.iter().map(|(_, v)| v.as_str()).collect(),
             "«Any Recipient»" => f.recipients.iter().map(String::as_str).collect(),
             "«Body»" => vec![f.body.as_str()],
+            // Pandora's: the From line or any recipient; and everything (every header and the text)
+            "«From or Any Recipient»" => f.headers.iter().filter(|(n, _)| n == "from").map(|(_, v)| v.as_str()).chain(f.recipients.iter().map(String::as_str)).collect(),
+            "«Anywhere»" => f.headers.iter().map(|(_, v)| v.as_str()).chain(f.recipients.iter().map(String::as_str)).chain(std::iter::once(f.body.as_str())).collect(),
             "«Personality»" => vec![f.personality.as_str()],
+            // (none: nothing to match, so "appears" is false and "doesn't appear" true)
+            "«Alias»" => if f.alias.is_empty() { Vec::new() } else { vec![f.alias.as_str()] },
+            field if crate::rule_facts::FIELDS.contains(&field) => f.extra.iter().filter(|(n, _)| n == field).map(|(_, v)| v.as_str()).collect(),
             name => {
                 let name = name.trim().trim_end_matches(':').to_ascii_lowercase();
                 f.headers.iter().filter(|(n, _)| *n == name).map(|(_, v)| v.as_str()).collect()
@@ -162,6 +230,7 @@ impl Test {
             let t = original.to_lowercase();
             match self.verb {
                 Verb::Contains | Verb::NotContains => t.contains(&value),
+                Verb::ContainsWord | Verb::NotContainsWord => contains_word(&t, value.trim()),
                 Verb::Is | Verb::IsNot => t.trim() == value.trim(),
                 Verb::StartsWith => t.trim_start().starts_with(value.trim()),
                 Verb::EndsWith => t.trim_end().ends_with(value.trim()),
@@ -176,7 +245,7 @@ impl Test {
         };
         let any = texts.iter().any(|t| one(t));
         match self.verb {
-            Verb::NotContains | Verb::IsNot | Verb::NotAppears => !any,
+            Verb::NotContains | Verb::NotContainsWord | Verb::IsNot | Verb::NotAppears => !any,
             _ => any,
         }
     }
@@ -184,6 +253,15 @@ impl Test {
 
 /// Classic Eudora's regular expressions were the simple kind: `.` `*` `+` `?` `^` `$` `[…]`
 /// and `\`. This matches those (enough for rules; no extra library).
+/// `word` in `text` with no letter or digit right before or after it.
+fn contains_word(text: &str, word: &str) -> bool {
+    if word.is_empty() {
+        return false;
+    }
+    let edge = |c: Option<char>| !c.is_some_and(char::is_alphanumeric);
+    text.match_indices(word).any(|(i, _)| edge(text[..i].chars().next_back()) && edge(text[i + word.len()..].chars().next()))
+}
+
 fn simple_regex(pattern: &str, text: &str, ignore_case: bool) -> bool {
     let (p, t): (Vec<char>, Vec<char>) = if ignore_case {
         (pattern.to_lowercase().chars().collect(), text.to_lowercase().chars().collect())
@@ -258,16 +336,34 @@ fn match_here(p: &[char], t: &[char]) -> bool {
 }
 
 impl Rule {
-    /// Whether the rule applies to the message.
+    /// Whether the rule's tests match the message.
     pub fn matches(&self, f: &Facts) -> bool {
-        let (unless, tests): (Vec<&Test>, Vec<&Test>) = self.tests.iter().partition(|t| t.unless);
-        if tests.is_empty() {
+        match combine(self.all, &self.tests, &self.groups, f) {
+            Some(hit) => hit,
             // no tests = nothing, except a spam-filter rule: "sort everything that arrives"
             // (the filter itself decides; a classic rule with blank tests never acted)
-            return self.actions.contains(&Action::Sort) && !unless.iter().any(|t| t.matches(f));
+            None => self.actions.contains(&Action::Sort) && !self.tests.iter().filter(|t| t.unless).any(|t| t.matches(f)),
         }
-        let hit = if self.all { tests.iter().all(|t| t.matches(f)) } else { tests.iter().any(|t| t.matches(f)) };
-        hit && !unless.iter().any(|t| t.matches(f))
+    }
+
+    /// What it does with the message: its actions when the tests match, else its "otherwise"
+    /// actions (often none).
+    pub fn outcome(&self, f: &Facts) -> &[Action] {
+        if self.matches(f) { &self.actions } else { &self.otherwise }
+    }
+
+    /// Every test, in groups too.
+    pub fn all_tests(&self) -> impl Iterator<Item = &Test> {
+        self.tests.iter().chain(self.groups.iter().flat_map(|g| g.tests_all()))
+    }
+
+    /// Both lists of actions (then and otherwise).
+    pub fn all_actions(&self) -> impl Iterator<Item = &Action> {
+        self.actions.iter().chain(&self.otherwise)
+    }
+
+    pub fn all_actions_mut(&mut self) -> impl Iterator<Item = &mut Action> {
+        self.actions.iter_mut().chain(self.otherwise.iter_mut())
     }
 }
 
@@ -277,11 +373,8 @@ pub fn actions_for<'a>(rules: &'a [Rule], f: &Facts, manual: bool, incoming: boo
     // neither by hand nor arriving: mail the user sent (classic's "outgoing" filters)
     let outgoing = !manual && !incoming;
     for rule in rules.iter().filter(|r| r.enabled && ((manual && r.manual) || (incoming && r.incoming) || (outgoing && r.outgoing))) {
-        if !rule.matches(f) {
-            continue;
-        }
         let mut stop = false;
-        for a in &rule.actions {
+        for a in rule.outcome(f) {
             if *a == Action::Stop {
                 stop = true;
             } else {
@@ -293,6 +386,27 @@ pub fn actions_for<'a>(rules: &'a [Rule], f: &Facts, manual: bool, incoming: boo
         }
     }
     out
+}
+
+/// Two rules that do the same thing: the same tests, combined the same way, the same actions,
+/// run at the same times (their names and whether they're switched on don't count).
+pub fn same_rule(a: &Rule, b: &Rule) -> bool {
+    a.tests == b.tests && a.groups == b.groups && a.actions == b.actions && a.otherwise == b.otherwise && a.all == b.all && a.incoming == b.incoming && a.outgoing == b.outgoing && a.manual == b.manual
+}
+
+/// Adds `new` rules at the end of `rules`, leaving out each one that does the same as a rule
+/// already there (a Filters.pce imported again, or from several copies of one classic Eudora
+/// folder). Returns how many were left out.
+pub fn add_new_rules(rules: &mut Vec<Rule>, new: Vec<Rule>) -> usize {
+    let mut left_out = 0;
+    for rule in new {
+        if rules.iter().any(|r| same_rule(r, &rule)) {
+            left_out += 1;
+        } else {
+            rules.push(rule);
+        }
+    }
+    left_out
 }
 
 /// Classic Eudora's `Filters.pce` (Windows; version 3) as rules. `account`: the address of the
@@ -423,6 +537,9 @@ pub struct RunReport {
     /// Messages a "sort" action sent through the spam filter, by where it put them (category,
     /// how many); `moved` counts those it moved.
     pub sorted: Vec<(String, u64)>,
+    /// Messages from high priority senders kept in the Inbox although a rule matched them.
+    #[serde(default)]
+    pub kept: u64,
 }
 
 const RULES_KEY: &str = "rules";
@@ -477,7 +594,7 @@ pub(crate) fn retarget_rules(conn: &rusqlite::Connection, account: i64, from: &s
     let mut changed = Vec::new();
     for rule in rules.iter_mut() {
         let mut touched = false;
-        for action in rule.actions.iter_mut() {
+        for action in rule.all_actions_mut() {
             let (Action::Transfer { account: a, folder } | Action::Copy { account: a, folder }) = action else { continue };
             let plain = plain_folder_path(folder);
             let lower = plain.to_lowercase();
@@ -610,6 +727,10 @@ impl crate::Library {
         // come in marked "incoming" and must not start filing mail by themselves. While off,
         // the mark keeps up, so switching on never goes back over what came in meanwhile.
         if self.setting(INCOMING_ON_KEY)?.as_deref() != Some("on") {
+            // (high priority senders' mail comes back from a server's Junk folder all the same)
+            if let Some(after) = self.setting(INCOMING_KEY)?.and_then(|v| v.parse::<i64>().ok()).filter(|a| *a < newest) {
+                let _ = self.bring_high_priority_back(after, newest)?;
+            }
             self.set_setting(INCOMING_KEY, &newest.to_string())?;
             return Ok(RunReport::default());
         }
@@ -620,6 +741,7 @@ impl crate::Library {
         if newest <= after {
             return Ok(RunReport::default());
         }
+        let _ = self.bring_high_priority_back(after, newest)?;
         // arriving mail (each Inbox), and mail the user sent (each Sent folder: the rules
         // marked "outgoing", run once it has gone)
         let mut stmt = self.conn.prepare(
@@ -642,6 +764,35 @@ impl crate::Library {
         Ok(total)
     }
 
+    /// High priority senders' mail that arrived (ids after `after`, up to `newest`) in a Junk or
+    /// Spam folder (put there by the server's own filter, or a rule on another computer) goes
+    /// back to its account's Inbox. Returns how many.
+    pub fn bring_high_priority_back(&self, after: i64, newest: i64) -> Result<u64> {
+        if self.high_priority_senders()?.is_empty() {
+            return Ok(0);
+        }
+        let mut stmt = self.conn.prepare(
+            "SELECT l.folder, l.message, f.account, COALESCE(a.address, '') FROM locations l JOIN folders f ON f.id = l.folder JOIN accounts a ON a.id = f.account
+             WHERE l.message > ?1 AND l.message <= ?2
+               AND (f.role IN ('junk', 'spam') OR lower(f.path) IN ('junk', 'junk email', 'junk e-mail', 'junk mail', 'spam', '[gmail]/spam')
+                    OR lower(f.path) LIKE 'spam/%' OR lower(f.path) LIKE 'junk email/%')",
+        )?;
+        let found: Vec<(i64, i64, i64, String)> = stmt.query_map([after, newest], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))?.collect::<rusqlite::Result<_>>()?;
+        let mut back = 0;
+        for (folder, message, account, address) in found {
+            let Some(pattern) = self.high_priority_sender_of(message, &address)? else { continue };
+            let inbox: Option<i64> = self
+                .conn
+                .query_row("SELECT id FROM folders WHERE account = ?1 AND (lower(path) = 'inbox' OR role = 'inbox') ORDER BY lower(path) = 'inbox' DESC LIMIT 1", [account], |r| r.get(0))
+                .ok();
+            let Some(inbox) = inbox else { continue };
+            self.move_messages(&[message], folder, inbox)?;
+            let _ = self.log_job("rules", Some(message), &format!("Back to the Inbox from {}: a high priority sender ({pattern})", self.folder_path_of(folder)));
+            back += 1;
+        }
+        Ok(back)
+    }
+
     /// `manual`: the rules marked for running by hand; `incoming`: those for arriving mail.
     pub fn run_rules_as(&self, folder: i64, only: Option<&[i64]>, dry_run: bool, manual: bool, incoming: bool, progress: &dyn crate::Progress) -> Result<RunReport> {
         let rules = self.rules()?;
@@ -659,11 +810,16 @@ impl crate::Library {
                 stmt.query_map([folder], |r| r.get(0))?.collect::<rusqlite::Result<_>>()?
             }
         };
-        let (personality, account): (String, i64) = self.conn.query_row(
-            "SELECT COALESCE(a.address, a.name), a.id FROM folders f JOIN accounts a ON a.id = f.account WHERE f.id = ?1",
+        let (personality, account, in_inbox): (String, i64, bool) = self.conn.query_row(
+            "SELECT COALESCE(a.address, a.name), a.id, lower(f.path) = 'inbox' OR COALESCE(f.role, '') = 'inbox' FROM folders f JOIN accounts a ON a.id = f.account WHERE f.id = ?1",
             [folder],
-            |r| Ok((r.get(0)?, r.get(1)?)),
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
         )?;
+        let any_vip = in_inbox && !self.high_priority_senders()?.is_empty();
+        // the account's aliases, for «Alias» tests
+        let aliases = self.alias_addresses_for(Some(account))?;
+        // (the message's state: read only when a rule tests it)
+        let with_state = crate::rule_facts::wanted(&rules);
         // on arriving mail the spam filter works only in the mailboxes chosen for it (by hand,
         // wherever the user runs the rules)
         // (never the user's own sent mail: an outgoing run is neither manual nor incoming)
@@ -680,14 +836,24 @@ impl crate::Library {
             }
             progress.report(n as u64, ids.len() as u64, &format!("Running the rules: message {} of {}", n + 1, ids.len()));
             report.checked += 1;
-            let facts = Facts::of(&self.raw_message(*id)?, &personality);
+            let mut facts = Facts::with_aliases(&self.raw_message(*id)?, &personality, &aliases);
+            if with_state {
+                facts.extra = self.rule_facts(*id, folder)?;
+            }
             let actions = actions_for(&rules, &facts, manual, incoming);
             if actions.is_empty() {
                 continue;
             }
             report.matched += 1;
             let mut counted: Vec<&str> = Vec::new();
-            let mut moved = false;
+            // a high priority sender's mail in the Inbox stays there: no rule moves, deletes,
+            // junks, or sorts it (labels, priority, copies, notices still happen)
+            let keep = in_inbox && any_vip && self.high_priority_sender_of(*id, &personality)?.is_some();
+            if keep {
+                report.kept += 1;
+                log(*id, "Kept in the Inbox: a high priority sender".to_string());
+            }
+            let mut moved = keep;
             for (rule, action) in actions {
                 if !counted.contains(&rule.name.as_str()) {
                     counted.push(&rule.name);
@@ -831,6 +997,7 @@ impl RunReport {
         self.moved += other.moved;
         self.copied += other.copied;
         self.deleted += other.deleted;
+        self.kept += other.kept;
         for (name, n) in other.by_rule {
             match self.by_rule.iter_mut().find(|(k, _)| *k == name) {
                 Some(e) => e.1 += n,
@@ -872,11 +1039,39 @@ mod tests {
         Facts::of(raw.as_bytes(), "pat@example.com")
     }
 
+    #[test]
+    fn a_rule_tests_the_alias_a_message_came_to() {
+        let aliases = vec!["billing@example.com".to_string()];
+        let test = |verb: Verb, value: &str| Test { field: "«Alias»".into(), verb, value: value.into(), ..Default::default() };
+        let to_alias = Facts::with_aliases(b"From: a@x.example\r\nTo: Billing@example.com\r\nSubject: s\r\n\r\nb\r\n", "pat@example.com", &aliases);
+        assert_eq!(to_alias.alias, "billing@example.com");
+        assert!(test(Verb::Is, "billing@example.com").matches(&to_alias));
+        assert!(test(Verb::Appears, "").matches(&to_alias));
+        let by_delivery = Facts::with_aliases(b"Delivered-To: billing@example.com\r\nFrom: a@x.example\r\nTo: list@x.example\r\nSubject: s\r\n\r\nb\r\n", "pat@example.com", &aliases);
+        assert!(test(Verb::Contains, "billing").matches(&by_delivery));
+        let plain = Facts::with_aliases(b"From: a@x.example\r\nTo: pat@example.com\r\nSubject: s\r\n\r\nb\r\n", "pat@example.com", &aliases);
+        assert!(!test(Verb::Appears, "").matches(&plain) && test(Verb::NotAppears, "").matches(&plain));
+    }
+
     const CLASSIC: &str = "3\r\nrule From:authorize.net\r\ntransfer BUSINESS.FOL\\Card Settlements.mbx\r\nstop \r\nincoming\r\nmanual\r\nheader From:\r\nverb contains\r\nvalue authorize.net\r\nconjunction ignore\r\nheader \r\nverb contains\r\nvalue \r\nrule Lists\r\ntransfer Mailing Lists.fol\\Vendor Updates.mbx\r\nstop \r\nincoming\r\nheader «Any Recipient»\r\nverb contains\r\nvalue patchmanagement\r\nconjunction or\r\nheader Subject:\r\nverb contains\r\nvalue [patch]\r\nrule Not from boss\r\nlabel 3\r\nmanual\r\nheader To:\r\nverb contains\r\nvalue pat\r\nconjunction unless\r\nheader From:\r\nverb is\r\nvalue boss@x.com\r\n";
 
     #[test]
     fn classic_filters_are_read_whole() {
         let rules = import_classic(CLASSIC, "pat@example.org").unwrap();
+        // the same Filters.pce again adds nothing, whatever the rules are named or switched;
+        // a rule that differs is added
+        let mut all = rules.clone();
+        assert_eq!(add_new_rules(&mut all, rules.clone()), rules.len());
+        let mut renamed = rules.clone();
+        renamed.iter_mut().for_each(|r| {
+            r.name = "Another name".into();
+            r.enabled = !r.enabled;
+        });
+        assert_eq!(add_new_rules(&mut all, renamed), rules.len());
+        let mut changed = rules.clone();
+        changed[0].tests[0].value = "other.com".into();
+        assert_eq!(add_new_rules(&mut all, changed), rules.len() - 1);
+        assert_eq!(all.len(), rules.len() + 1);
         assert_eq!(rules.len(), 3);
         let r = &rules[0];
         assert_eq!(r.name, "From:authorize.net");
@@ -1036,6 +1231,66 @@ mod tests {
         let r = library.run_incoming_rules().unwrap();
         assert_eq!((r.checked, r.moved), (1, 0), "{r:?}");
         assert_eq!(library.count(&[inbox]).unwrap(), 2);
+    }
+
+    #[test]
+    fn a_high_priority_sender_always_stays_in_the_inbox() {
+        use crate::library::Access;
+        use crate::progress::Silent;
+        let dir = tempfile::tempdir().unwrap();
+        let mut library = crate::Library::open(&dir.path().join("lib"), Access::Write, &Silent).unwrap();
+        let src = dir.path().join("src");
+        std::fs::create_dir_all(&src).unwrap();
+        let mail = |name: &str, from: &str| {
+            let path = src.join(name);
+            std::fs::write(&path, format!("From: {from}
+To: pat@example.com
+Subject: Sale {name}
+Message-ID: <{name}@x>
+List-Unsubscribe: <https://shop.example/u>
+
+body
+")).unwrap();
+            path
+        };
+        let inbox_mail = crate::ImportOptions { destination: Some("Inbox".into()), ..Default::default() };
+        crate::import(&mut library, &[mail("first.eml", "news@shop.example")], &inbox_mail, &Silent).unwrap();
+        let inbox = library.find_folder("Inbox").unwrap().unwrap();
+        library.conn.execute("UPDATE accounts SET address = 'pat@example.com' WHERE id = (SELECT account FROM folders WHERE id = ?1)", [inbox]).unwrap();
+        library.set_spam_filter_mailboxes(&["pat@example.com".into()]).unwrap();
+        // the spam filter on everything, and a rule that files every sale away
+        let sort = Rule { name: "Spam filter".into(), enabled: true, incoming: true, manual: true, all: true, actions: vec![Action::Sort], ..Default::default() };
+        let file = Rule {
+            name: "Sales".into(),
+            enabled: true,
+            incoming: true,
+            manual: true,
+            tests: vec![Test { field: "Subject:".into(), verb: Verb::Contains, value: "Sale".into(), unless: false }],
+            actions: vec![Action::Transfer { account: None, folder: "Sales".into() }],
+            ..Default::default()
+        };
+        library.set_rules(&[file, sort]).unwrap();
+        library.set_setting(INCOMING_ON_KEY, "on").unwrap();
+        library.run_incoming_rules().unwrap();
+        library.set_high_priority("@shop.example", true, "").unwrap();
+        crate::import(&mut library, &[mail("vip.eml", "news@shop.example"), mail("other.eml", "deals@else.example")], &inbox_mail, &Silent).unwrap();
+        let r = library.run_incoming_rules().unwrap();
+        assert_eq!((r.checked, r.kept, r.moved), (2, 1, 1), "{r:?}");
+        assert_eq!(library.count(&[inbox]).unwrap(), 2, "the first one and the high priority one");
+        // the spam filter on its own says it stays
+        let vip = library.list_ids(&[inbox], &[]).unwrap()[0].0;
+        assert!(library.high_priority_sender_of(vip, "pat@example.com").unwrap().is_some());
+        // put in Junk by the server: back to the Inbox
+        let junk = crate::ImportOptions { destination: Some("Junk Email".into()), ..Default::default() };
+        crate::import(&mut library, &[mail("junked.eml", "ann@shop.example")], &junk, &Silent).unwrap();
+        library.run_incoming_rules().unwrap();
+        assert_eq!(library.count(&[inbox]).unwrap(), 3, "back from Junk Email");
+        // off again: filed like anyone's
+        library.set_high_priority("@shop.example", false, "").unwrap();
+        assert!(library.high_priority_senders().unwrap().is_empty());
+        crate::import(&mut library, &[mail("after.eml", "news@shop.example")], &inbox_mail, &Silent).unwrap();
+        let r = library.run_incoming_rules().unwrap();
+        assert_eq!((r.checked, r.kept), (1, 0), "no longer kept: {r:?}");
     }
 
     #[test]

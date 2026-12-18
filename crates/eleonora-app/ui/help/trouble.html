@@ -54,6 +54,25 @@
 <p>Programs and scripts can read the same thing: <code>v1.accounts.health</code> in the <a href="#api">local API</a>.</p>
 </section>
 
+<section id="trouble-search-index" data-title="Search can't save new messages" data-index="search index; index can't save; Failed to open file for write; Access is denied; os error 5; .idx file; new mail not found by search; antivirus; Windows Search indexing; index folder; reindex">
+<h1>Search can't save new messages</h1>
+<p>Eleonora keeps a search index of your mail in the <code>index</code> folder inside your library, and adds each new message to it as the message is stored. If the computer refuses Eleonora a file there (Windows says “Access is denied”), the index can't save for a while. This is usually brief: an antivirus program, Windows Search, or a backup or sync program holding the folder as a new file appears. It can also last, when the folder's permissions changed or it was made read-only.</p>
+<p>Your mail never waits for the index. While it can't save:</p>
+<ul>
+<li>New mail still downloads, sorts, and shows in its mailboxes; only finding it with search waits.</li>
+<li>The status bar says “Search can't save new messages to its index”, with since when and what Windows said, once; and again once it saves.</li>
+<li>Eleonora opens the index again by itself and makes every message since the last save searchable: at once, then after 1, 2, 4 minutes, and so on, up to every 30 minutes. Nothing is lost.</li>
+</ul>
+<p>If it goes on for more than an hour:</p>
+<ol>
+<li>Quit Eleonora (<span class="ui">File ▸ Exit</span>) and start it again: it opens the index afresh and catches up.</li>
+<li>Make sure your library isn't inside OneDrive, Dropbox, or another synced folder, and that its <code>index</code> folder isn't read-only (right-click it ▸ <span class="ui">Properties</span>).</li>
+<li>If you use an antivirus program other than Microsoft Defender, add your library folder to its exclusions; you can also leave it out of Windows Search (<span class="ui">Settings ▸ Privacy &amp; security ▸ Searching Windows ▸ Add an excluded folder</span>).</li>
+<li>If search still misses new mail, <span class="ui">Settings ▸ Data Files ▸ Optimize Data Files…</span> brings the index up to date, and <code>eleonora-cli reindex</code> (with Eleonora closed) builds it again from your stored mail.</li>
+</ol>
+<p>Before 2.0.19, one such refusal stopped every later check of the account it happened in (“Can't be checked … search index: Failed to open file for write”) until Eleonora was restarted, and the messages being added at that moment could go missing from search. Eleonora's nightly maintenance now finds any stored message the index doesn't hold and adds it (its log says how many), so search finds them again with nothing for you to do.</p>
+</section>
+
 <section id="trouble-signin" data-title="Sign-in and password problems" data-index="sign in failed; password rejected; app password; authentication failed; consent; administrator approval; Keychain asks; IMAP login">
 <h1>Sign-in and password problems</h1>
 <ul>

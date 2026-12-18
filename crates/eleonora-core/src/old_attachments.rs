@@ -31,6 +31,46 @@ pub struct OldRef {
     pub path: String,
     /// The file's name.
     pub name: String,
+    /// An embedded picture's four numbers from its "Embedded Content:" line, as classic wrote
+    /// them (mime.cpp `WriteEmbeddedElements`): the multipart/related part's number, the hash of
+    /// its Content-ID, the hash of its Content-Location, the hash of the part's number and its
+    /// absolute web address. A hash of nothing is 1.
+    pub hashes: Option<[u32; 4]>,
+}
+
+/// Classic Eudora's `HashMT` (QCUtils services.cpp: Karp and Rabin's hash, prime 2^31 - 19),
+/// over the string's bytes, as its "Embedded Content:" lines carry it.
+pub fn classic_hash(text: &str) -> u32 {
+    const PRIME: u32 = 2_147_483_629;
+    let mut sum: u32 = 0;
+    for &byte in text.as_bytes() {
+        let mut bit = 0x80u8;
+        while bit != 0 {
+            sum += sum;
+            if sum >= PRIME {
+                sum -= PRIME;
+            }
+            if byte & bit != 0 {
+                sum += 1;
+            }
+            if sum >= PRIME {
+                sum -= PRIME;
+            }
+            bit >>= 1;
+        }
+    }
+    sum.wrapping_add(1)
+}
+
+/// The four numbers after an embedded picture's name ("00000001,09197423,00000000,00000000").
+fn embedded_hashes(rest: &str) -> Option<[u32; 4]> {
+    let (_, ids) = rest.rsplit_once(": ")?;
+    let mut out = [0u32; 4];
+    let mut parts = ids.trim().split(',');
+    for slot in &mut out {
+        *slot = u32::from_str_radix(parts.next()?.trim(), 16).ok()?;
+    }
+    parts.next().is_none().then_some(out)
 }
 
 /// The file name in a path written by Windows or the Mac.
@@ -59,7 +99,7 @@ pub fn references(raw: &[u8]) -> Vec<OldRef> {
         if in_headers {
             if let Some(rest) = line.strip_prefix("X-Attachments:") {
                 for path in rest.split(';').map(str::trim).filter(|p| !p.is_empty() && p.len() > 2) {
-                    out.push(OldRef { kind: "sent", path: path.to_string(), name: file_name(path) });
+                    out.push(OldRef { kind: "sent", path: path.to_string(), name: file_name(path), hashes: None });
                 }
             }
             continue;
@@ -72,12 +112,12 @@ pub fn references(raw: &[u8]) -> Vec<OldRef> {
         if let Some(quoted) = rest.strip_prefix('"') {
             let path = quoted.split('"').next().unwrap_or("").to_string();
             if !path.is_empty() {
-                out.push(OldRef { kind: "attached", name: file_name(&path), path });
+                out.push(OldRef { kind: "attached", name: file_name(&path), path, hashes: None });
             }
         } else if let Some(name) = embedded_name(rest) {
-            out.push(OldRef { kind: "embedded", path: name.clone(), name });
+            out.push(OldRef { kind: "embedded", path: name.clone(), name, hashes: embedded_hashes(rest) });
         } else {
-            out.push(OldRef { kind: "attached", name: file_name(rest), path: rest.to_string() });
+            out.push(OldRef { kind: "attached", name: file_name(rest), path: rest.to_string(), hashes: None });
         }
     }
     out.retain(|r| !r.name.is_empty());
@@ -160,12 +200,16 @@ fn index_folders(folders: &[PathBuf], progress: &dyn Progress) -> HashMap<String
 
 impl Library {
     /// Records the file references of every classic message not read yet (a message is read
-    /// once: the setting "old-attachments-read" is the highest message id done).
+    /// once: the setting "old-attachments-read-2" is the highest message id done).
     fn read_old_references(&self, progress: &dyn Progress) -> Result<u64> {
-        let after: i64 = self.setting("old-attachments-read")?.and_then(|v| v.parse().ok()).unwrap_or(0);
+        let after: i64 = self.setting("old-attachments-read-2")?.and_then(|v| v.parse().ok()).unwrap_or(0);
         let mut stmt = self.conn.prepare(
             "SELECT DISTINCT m.id, m.pack, m.pack_offset, m.pack_len FROM messages m JOIN locations l ON l.message = m.id JOIN folders f ON f.id = l.folder
-             JOIN accounts a ON a.id = f.account WHERE a.kind IN ('eudora', 'local', 'mbox') AND m.id > ?1 ORDER BY m.id",
+             JOIN accounts a ON a.id = f.account
+             WHERE m.id > ?1 AND (a.kind IN ('eudora', 'local', 'mbox')
+                   -- (classic mail imported into an account already here: a copy from a file, no server's)
+                   OR EXISTS (SELECT 1 FROM copies c WHERE c.message = m.id AND c.server_id IS NULL AND c.format = 'mime'))
+             ORDER BY m.id",
         )?;
         let rows: Vec<(i64, Location)> = stmt.query_map(params![after], |r| Ok((r.get(0)?, Library::location(r, 1)?)))?.collect::<rusqlite::Result<_>>()?;
         let total = rows.len() as u64;
@@ -195,7 +239,7 @@ impl Library {
         self.conn.execute_batch(if result.is_ok() { "COMMIT" } else { "ROLLBACK" })?;
         result?;
         if let Some((last, _)) = rows.last() {
-            self.set_setting("old-attachments-read", &last.to_string())?;
+            self.set_setting("old-attachments-read-2", &last.to_string())?;
         }
         Ok(total)
     }
@@ -205,7 +249,13 @@ impl Library {
         let hash = blake3::hash(bytes);
         if let Some(id) = self
             .conn
-            .query_row("SELECT a.id FROM attachments a JOIN attachment_files f ON f.attachment = a.id WHERE a.hash = ?1", params![&hash.as_bytes()[..]], |r| r.get::<_, i64>(0))
+            // (in the packs, or kept as a file: then the next round of the download leaves it there)
+            .query_row(
+                "SELECT a.id FROM attachments a WHERE a.hash = ?1
+                   AND (EXISTS (SELECT 1 FROM attachment_files f WHERE f.attachment = a.id) OR EXISTS (SELECT 1 FROM detached_files d WHERE d.hash = a.hash))",
+                params![&hash.as_bytes()[..]],
+                |r| r.get::<_, i64>(0),
+            )
             .optional()?
         {
             return Ok(id);
@@ -363,25 +413,305 @@ impl Library {
 
     /// A found classic file's bytes (part "eudora:N"): (its type, the bytes).
     pub fn old_attachment_bytes(&self, message: i64, part: &str) -> Result<Option<(String, String, Vec<u8>)>> {
-        let found: Option<(String, String, Location)> = self
+        let found: Option<(String, String, i64, Option<i64>, Option<i64>, Option<i64>)> = self
             .conn
             .query_row(
-                "SELECT o.name, a.mime, f.pack, f.pack_offset, f.pack_len FROM old_attachments o JOIN attachments a ON a.id = o.attachment
-                 JOIN attachment_files f ON f.attachment = a.id WHERE o.message = ?1 AND o.part = ?2",
+                "SELECT o.name, a.mime, a.id, f.pack, f.pack_offset, f.pack_len FROM old_attachments o JOIN attachments a ON a.id = o.attachment
+                 LEFT JOIN attachment_files f ON f.attachment = a.id WHERE o.message = ?1 AND o.part = ?2",
                 params![message, part],
-                |r| Ok((r.get(0)?, r.get(1)?, Library::location(r, 2)?)),
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?)),
             )
             .optional()?;
-        match found {
-            Some((name, mime, location)) => Ok(Some((name, mime, self.packs.read(location)?.raw))),
-            None => Ok(None),
+        let Some((name, mime, attachment, pack, offset, len)) = found else { return Ok(None) };
+        match (pack, offset, len) {
+            (Some(pack), Some(offset), Some(len)) => Ok(Some((name, mime, self.packs.read(Location { pack: pack as u32, offset: offset as u64, len: len as u32 })?.raw))),
+            // kept as a file (Settings ▸ Data Files ▸ Keep attachments as files)
+            _ => Ok(self.classic_file_bytes(attachment)?.map(|bytes| (name, mime, bytes))),
         }
     }
+
+    /// Classic Eudora's files in their places in a message's HTML: the parser leaves a
+    /// `classic-attachment` placeholder where each "Attachment Converted:" line was between the
+    /// parts of the page (Apple Mail sends pictures and files between HTML parts). A picture
+    /// found is shown there; another file as a labeled box with its name and size that opens it,
+    /// one not found as a box with the path classic wrote (as classic Eudora, the message names
+    /// each file only there: the attachment list leaves them out). Returns the HTML and the
+    /// parts shown in it.
+    pub fn classic_attachments_in(&self, message: i64, html: String) -> Result<(String, Vec<String>)> {
+        use base64::Engine as _;
+        const OPEN: &str = "<div class=\"classic-attachment\" data-classic-name=\"";
+        let mut files: Vec<(String, String, String, Option<u64>)> =
+            self.old_attachments_of(message)?.into_iter().filter(|(_, _, kind, _, _)| kind == "attached").map(|(part, name, _, path, size)| (part, name, path, size)).collect();
+        files.sort_by_key(|(p, ..)| p.trim_start_matches("eudora:").parse::<u32>().unwrap_or(u32::MAX));
+        let mut used = vec![false; files.len()];
+        let unescape = |s: &str| s.replace("&quot;", "\"").replace("&lt;", "<").replace("&gt;", ">").replace("&amp;", "&");
+        let esc = |s: &str| s.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;");
+        let size_text = |n: u64| if n >= 1 << 20 { format!("{:.1} MB", n as f64 / 1048576.0) } else { format!("{} KB", n.div_ceil(1024).max(1)) };
+        const BOX: &str = "display:inline-block;border:1px solid #c8c8c8;border-radius:6px;padding:4px 10px;margin:6px 0;font:13px system-ui,sans-serif;color:#333;background:#f6f6f6";
+        let mut out = String::with_capacity(html.len());
+        let mut shown = Vec::new();
+        let mut rest = html.as_str();
+        while let Some(at) = rest.find(OPEN) {
+            out.push_str(&rest[..at]);
+            let after = &rest[at + OPEN.len()..];
+            let Some(q) = after.find('"') else {
+                out.push_str(&rest[at..]);
+                rest = "";
+                break;
+            };
+            let Some(end) = after.find("</div>") else {
+                out.push_str(&rest[at..]);
+                rest = "";
+                break;
+            };
+            let name = unescape(&after[..q]);
+            rest = &after[end + "</div>".len()..];
+            // the next file of that name not placed yet (names can repeat: image.png twice)
+            let pick = files.iter().enumerate().position(|(i, f)| !used[i] && f.1.eq_ignore_ascii_case(&name));
+            let Some(i) = pick else {
+                out.push_str(&format!("<div class=\"classic-attachment\" style=\"{BOX}\">📎 {}</div>", esc(&name)));
+                continue;
+            };
+            used[i] = true;
+            let (part, name, path, size) = &files[i];
+            let found = size.is_some().then(|| self.old_attachment_bytes(message, part).ok().flatten()).flatten();
+            match found {
+                Some((_, mime, bytes)) if mime.to_ascii_lowercase().starts_with("image/") && crate::parse::could_be_picture(&bytes) => {
+                    let url = format!("data:{mime};base64,{}", base64::engine::general_purpose::STANDARD.encode(&bytes));
+                    out.push_str(&format!("<div class=\"classic-attachment\"><img src=\"{url}\" alt=\"{}\" style=\"max-width:100%;height:auto\"></div>", esc(name).replace('"', "&quot;")));
+                    shown.push(part.clone());
+                }
+                // a file: a link that opens it, in its place as classic showed it, so the message
+                // lists it only there (the window opens `#eleonora-attachment:<part>` links)
+                Some((_, _, bytes)) => {
+                    out.push_str(&format!(
+                        "<a class=\"classic-attachment\" href=\"#eleonora-attachment:{}\" title=\"Open {}\" style=\"{BOX};text-decoration:none;cursor:pointer\">📎 {} · {}</a>",
+                        esc(part).replace('"', "&quot;"),
+                        esc(name).replace('"', "&quot;"),
+                        esc(name),
+                        size_text(bytes.len() as u64)
+                    ));
+                    shown.push(part.clone());
+                }
+                None => {
+                    out.push_str(&format!("<div class=\"classic-attachment\" style=\"{BOX}\">📎 {} (not found: {})</div>", esc(name), esc(path)));
+                    shown.push(part.clone());
+                }
+            }
+        }
+        out.push_str(rest);
+        Ok((out, shown))
+    }
+
+    /// The full paths, as classic Eudora wrote them, of the attached files Eleonora hasn't found
+    /// (files received, and files the user attached when sending), each once, in the order of the
+    /// messages: a list to copy from the computer classic Eudora ran on, into a folder that
+    /// Find Old Attachments then looks in. Embedded pictures are left out (classic named them
+    /// only by name, in its own Embedded folder). The library's references are read first.
+    pub fn missing_old_attachments(&self) -> Result<Vec<String>> {
+        let mut stmt = self.conn.prepare("SELECT path FROM old_attachments WHERE attachment IS NULL AND kind IN ('attached', 'sent') ORDER BY message, part")?;
+        let mut seen = std::collections::HashSet::new();
+        let mut out = Vec::new();
+        for path in stmt.query_map([], |r| r.get::<_, String>(0))? {
+            let path = path?;
+            let path = path.trim().to_string();
+            if !path.is_empty() && seen.insert(path.to_lowercase()) {
+                out.push(path);
+            }
+        }
+        Ok(out)
+    }
+
+    /// Writes `missing_old_attachments` to a text file, one path a line (UTF-8 with a byte-order
+    /// mark and Windows line ends, as Windows PowerShell's Get-Content reads it). Returns how
+    /// many paths it holds.
+    pub fn write_missing_old_attachments(&self, file: &std::path::Path) -> Result<u64> {
+        let paths = self.missing_old_attachments()?;
+        let mut text = String::from("\u{feff}");
+        for p in &paths {
+            text.push_str(p);
+            text.push_str("\r\n");
+        }
+        std::fs::write(file, text).map_err(|source| Error::Io { context: format!("writing {}", file.display()), source })?;
+        Ok(paths.len() as u64)
+    }
+
+    /// Classic Eudora's pictures in a message's HTML: classic kept each picture of a
+    /// multipart/related message as a file in its Embedded folder, named by an "Embedded
+    /// Content:" line that carries the hash of the part's Content-ID and of its web address
+    /// (`classic_hash`). Each `cid:` with no part of its own in the message gets the file whose
+    /// Content-ID hash is its own, and an `http(s)` picture address the file whose address hash
+    /// is its own (classic showed those from the file too), as `data:` URLs. A `cid:` no file
+    /// answers stays as it is: classic didn't keep that picture (Word's file lists, a forwarded
+    /// copy's pictures). Lines without the numbers (none seen) fall back to the order the
+    /// pictures first appear. Returns the HTML and the parts it showed.
+    pub fn classic_pictures_in(&self, message: i64, html: String) -> Result<(String, Vec<String>)> {
+        use base64::Engine as _;
+        let mut embedded: Vec<String> = self
+            .old_attachments_of(message)?
+            .into_iter()
+            .filter(|(_, _, kind, _, size)| kind == "embedded" && size.is_some())
+            .map(|(part, ..)| part)
+            .collect();
+        if embedded.is_empty() {
+            return Ok((html, Vec::new()));
+        }
+        // (eudora:10 after eudora:9)
+        let number = |p: &String| p.trim_start_matches("eudora:").parse::<usize>().unwrap_or(usize::MAX);
+        embedded.sort_by_key(number);
+        // each part's numbers, from the message's own lines (part eudora:N = the N-th reference)
+        let refs = references(&self.raw_message(message)?);
+        let hashes_of = |p: &String| number(p).checked_sub(1).and_then(|i| refs.get(i)).filter(|r| r.kind == "embedded").and_then(|r| r.hashes);
+        let picture = |part: &String| -> Option<String> {
+            let (_, mime, bytes) = self.old_attachment_bytes(message, part).ok().flatten()?;
+            (mime.to_ascii_lowercase().starts_with("image/") && crate::parse::could_be_picture(&bytes))
+                .then(|| format!("data:{mime};base64,{}", base64::engine::general_purpose::STANDARD.encode(&bytes)))
+        };
+        let cids = cid_references(&html);
+        let mut out = html.clone();
+        let mut shown = Vec::new();
+        if embedded.iter().all(|p| hashes_of(p).is_some()) {
+            for cid in &cids {
+                let want = classic_hash(cid);
+                let Some(part) = embedded.iter().find(|p| hashes_of(p).is_some_and(|h| h[1] == want)) else { continue };
+                if let Some(url) = picture(part) {
+                    out = out.replace(&format!("cid:{cid}"), &url);
+                    if !shown.contains(part) {
+                        shown.push(part.clone());
+                    }
+                }
+            }
+            for address in web_picture_addresses(&html) {
+                let Some(part) = embedded.iter().find(|p| hashes_of(p).is_some_and(|h| h[3] != 0 && h[3] == classic_hash(&format!("{}{address}", h[0])))) else { continue };
+                if let Some(url) = picture(part) {
+                    out = replace_picture_address(&out, &address, &url);
+                    if !shown.contains(part) {
+                        shown.push(part.clone());
+                    }
+                }
+            }
+        } else {
+            for (cid, part) in cids.iter().zip(&embedded) {
+                if let Some(url) = picture(part) {
+                    out = out.replace(&format!("cid:{cid}"), &url);
+                    shown.push(part.clone());
+                }
+            }
+        }
+        Ok((out, shown))
+    }
+}
+
+/// The `http(s)` addresses a page's pictures load from (`src=`), each once.
+fn web_picture_addresses(html: &str) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    let lower = html.to_ascii_lowercase();
+    let mut at = 0;
+    while let Some(found) = lower[at..].find("src") {
+        let mut i = at + found + 3;
+        at = i;
+        let bytes = html.as_bytes();
+        while i < bytes.len() && bytes[i].is_ascii_whitespace() {
+            i += 1;
+        }
+        if bytes.get(i) != Some(&b'=') {
+            continue;
+        }
+        i += 1;
+        while i < bytes.len() && bytes[i].is_ascii_whitespace() {
+            i += 1;
+        }
+        let quote = match bytes.get(i) {
+            Some(&q) if q == b'"' || q == b'\'' => {
+                i += 1;
+                Some(q as char)
+            }
+            _ => None,
+        };
+        let end = html[i..].find(|c: char| Some(c) == quote || (quote.is_none() && (c.is_whitespace() || c == '>'))).map(|e| i + e).unwrap_or(html.len());
+        let address = &html[i..end];
+        if (lower[i..end].starts_with("http://") || lower[i..end].starts_with("https://")) && !out.iter().any(|a| a == address) {
+            out.push(address.to_string());
+        }
+        at = end.max(at);
+    }
+    out
+}
+
+/// `address` replaced by `url` wherever it's a picture's `src`, never in a link.
+fn replace_picture_address(html: &str, address: &str, url: &str) -> String {
+    let mut out = String::with_capacity(html.len());
+    let mut rest = html;
+    while let Some(found) = rest.find(address) {
+        let before = rest[..found].trim_end_matches(['"', '\'']).trim_end();
+        let is_src = before.strip_suffix('=').map(|b| b.trim_end().to_ascii_lowercase().ends_with("src")).unwrap_or(false);
+        out.push_str(&rest[..found]);
+        out.push_str(if is_src { url } else { address });
+        rest = &rest[found + address.len()..];
+    }
+    out.push_str(rest);
+    out
+}
+
+/// The `cid:` addresses an HTML page names, each once, in the order they first appear.
+fn cid_references(html: &str) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    let lower = html.to_ascii_lowercase();
+    let mut at = 0;
+    while let Some(found) = lower[at..].find("cid:") {
+        let start = at + found + 4;
+        let end = html[start..].find(|c: char| c == '"' || c == '\'' || c == ')' || c == '>' || c.is_whitespace()).map(|e| start + e).unwrap_or(html.len());
+        let cid = &html[start..end];
+        if !cid.is_empty() && !out.iter().any(|c| c == cid) {
+            out.push(cid.to_string());
+        }
+        at = end.max(start);
+    }
+    out
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn classic_pictures_are_named_in_order() {
+        let html = r#"<img src="cid:5.1@pop.0" alt="a.jpg"> and <img src='cid:5.1@pop.1'> again <img src="cid:5.1@pop.0">"#;
+        assert_eq!(cid_references(html), vec!["5.1@pop.0", "5.1@pop.1"]);
+    }
+
+    /// Classic's hash, checked against "Embedded Content:" lines classic wrote (the strings retyped):
+    /// a Content-ID, and a picture's part number with its web address.
+    #[test]
+    fn classic_hashes_match_what_classic_wrote() {
+        assert_eq!(classic_hash(""), 1);
+        assert_eq!(classic_hash("000501c565b1$3278c700$6401a8c0@pc-example"), 0x467558f2);
+        assert_eq!(classic_hash("000601c565b1$327b3800$6401a8c0@pc-example"), 0x3bf3ebb7);
+        assert_eq!(classic_hash("1http://www.example.com/cards/logo15.jpg"), 0x6a9f3a2f);
+        // an Outlook reply whose pictures classic listed in another order than the page uses them
+        for (cid, want) in [
+            ("image006.png@01DD6D5C.20FB45A0", 0x6e273ac6),
+            ("image007.png@01DD6D5C.20FB45A0", 0x7687ee3c),
+            ("image004.png@01DD6D5D.425FBEA0", 0x37c4f285),
+            ("image001.png@01DD6D5A.7AFF5160", 0x05ba6736),
+            ("image002.png@01DD6D5A.7AFF5160", 0x0e1b1aac),
+            ("image003.png@01DD6D5A.7AFF5160", 0x167bce22),
+        ] {
+            assert_eq!(classic_hash(cid), want, "{cid}");
+        }
+        let refs = references(b"From: a@b\r\n\r\nHi\r\nEmbedded Content: 550-32.gif: 00000001,2638eb6f,00000000,00000000\r\n");
+        assert_eq!(refs[0].hashes, Some([1, 0x2638eb6f, 0, 0]));
+    }
+
+    #[test]
+    fn web_picture_addresses_are_replaced_only_in_pictures() {
+        let html = r#"<a href="http://x.com/a.jpg"><IMG height=1
+      src="http://x.com/a.jpg" width=2></a><img src=http://x.com/b.gif>"#;
+        assert_eq!(web_picture_addresses(html), vec!["http://x.com/a.jpg", "http://x.com/b.gif"]);
+        let out = replace_picture_address(html, "http://x.com/a.jpg", "data:image/jpeg;base64,AA");
+        assert!(out.starts_with(r#"<a href="http://x.com/a.jpg"><IMG height=1"#), "{out}");
+        assert!(out.contains(r#"src="data:image/jpeg;base64,AA""#), "{out}");
+    }
 
     #[test]
     fn every_kind_of_classic_reference_is_read() {
@@ -395,6 +725,101 @@ mod tests {
         assert_eq!(refs[2].path, "C:\\TEMP\\Budget 2001.xls");
         // an empty X-Attachments, or a bare drive letter, is nothing
         assert!(references(b"X-Attachments: A:\r\nX-Attachments: \r\n\r\nbody").is_empty());
+    }
+
+    /// Apple Mail's reply with pictures and a file between its HTML parts, as classic Eudora
+    /// stored it: every picture shown in its place.
+    #[test]
+    fn every_picture_between_html_parts_is_shown() {
+        use crate::library::Access;
+        use crate::progress::Silent;
+        let dir = tempfile::tempdir().unwrap();
+        let old = dir.path().join("mail");
+        std::fs::create_dir_all(old.join("attach")).unwrap();
+        // a real (tiny) PNG each, different bytes
+        let png = |n: u8| -> Vec<u8> {
+            let mut v = b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR\0\0\0\x01\0\0\0\x01\x08\x06\0\0\0\x1f\x15\xc4\x89".to_vec();
+            v.extend_from_slice(&[0, 0, 0, 0, b'I', b'E', b'N', b'D', 0xae, 0x42, 0x60, 0x82, n]);
+            v
+        };
+        for (name, n) in [("PastedGraphic-1169.png", 1), ("PastedGraphic-1170.png", 2), ("PastedGraphic-265.png", 3)] {
+            std::fs::write(old.join("attach").join(name), png(n)).unwrap();
+        }
+        std::fs::write(old.join("attach").join("A+B=C_Package3.zip"), b"PK\x03\x04zip").unwrap();
+        let page = |inner: &str| format!("<x-html>\r\n<html aria-label=\"message body\"><head><meta http-equiv=\"content-type\" content=\"text/html; charset=us-ascii\"></head><body style=\"overflow-wrap: break-word;\">{inner}</body></html>\r\n</x-html>\r\n");
+        let conv = |name: &str| format!("Attachment Converted: \"c:\\users\\x\\mail\\attach\\{name}\"\r\n");
+        let body = [
+            "and I still get that message after:\r\n\r\nHere's a package:\r\n\r\n".to_string(),
+            page("and I still get that message after:<div></div>"),
+            conv("PastedGraphic-1169.png"),
+            page("<div>and still after changing all to BulSt</div><div>Here's a package:</div>"),
+            conv("A+B=C_Package3.zip"),
+            page("<div><blockquote type=\"cite\"><div>On Aug 14, 2026, at 17:17, someone wrote:</div></blockquote></div>"),
+            conv("PastedGraphic-1170.png"),
+            page("<div><blockquote type=\"cite\"><div><br></div></blockquote></div>"),
+            conv("PastedGraphic-265.png"),
+            page("<div>The things you do for others remain as your legacy.</div>"),
+        ]
+        .concat();
+        let src = dir.path().join("src");
+        std::fs::create_dir_all(&src).unwrap();
+        let file = src.join("1.eml");
+        std::fs::write(&file, format!("From: a@b.com\r\nSubject: Re: A+B=AB\r\nMessage-ID: <1@b>\r\nMIME-Version: 1.0\r\nContent-Type: text/html; charset=\"us-ascii\"\r\n\r\n{body}")).unwrap();
+        let mut library = Library::open(&dir.path().join("lib"), Access::Write, &Silent).unwrap();
+        crate::import(&mut library, &[file], &crate::ImportOptions::default(), &Silent).unwrap();
+        library.conn.execute("UPDATE accounts SET kind = 'eudora', source = ?1", [format!("{} (personalities: x@y)", old.display())]).unwrap();
+        let r = library.find_old_attachments(&[], &Silent).unwrap();
+        assert_eq!((r.references, r.found_on_disk, r.missing), (4, 4, 0), "{r:?}");
+        let id: i64 = library.conn.query_row("SELECT id FROM messages", [], |r| r.get(0)).unwrap();
+        let view = library.message_view(id).unwrap();
+        let html = view.html.unwrap();
+        assert_eq!(html.matches("<img src=\"data:image/png").count(), 3, "{html}");
+        assert!(html.contains("A+B=C_Package3.zip"), "{html}");
+        assert!(view.attachments.iter().all(|a| a.inline), "only in the message: {:?}", view.attachments.iter().map(|a| (&a.name, a.inline)).collect::<Vec<_>>());
+    }
+
+    /// Classic's Embedded files listed in another order than the pictures appear, one picture
+    /// loaded from a web address classic kept, and one cid classic never kept: each file goes
+    /// where its hash says, the unkept cid gets nothing.
+    #[test]
+    fn classic_pictures_go_where_their_hashes_say() {
+        use crate::library::Access;
+        use crate::progress::Silent;
+        let dir = tempfile::tempdir().unwrap();
+        let old = dir.path().join("mail");
+        std::fs::create_dir_all(old.join("Embedded")).unwrap();
+        let png = |n: u8| -> Vec<u8> {
+            let mut v = b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR\0\0\0\x01\0\0\0\x01\x08\x06\0\0\0\x1f\x15\xc4\x89".to_vec();
+            v.extend_from_slice(&[0, 0, 0, 0, b'I', b'E', b'N', b'D', 0xae, 0x42, 0x60, 0x82, n]);
+            v
+        };
+        for (name, n) in [("web.png", 1), ("second.png", 2), ("first.png", 3)] {
+            std::fs::write(old.join("Embedded").join(name), png(n)).unwrap();
+        }
+        let (a, b, web) = ("first@x", "second@x", "http://x.com/logo.png");
+        let line = |name: &str, cid: u32, url: u32| format!("Embedded Content: {name}: 00000001,{cid:08x},00000000,{url:08x}\r\n");
+        let body = format!(
+            "<x-html><html><body><img src=\"{web}\"> <img src=\"cid:{a}\"> <img src=\"cid:lost@x\"> <img src=\"cid:{b}\"></body></html></x-html>\r\n{}{}{}",
+            line("web.png", 1, classic_hash(&format!("1{web}"))),
+            line("second.png", classic_hash(b), 0),
+            line("first.png", classic_hash(a), 0),
+        );
+        let src = dir.path().join("src");
+        std::fs::create_dir_all(&src).unwrap();
+        let file = src.join("1.eml");
+        std::fs::write(&file, format!("From: a@b.com\r\nSubject: pictures\r\nMessage-ID: <1@b>\r\nMIME-Version: 1.0\r\nContent-Type: text/html\r\n\r\n{body}")).unwrap();
+        let mut library = Library::open(&dir.path().join("lib"), Access::Write, &Silent).unwrap();
+        crate::import(&mut library, &[file], &crate::ImportOptions::default(), &Silent).unwrap();
+        library.conn.execute("UPDATE accounts SET kind = 'eudora', source = ?1", [format!("{} (personalities: x@y)", old.display())]).unwrap();
+        let r = library.find_old_attachments(&[], &Silent).unwrap();
+        assert_eq!(r.missing, 0, "{r:?}");
+        let id: i64 = library.conn.query_row("SELECT id FROM messages", [], |r| r.get(0)).unwrap();
+        let html = library.message_view(id).unwrap().html.unwrap();
+        use base64::Engine as _;
+        let at = |n: u8| html.find(&base64::engine::general_purpose::STANDARD.encode(png(n))).unwrap_or(usize::MAX);
+        assert!(at(1) < at(3) && at(3) < at(2) && at(2) != usize::MAX, "{html}");
+        assert!(html.contains("cid:lost@x"), "{html}");
+        assert!(!html.contains(web), "{html}");
     }
 
     #[test]
@@ -439,6 +864,20 @@ mod tests {
         let listed = library.old_attachments_of(m2).unwrap();
         assert_eq!(listed.len(), 2);
         assert_eq!(listed[1].4, None, "Lost.doc stays listed as missing");
+        // the list of what's still missing, to copy from the old computer
+        assert_eq!(library.missing_old_attachments().unwrap(), vec!["C:\\TEMP\\Lost.doc".to_string()]);
+        let list = dir.path().join("missing.txt");
+        assert_eq!(library.write_missing_old_attachments(&list).unwrap(), 1);
+        assert_eq!(std::fs::read_to_string(&list).unwrap(), "\u{feff}C:\\TEMP\\Lost.doc\r\n");
+        // each file in its place in the page: found = its name and size, missing = its path
+        let page = "<p>a</p><div class=\"classic-attachment\" data-classic-name=\"Kept.pdf\">x</div><p>b</p><div class=\"classic-attachment\" data-classic-name=\"Lost.doc\">y</div><p>c</p>".to_string();
+        let (shown, placed) = library.classic_attachments_in(m2, page).unwrap();
+        // both named only in the message (the attachment list leaves them out), the kept one a
+        // link that opens it
+        assert_eq!(placed.len(), 2, "{placed:?}");
+        assert!(shown.contains("href=\"#eleonora-attachment:eudora:"), "{shown}");
+        let (k, l) = (shown.find("📎 Kept.pdf · 1 KB").expect(&shown), shown.find("📎 Lost.doc (not found: C:\\TEMP\\Lost.doc)").expect(&shown));
+        assert!(shown.find("<p>a</p>").unwrap() < k && k < shown.find("<p>b</p>").unwrap() && shown.find("<p>b</p>").unwrap() < l && l < shown.find("<p>c</p>").unwrap(), "{shown}");
         // two different files of one name: neither is taken; the same file twice: taken
         let other = dir.path().join("other drive");
         for (sub, bytes) in [("a", &b"one"[..]), ("b", &b"two"[..])] {
@@ -453,5 +892,44 @@ mod tests {
         // the library still checks out (the files are records the database points to)
         let v = crate::verify::verify(&library, &Silent).unwrap();
         assert_eq!(v.unreferenced, 0, "{v:?}");
+
+        // Keep attachments as files: classic's attachments go out into the folder too, each
+        // content once, and are read from there
+        let in_packs = |l: &Library| -> i64 { l.conn.query_row("SELECT COUNT(*) FROM attachment_files", [], |r| r.get(0)).unwrap() };
+        assert_eq!(in_packs(&library), 3, "Budget.xls, Kept.pdf, Lost.doc");
+        let options = crate::detach::Options { on: true, folder: "Attach".into(), ..Default::default() };
+        library.set_attachment_file_options(&options).unwrap();
+        library.attachment_files_step(100).unwrap();
+        assert_eq!(in_packs(&library), 0, "every one moved out");
+        let kept = library.root.join("Attach").join("Budget.xls");
+        assert_eq!(std::fs::read(&kept).unwrap(), b"budget bytes");
+        let (_, _, bytes) = library.old_attachment_bytes(m1, "eudora:1").unwrap().unwrap();
+        assert_eq!(bytes, b"budget bytes", "read from the file");
+        let m3: i64 = library.conn.query_row("SELECT id FROM messages WHERE subject = 'm3'", [], |r| r.get(0)).unwrap();
+        assert_eq!(library.old_attachment_bytes(m3, "eudora:1").unwrap().unwrap().2, b"budget bytes", "the same file for both");
+        let files: i64 = library.conn.query_row("SELECT COUNT(*) FROM detached_files", [], |r| r.get(0)).unwrap();
+        assert_eq!(files, 3);
+        // found again by a later import: not stored in the packs a second time
+        let r = library.find_old_attachments(&[dir.path().join("backup drive")], &Silent).unwrap();
+        assert_eq!(r.stored_bytes, 0, "{r:?}");
+        // a changed file is said, never passed off as the attachment
+        let mut writable = std::fs::metadata(&kept).unwrap().permissions();
+        #[allow(clippy::permissions_set_readonly_false)]
+        writable.set_readonly(false);
+        std::fs::set_permissions(&kept, writable).unwrap();
+        std::fs::write(&kept, b"budget BYTES").unwrap();
+        assert!(matches!(library.old_attachment_bytes(m1, "eudora:1"), Err(crate::Error::AttachmentFile { .. })));
+        std::fs::write(&kept, b"budget bytes").unwrap();
+        // Put Attachments Back: into the packs again, and not moved out by the next round
+        library.request_attachment_files("back").unwrap();
+        for _ in 0..5 {
+            library.attachment_files_step(100).unwrap();
+        }
+        assert_eq!(in_packs(&library), 3, "all back in the packs");
+        assert_eq!(library.old_attachment_bytes(m1, "eudora:1").unwrap().unwrap().2, b"budget bytes");
+        // Move Out again
+        library.request_attachment_files("out").unwrap();
+        library.attachment_files_step(100).unwrap();
+        assert_eq!(in_packs(&library), 0);
     }
 }

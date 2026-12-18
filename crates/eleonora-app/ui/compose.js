@@ -63,7 +63,7 @@ let skin = "eudora";
 function applySkin(key) {
   try { skin = key || JSON.parse(localStorage.getItem("eudora.skin") || '"eudora"'); } catch { skin = "eudora"; }
   // (Classic Eudora is the Eleonora look in Classic mode)
-  document.body.className = skin === "eudora-classic" ? "skin-eudora classic compose" : `skin-${skin} compose`;
+  document.body.className = skin === "eudora-classic" ? "skin-eudora classic compose" : skin === "pandora" ? "skin-eudora skin-pandora classic compose" : `skin-${skin} compose`;
 }
 applySkin();
 window.applySkin = applySkin; // (the main window calls it for the messages inside it)
@@ -79,6 +79,8 @@ TAURI.event.listen("draft-copy", (e) => {
 function separator() {
   return skin.startsWith("lookout") ? "; " : ", ";
 }
+// (also what address-paste.js joins a pasted list of addresses with)
+window.addressSeparator = separator;
 
 // ------------------------------------------------------------------ address completion
 
@@ -180,7 +182,8 @@ async function nameBare(field) {
   const bare = entries.filter((e) => /^[^\s<>"]+@[^\s<>"]+$/.test(e));
   if (!bare.length) return;
   let named;
-  try { named = await invoke("full_names", { addresses: bare }); } catch { return; }
+  // (never holds up Send: names that don't come within 2 seconds are left as typed)
+  try { named = await Promise.race([invoke("full_names", { addresses: bare }), new Promise((ok) => setTimeout(() => ok([]), 2000))]); } catch { return; }
   if (!named.length) return;
   const byAddress = new Map(named.map(([a, n]) => [a.toLowerCase(), n]));
   let changed = false;
@@ -322,6 +325,21 @@ if (!embedded) {
   });
 }
 
+/** An attachment's name that opens it with the system's program on a click or Enter. */
+function openable(label, name, open) {
+  label.className = "chip-open";
+  label.tabIndex = 0;
+  label.setAttribute("role", "button");
+  label.title = tx("Open {name}", { name });
+  const go = async () => {
+    say(tx("Opening {name}…", { name }));
+    try { await open(); say(tx("Opened {name}.", { name })); } catch (err) { say(String(err), true); }
+  };
+  label.addEventListener("click", go);
+  label.addEventListener("keydown", (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); go(); } });
+  return label;
+}
+
 function renderFiles() {
   const box = $("c-files");
   const chips = [];
@@ -330,7 +348,7 @@ function renderFiles() {
     chip.title = f.include ? "Forwarded with the message (click × to leave it out)" : "Left out (click + to include it again)";
     const toggle = el("button", "", f.include ? "×" : "+");
     toggle.addEventListener("click", () => { f.include = !f.include; state.dirty = true; renderFiles(); });
-    chip.append(icon("paperclip"), el("span", "", `${f.name} (${sizeText(f.size)})`), toggle);
+    chip.append(icon("paperclip"), openable(el("span", "", `${f.name} (${sizeText(f.size)})`), f.name, () => invoke("attachment_open", { id: f.message, part: f.part })), toggle);
     chips.push(chip);
   });
   state.files.forEach((f, i) => {
@@ -338,7 +356,7 @@ function renderFiles() {
     const remove = el("button", "", "×");
     remove.title = "Remove";
     remove.addEventListener("click", () => { state.files.splice(i, 1); state.dirty = true; renderFiles(); });
-    chip.append(icon("paperclip"), el("span", "", `${f.name} (${sizeText(Math.floor(f.data.length * 3 / 4))})`), remove);
+    chip.append(icon("paperclip"), openable(el("span", "", `${f.name} (${sizeText(Math.floor(f.data.length * 3 / 4))})`), f.name, () => invoke("compose_file_open", { name: f.name, data: f.data })), remove);
     chips.push(chip);
   });
   box.replaceChildren(...chips);
@@ -354,9 +372,10 @@ function draft() {
     cc: $("c-cc").value,
     bcc: $("c-bcc").value,
     subject: $("c-subject").value,
-    html: withFont($("c-body").innerHTML),
+    html: withFont(withStylesBack($("c-body").innerHTML)),
     // (the spaces a Tab put in are no-break ones on screen: plain ones in the text sent)
-    text: (state.plain ? plainText($("c-body")) : $("c-body").innerText).replace(/ /g, " "),
+    // (an HTML message's plain-text copy too: plainText reads blank lines as shown, innerText doesn't)
+    text: plainText($("c-body")).replace(/ /g, " "),
     plain: !!state.plain,
     in_reply_to: state.inReplyTo,
     references: state.references,
@@ -368,6 +387,9 @@ function draft() {
     redirect_of: state.redirectOf || null,
     // (a draft opened from the server's Drafts: its place there, until the first save records it)
     server_copy: state.serverCopy || null,
+    separately: $("c-separately").checked,
+    sign: $("c-sign").checked,
+    encrypt: $("c-encrypt").checked,
   };
 }
 
@@ -392,6 +414,7 @@ function plainText(root) {
   copy.style.cssText = `position:absolute;left:-100000px;top:0;width:${root.clientWidth}px`;
   document.body.append(copy);
   try {
+    linesAsShown(copy);
     for (const quote of [...copy.querySelectorAll("blockquote")].reverse()) {
       const lines = quote.innerText.replace(/\n+$/, "").split("\n").map((l) => (l.startsWith(">") ? `>${l}` : `> ${l}`));
       const block = document.createElement("div");
@@ -406,9 +429,31 @@ function plainText(root) {
       const words = a.textContent.trim();
       if (/^(https?|mailto):/i.test(href) && words && words !== href && words !== href.replace(/^mailto:/i, "")) a.append(` <${href.replace(/^mailto:/i, "")}>`);
     }
-    return copy.innerText;
+    return copy.innerText.replace(/\u200b/g, "");
   } finally {
     copy.remove();
+  }
+}
+
+/** Line breaks as the screen shows them, for innerText. The web view counts an empty line
+ *  (`<div><br></div>`, what a blank line pasted or typed becomes) as two line breaks, and a <br>
+ *  ending a line's block as one more, so every blank line between paragraphs came out as two in
+ *  the plain text. An empty line's <br> becomes an invisible character (taken out after), and a
+ *  <br> that only ends a block with words in it goes. */
+function linesAsShown(root) {
+  const BLOCKS = new Set("ADDRESS ARTICLE ASIDE BLOCKQUOTE DD DIV DL DT FIGURE FOOTER H1 H2 H3 H4 H5 H6 HEADER HR LI MAIN NAV OL P PRE SECTION TABLE TBODY TD TH TR UL".split(" "));
+  const isBlock = (n) => n?.nodeType === 1 && BLOCKS.has(n.tagName);
+  const blank = (n) => n?.nodeType === 3 && !n.textContent.replace(/[\s\u00a0]/g, "");
+  for (const br of [...root.querySelectorAll("br")]) {
+    if (!br.parentElement || br.parentElement.closest("pre")) continue;
+    let next = br.nextSibling;
+    while (blank(next)) next = next.nextSibling;
+    if (next && !isBlock(next)) continue; // a line break between words: kept
+    let before = br.previousSibling;
+    while (blank(before)) before = before.previousSibling;
+    // nothing before it on its line: an empty line; else it only ends the line
+    if (!before || isBlock(before) || before.nodeName === "BR") br.replaceWith("\u200b");
+    else br.remove();
   }
 }
 
@@ -484,6 +529,60 @@ function linesNotParagraphs(body) {
 }
 try { document.execCommand("defaultParagraphSeparator", false, "div"); } catch { /* (not every engine knows it) */ }
 
+// ---- the original's own styles, kept out of the text being written
+// A reply keeps the look of the message it quotes through that message's <style> elements, scoped
+// to the quote (`compose::with_own_styles`: `@scope { … }`). The web view hangs for good when a
+// selection holding <style> elements is deleted in an editable page (a newsletter's reply,
+// selected with Shift+Page Down and deleted: nothing answered again until the program was ended),
+// so they're taken out of the text when it's loaded, applied from beside it to the same part
+// (marked with STYLE_MARK, the `@scope` given that mark as its root), and put back where they
+// were only in the HTML saved and sent. A quote deleted takes its styles with it.
+const STYLE_MARK = "data-eleonora-style";
+let liftedStyles = [];   // { key ("body" = the text's top), css (as it was) }
+function liftStyles(body) {
+  let holder = $("c-own-styles");
+  if (!holder) {
+    holder = document.createElement("div");
+    holder.id = "c-own-styles";
+    holder.hidden = true;
+    document.body.append(holder);
+  }
+  holder.replaceChildren();
+  liftedStyles = [];
+  let n = 0;
+  for (const style of [...body.querySelectorAll("style")]) {
+    const root = style.parentElement;
+    const css = style.textContent;
+    style.remove();
+    if (!root) continue;
+    let key = "body";
+    if (root !== body) {
+      key = root.getAttribute(STYLE_MARK) || `s${++n}`;
+      root.setAttribute(STYLE_MARK, key);
+    }
+    liftedStyles.push({ key, css });
+    const applied = document.createElement("style");
+    applied.textContent = key === "body" ? css : css.replace(/^\s*@scope\s*\{/, `@scope ([${STYLE_MARK}="${key}"]) {`);
+    holder.append(applied);
+  }
+}
+/** The text's HTML with its styles back where they were (for saving and sending). */
+function withStylesBack(html) {
+  if (!liftedStyles.length && !html.includes(STYLE_MARK)) return html;
+  const t = document.createElement("template");
+  t.innerHTML = html;
+  const root = t.content;
+  for (const { key, css } of [...liftedStyles].reverse()) {
+    const style = document.createElement("style");
+    style.textContent = css;
+    if (key === "body") { root.prepend(style); continue; }
+    const at = root.querySelector(`[${STYLE_MARK}="${key}"]`);
+    if (at) at.prepend(style);
+  }
+  for (const e of root.querySelectorAll(`[${STYLE_MARK}]`)) e.removeAttribute(STYLE_MARK);
+  return t.innerHTML;
+}
+
 function load(d) {
   for (const o of $("c-from").options) o.selected = o.value.toLowerCase() === (d.from || "").toLowerCase();
   $("c-to").value = d.to || "";
@@ -492,10 +591,14 @@ function load(d) {
   if (d.bcc) $("c-bcc-row").hidden = false;
   $("c-subject").value = d.subject || "";
   $("c-body").innerHTML = withoutFont(d.html || "");
+  liftStyles($("c-body"));
   linesNotParagraphs($("c-body"));
   state.inReplyTo = d.in_reply_to || null;
   state.references = d.references || [];
   state.files = d.attachments || [];
+  $("c-separately").checked = !!d.separately;
+  $("c-sign").checked = !!d.sign;
+  $("c-encrypt").checked = !!d.encrypt;
   state.origin = d.origin || state.origin || null;
   state.redirectOf = d.redirect_of || null;
   if (state.redirectOf) say(`Redirecting: it goes as "${state.redirectOf} (by way of you)", and replies go to them.`);
@@ -510,13 +613,15 @@ async function start() {
   fillIcons();
   try {
     // both at once
-    const [, { seed, identities }] = await Promise.all([
+    const [, { seed, identities, newer }] = await Promise.all([
       loadSignatures(),
       invoke("compose_seed", { mode: mode === "draft" ? "new" : mode === "againNew" ? "again" : mode, id: mode === "draft" ? null : sourceId, ids: sourceIds, quoting: params.get("quoting") || null }),
     ]);
     const from = $("c-from");
     for (const i of identities) {
-      const o = el("option", "", `${i.name && i.name !== i.address ? `${i.name} <${i.address}>` : i.address} · ${i.kind}${i.can_send ? "" : " (can't send yet)"}`);
+      // (an alias says whose: it's sent through that account)
+      const kind = i.alias_of ? tx("alias of {address}", { address: i.alias_of }) : i.kind;
+      const o = el("option", "", `${i.name && i.name !== i.address ? `${i.name} <${i.address}>` : i.address} · ${kind}${i.can_send ? "" : " (can't send yet)"}`);
       o.value = i.address;
       o.dataset.name = i.name && i.name !== i.address ? i.name : "";
       o.disabled = !i.can_send;
@@ -535,11 +640,21 @@ async function start() {
       state.origin = kind && sourceId ? { message: sourceId, kind } : null;
       state.bottom = !!seed.bottom;
       // Send Again with Shift or Ctrl held: the same message for other people, no one on it yet
+      // replying to a message that isn't the conversation's latest: said above the text
+      if (mode === "reply" || mode === "replyAll") showNewer(newer || []);
       load(mode === "againNew" ? { ...seed, to: "", cc: "", bcc: "", from: pick?.address } : { ...seed, from: pick?.address });
       state.serverCopy = seed.server_copy || null;
+      // the original of a reply or forward: at most one blank line between its paragraphs
+      if (["reply", "replyAll", "forward"].includes(mode)) await tidyOriginal();
+      // (for stationery's fill-ins: the message answered or passed on)
+      if (["reply", "replyAll", "forward", "redirect"].includes(mode)) {
+        state.originalSubject = (seed.subject || "").replace(/^((re|fwd?|aw|sv|antw):\s*)+/i, "");
+        state.originalSender = (seed.to || "").split(/[,;]/)[0].replace(/<[^>]*>/, "").replace(/"/g, "").trim();
+      }
       // a redirect passes the message on as it is: no signature
       // (a draft being continued has its signature already)
       if (mode !== "redirect" && mode !== "continue") useSignature(signatureFor(pick?.address));
+      if (mode !== "redirect" && mode !== "continue") smimeDefaults();
     }
     // a mailto: link clicked in a message: its address (and subject, when it has one)
     if (params.get("to")) $("c-to").value = params.get("to");
@@ -563,7 +678,7 @@ async function start() {
       }
       $("c-body").prepend(document.createElement("br"), block);
     }
-    if (!usable.length) say("No account can send yet: sign in to Microsoft 365 (eudora-cli graph login --archive).", true);
+    if (!usable.length) say("No account can send yet: sign in to Microsoft 365 (eleonora-cli graph login --archive).", true);
     (["new", "forward", "redirect", "againNew"].includes(mode) ? $("c-to") : $("c-body")).focus();
     // classic quoting: written below the original, so the cursor waits under it
     const here = state.bottom && $("c-body").querySelector(".eudora-reply-here");
@@ -573,6 +688,89 @@ async function start() {
     } else if (!["new", "forward", "redirect", "again", "againNew", "continue"].includes(mode)) placeCaretAtStart($("c-body"));
   } catch (err) {
     say(`Couldn't start the message: ${err}`, true);
+  }
+}
+
+/** A reply to a message that isn't the latest of its conversation: a banner above the text
+ *  naming the messages sent or received after it. Red when someone else wrote since (what they
+ *  said may change the answer), orange when only your own messages followed. */
+function showNewer(newer) {
+  const box = $("c-newer");
+  box.replaceChildren();
+  if (!newer.length) {
+    box.hidden = true;
+    return;
+  }
+  const others = newer.filter((m) => !m.mine);
+  box.classList.toggle("c-newer-own", !others.length);
+  const newest = newer[newer.length - 1];
+  const head = el("div", "c-newer-head");
+  head.append(el("span", "c-newer-mark", "⚠"));
+  const words = el("strong", "", newer.length === 1
+    ? tx("This isn't the latest message in this conversation: 1 more came after it.")
+    : tx("This isn't the latest message in this conversation: {n} more came after it.", { n: newer.length }));
+  head.append(words);
+  const close = el("button", "c-newer-close", "✕");
+  close.type = "button";
+  close.title = tx("Hide this notice");
+  close.setAttribute("aria-label", tx("Hide this notice"));
+  close.addEventListener("click", () => { box.hidden = true; $("c-body").focus(); });
+  head.append(close);
+  box.append(head);
+  const list = el("ul", "c-newer-list");
+  // (the newest five; the rest counted)
+  const shown = newer.slice(-5);
+  if (newer.length > shown.length) list.append(el("li", "c-newer-more", tx("…and {n} earlier", { n: newer.length - shown.length })));
+  for (const m of shown) {
+    const who = m.mine ? tx("You") : (m.from || "").replace(/<[^>]*>/, "").replace(/"/g, "").trim() || m.from;
+    const li = el("li", "");
+    const link = el("button", "c-newer-item", `${whenText(m.date * 1000)} · ${who}${m.mine ? ` (${tx("sent")})` : ""}: ${m.subject || tx("(no subject)")}`);
+    link.type = "button";
+    link.title = tx("Open this message in a window of its own");
+    link.addEventListener("click", () => invoke("open_reader", { id: m.id, title: m.subject || "Message" }).catch((err) => say(String(err), true)));
+    li.append(link);
+    list.append(li);
+  }
+  box.append(list);
+  const buttons = el("div", "c-newer-buttons");
+  const show = el("button", "", tx("Show the Newest"));
+  show.type = "button";
+  show.addEventListener("click", () => invoke("open_reader", { id: newest.id, title: newest.subject || "Message" }).catch((err) => say(String(err), true)));
+  const instead = el("button", "", tx("Reply to the Newest Instead"));
+  instead.type = "button";
+  instead.title = tx("Start a reply to the newest message of the conversation and close this one");
+  instead.addEventListener("click", async () => {
+    try {
+      if (embedded && window.parent.openComposer) window.parent.openComposer(mode, newest.id, null, null);
+      else await invoke("open_compose", { mode, id: newest.id });
+      await close();
+    } catch (err) {
+      say(String(err), true);
+    }
+  });
+  buttons.append(show, instead);
+  box.append(buttons);
+  box.hidden = false;
+  // (said to a screen reader as well: role="alert")
+}
+
+/** The quoted original of a reply (its quote blocks) or a forward (what follows its header):
+ *  runs of blank lines made one, when that's on. The lines Eleonora adds for typing stay. */
+async function tidyOriginal() {
+  // (the setting may still be on its way: read it here first)
+  try { helper.on = { ...helper.on, ...(JSON.parse((await invoke("setting", { key: "writing-help" })) || "{}") || {}) }; } catch { /* (as it was) */ }
+  if (helper.on.blank_lines === false) return;
+  const body = $("c-body");
+  const quotes = [...body.querySelectorAll(":scope > blockquote, :scope > div > blockquote")];
+  for (const q of quotes) tidyTree(q);
+  if (mode === "forward" && !quotes.length) {
+    const head = [...body.children].find((c) => c.textContent.includes("---------- Forwarded message ----------"));
+    if (!head) return;
+    const box = document.createElement("div");
+    for (let n = head.nextSibling; n; n = n.nextSibling) box.append(n.cloneNode(true));
+    if (!tidyTree(box)) return;
+    while (head.nextSibling) head.nextSibling.remove();
+    head.after(...box.childNodes);
   }
 }
 
@@ -593,6 +791,7 @@ async function send() {
   if (!d.to.trim() && !d.cc.trim() && !d.bcc.trim()) { say("Who is it to? (To, Cc or Bcc)", true); $("c-to").focus(); return; }
   if (!d.subject.trim() && !(await askYesNo("No subject", "Send it without a subject?", "Send without a subject", "Add a subject"))) { $("c-subject").focus(); return; }
   if (!(await bossWatch(d))) return;
+  if (!(await checksBeforeSend(d))) return;
   state.sending = true;
   $("c-send").disabled = true;
   say(`Sending from ${d.from}…`);
@@ -611,6 +810,28 @@ async function send() {
     // (said in a window of its own too, never only in the status line)
     tell("The message wasn't sent", `${err}\n\nCorrect it, then Send again.`);
   }
+}
+
+/** Pandora's checks before a message goes (Settings ▸ Before sending): a missing attachment,
+ *  or a spam look. Each is said with why; Send Anyway goes on, the other button goes back.
+ *  Returns whether to send. (A check that can't run never stops a send.) */
+async function checksBeforeSend(d) {
+  let warnings = [];
+  try { warnings = await invoke("send_check", { draft: d }); } catch { return true; }
+  for (const w of warnings) {
+    const attach = w.kind === "attachment";
+    const answer = await ask({
+      title: tx(w.title),
+      text: w.reasons.join("\n\n"),
+      detail: attach ? null : tx("Spam filters read mail this way too, so it may land in the people's Junk folders. (Settings ▸ Before sending turns this check off.)"),
+      buttons: attach
+        ? [{ label: tx("Attach a File…"), value: "attach", primary: true }, { label: tx("Send Anyway"), value: "send" }, { label: tx("Go Back"), value: null }]
+        : [{ label: tx("Go Back"), value: null, primary: true }, { label: tx("Send Anyway"), value: "send" }],
+    });
+    if (answer === "attach") { attach_(); return false; }
+    if (answer !== "send") { $("c-body").focus(); return false; }
+  }
+  return true;
 }
 
 /** Send Later: the message waits in the Out mailbox until then (Eleonora or its download sends it). */
@@ -633,6 +854,7 @@ async function queueLater() {
   if (isNaN(when)) { say("Choose when it goes.", true); return; }
   if (when.getTime() < Date.now() - 60_000) { say("That time has passed: choose a later one, or Send.", true); return; }
   if (!d.subject.trim() && !(await askYesNo("No subject", "Queue it without a subject?", "Queue without a subject", "Add a subject"))) { $("c-subject").focus(); return; }
+  if (!(await checksBeforeSend(d))) return;
   state.sending = true;
   try {
     await invoke("queue_message", { draft: d, sendAt: Math.floor(when.getTime() / 1000), draftId: state.draftId ?? null, ai: aiInfo() });
@@ -813,6 +1035,69 @@ document.addEventListener("drop", async (e) => {
   }
 });
 
+// ---- At most one blank line between paragraphs in what's pasted and in the original of a reply
+// or forward (Settings ▸ Writing ▸ Word completion and emoji, on at first: `writing-help`
+// blank_lines). Only what comes in from elsewhere is tidied: blank lines typed here stay.
+
+/** Text with runs of blank lines made one blank line (Windows' CR LF read as LF). */
+function tidyText(t) {
+  return t.replace(/\r\n?/g, "\n").replace(/\n[ \t\u00a0]*(?:\n[ \t\u00a0]*){2,}/g, "\n\n");
+}
+
+/** A block that shows as an empty line (a paragraph or div with nothing but spaces or a <br>). */
+function blankBlock(n) {
+  if (n.nodeType !== 1 || !/^(P|DIV)$/.test(n.tagName)) return false;
+  if (n.querySelector("img, table, hr, video, svg, input, iframe, object")) return false;
+  return !n.textContent.replace(/[\s\u00a0\u200b]/g, "") && n.querySelectorAll("br").length <= 1;
+}
+
+/** Inside `root`, every run of empty lines becomes one: blank paragraphs / divs after another,
+ *  <br> after two in a row, and blank lines in preformatted text. Returns whether it changed. */
+function tidyTree(root) {
+  let changed = false;
+  const walk = (el) => {
+    let blanks = 0; // blank blocks in a row
+    let brs = 0; // <br>s in a row (spaces between don't count)
+    for (const n of [...el.childNodes]) {
+      if (n.nodeType === 3 && !n.textContent.replace(/[\s\u00a0]/g, "")) {
+        if (n.parentElement?.closest("pre")) {
+          const t = tidyText(n.textContent);
+          if (t !== n.textContent) { n.textContent = t; changed = true; }
+        }
+        continue;
+      }
+      if (n.nodeType === 8) continue;
+      if (n.nodeType === 1 && n.tagName === "BR") {
+        brs += 1;
+        if (brs > 2) { n.remove(); changed = true; }
+        continue;
+      }
+      brs = 0;
+      if (blankBlock(n)) {
+        blanks += 1;
+        if (blanks > 1) { n.remove(); changed = true; }
+        continue;
+      }
+      blanks = 0;
+      if (n.nodeType === 3) {
+        if (n.parentElement?.closest("pre, [style*='pre']")) {
+          const t = tidyText(n.textContent);
+          if (t !== n.textContent) { n.textContent = t; changed = true; }
+        }
+      } else if (n.nodeType === 1 && n.childNodes.length) walk(n);
+    }
+  };
+  walk(root);
+  return changed;
+}
+
+/** Pasted HTML with its blank lines tidied, or null when there was nothing to tidy. */
+function tidyHtml(html) {
+  const t = document.createElement("template");
+  t.innerHTML = html;
+  return tidyTree(t.content) ? t.innerHTML : null;
+}
+
 // paste: a picture pasted into the text goes into it; copied files, and pictures pasted anywhere
 // else (the To line…), attach
 document.addEventListener("paste", async (e) => {
@@ -823,9 +1108,28 @@ document.addEventListener("paste", async (e) => {
   plainNext = false;
   if (!files.length) {
     // formatted text pasted into a plain-text message (or with Ctrl+Shift+V) comes in as its words only
+    const tidy = helper.on.blank_lines !== false && inBody;
     if ((state.plain || plain) && inBody && clip?.types.includes("text/html")) {
       e.preventDefault();
-      document.execCommand("insertText", false, clip.getData("text/plain"));
+      const words = clip.getData("text/plain");
+      document.execCommand("insertText", false, tidy ? tidyText(words) : words);
+      return;
+    }
+    if (!tidy || !clip) return;
+    // (only when there's something to tidy; otherwise the web view pastes as it always does)
+    if (clip.types.includes("text/html")) {
+      const html = tidyHtml(clip.getData("text/html"));
+      if (html != null) {
+        e.preventDefault();
+        document.execCommand("insertHTML", false, html);
+      }
+    } else if (clip.types.includes("text/plain")) {
+      const words = clip.getData("text/plain");
+      const tidied = tidyText(words);
+      if (tidied !== words.replace(/\r\n?/g, "\n")) {
+        e.preventDefault();
+        document.execCommand("insertText", false, tidied);
+      }
     }
     return;
   }
@@ -834,6 +1138,22 @@ document.addEventListener("paste", async (e) => {
   const others = files.filter((f) => !pictures.includes(f));
   if (others.length) await attachFiles(others);
   if (!pictures.length) return;
+  const urls = [];
+  for (const file of pictures) {
+    urls.push(await new Promise((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = () => resolve(String(reader.result));
+      reader.onerror = () => reject(reader.error);
+      reader.readAsDataURL(file);
+    }));
+  }
+  await placePictures(urls, () => attachFiles(pictures));
+});
+
+/** Pictures (data: addresses) put into the message where the cursor is: Ctrl+V and the menus'
+ *  Paste. A plain-text message asks first: switch to HTML, or attach them (`attach`). */
+async function placePictures(urls, attach) {
+  const pictures = urls;
   // where the picture goes (the question below takes the focus away)
   const sel = getSelection();
   const at = sel.rangeCount && $("c-body").contains(sel.getRangeAt(0).startContainer) ? sel.getRangeAt(0).cloneRange() : null;
@@ -844,7 +1164,7 @@ document.addEventListener("paste", async (e) => {
       text: `This message is plain text, which can't show ${one ? "a picture" : "pictures"} in it. Switch it to HTML (formatted) and paste ${one ? "the picture" : "them"} where you're typing, or attach ${one ? "it" : "them"} as ${one ? "a file" : "files"}?`,
       buttons: [{ label: one ? "Attach it as a file" : "Attach them as files", value: "attach" }, { label: "Switch to HTML and paste", value: "html", primary: true }],
     });
-    if (answer === "attach") await attachFiles(pictures);
+    if (answer === "attach") await attach();
     if (answer !== "html") return;
     setPlain(false);
   }
@@ -853,19 +1173,13 @@ document.addEventListener("paste", async (e) => {
     sel.removeAllRanges();
     sel.addRange(at);
   }
-  for (const file of pictures) {
-    const url = await new Promise((resolve, reject) => {
-      const reader = new FileReader();
-      reader.onload = () => resolve(String(reader.result));
-      reader.onerror = () => reject(reader.error);
-      reader.readAsDataURL(file);
-    });
+  for (const url of pictures) {
     // (a data: URL has no quotes in it; the core sends it as a picture of its own, cid:)
     document.execCommand("insertHTML", false, `<img src="${url}" style="max-width:100%">`);
   }
   state.dirty = true;
   say(pictures.length === 1 ? "Picture pasted into the message." : `${pictures.length} pictures pasted into the message.`);
-});
+}
 
 // ---- Draft with AI (docs/AI.md): the model chosen in Settings ▸ AI models and agents writes a
 // start of the reply where the cursor is, from the message and the user's own earlier messages to
@@ -1015,6 +1329,48 @@ function selectAll() {
   else document.execCommand("selectAll");
 }
 
+// ------------------------------------------------------------------ stationery
+
+/** Stationery (Tools ▸ Stationery): chosen here, its subject (when there's none yet) and its
+ *  text go in, the fill-ins put in from the message. */
+let stationeryList = [];
+(async () => {
+  try { stationeryList = await invoke("stationery_get"); } catch { stationeryList = []; }
+  const pick = $("c-stationery");
+  pick.append(...stationeryList.map((s, i) => { const o = el("option", "", s.name); o.value = String(i); return o; }));
+  pick.hidden = !stationeryList.length;
+})();
+function fillIns(text) {
+  const first = ($("c-to").value.split(/[,;]/)[0] || "").trim();
+  const toName = first.includes("<") ? first.slice(0, first.indexOf("<")).replace(/"/g, "").trim() : "";
+  const from = $("c-from").selectedOptions[0];
+  const now = new Date();
+  const values = {
+    "to-name": toName || first,
+    "to-first": (toName.includes(",") ? toName.split(",")[1] : toName).trim().split(/\s+/)[0] || "",
+    "my-name": from?.dataset.name || "",
+    date: dateText(now),
+    time: timeText(now),
+    subject: state.originalSubject || $("c-subject").value.replace(/^(re|fwd?):\s*/i, ""),
+    "original-sender": state.originalSender || "",
+  };
+  return text.replace(/\{(to-name|to-first|my-name|date|time|subject|original-sender)\}/g, (m, k) => values[k] ?? m);
+}
+$("c-stationery").addEventListener("change", () => {
+  const s = stationeryList[Number($("c-stationery").value)];
+  $("c-stationery").value = "";
+  if (!s) return;
+  if (s.subject && !$("c-subject").value.trim()) { $("c-subject").value = fillIns(s.subject); setTitle($("c-subject").value); }
+  const block = document.createElement("div");
+  block.className = "eudora-stationery";
+  block.innerHTML = fillIns(s.html);
+  const body = $("c-body");
+  body.prepend(block);
+  state.dirty = true;
+  placeCaretAtStart(block);
+  body.focus();
+});
+
 // ------------------------------------------------------------------ signatures
 
 let signatures = { list: [], defaults: {}, fallback: "" };
@@ -1036,18 +1392,28 @@ function signatureFor(address) {
 }
 
 /** Puts signature `sig` in the message (null: none), replacing the one there. A new message
- *  ends with it; a reply or forward has it under where you write, above the original. */
+ *  ends with it; a reply or forward has it under where you write, above the original. A blank
+ *  line always comes before it, to start typing on. */
 function useSignature(sig) {
   const body = $("c-body");
+  body.querySelector(".eudora-signature-space")?.remove();
   body.querySelector(".eudora-signature")?.remove();
   $("c-signature").value = sig ? sig.name : "";
   if (!sig) return;
   const box = document.createElement("div");
   box.className = "eudora-signature";
   box.innerHTML = sig.html;
+  const space = document.createElement("div");
+  space.className = "eudora-signature-space";
+  space.append(document.createElement("br"));
   const first = body.firstElementChild;
   // (a reply written below the original, classic Eudora's way: the signature at the end too)
-  if (mode === "new" || mode === "again" || mode === "againNew" || state.bottom || !first) body.append(box);
+  if (mode === "new" || mode === "again" || mode === "againNew" || state.bottom || !first) {
+    // nothing written yet: the blank line is all there is above the signature
+    if (!body.textContent.trim() && !body.querySelector("img")) body.replaceChildren();
+    body.append(space, box);
+  } else if (first.textContent.trim() || first.querySelector("img")) first.after(space, box);
+  // (a reply's or forward's first line is already the blank line to type on)
   else first.after(box);
 }
 
@@ -1113,7 +1479,7 @@ async function loadAutoFix() {
 }
 loadAutoFix();
 window.addEventListener("focus", loadAutoFix);
-const fixesAsYouType = () => autoFix.pairs.size > 0 && (autoFix.setting ? autoFix.setting === "on" : skin !== "eudora-classic");
+const fixesAsYouType = () => autoFix.pairs.size > 0 && (autoFix.setting ? autoFix.setting === "on" : skin !== "eudora-classic" && skin !== "pandora");
 /** What a word is always changed to, in the word's own capitals ("Teh" → "The"); null = none. */
 function alwaysChange(word) {
   const to = autoFix.pairs.get(word.toLowerCase());
@@ -1309,7 +1675,97 @@ window.composeAction = (id) => ({
   "find-again": () => find.again(1),
   "find-previous": () => find.again(-1),
   "check-spelling": checkSpelling,
-}[id] || (() => {}))();
+  // (the Pandora look's Edit ▸ Format, List, Align, Indent, Quote / Unquote: the message window's
+  // own formatting, from the menu bar)
+  "format-plain": () => chooseFormat(true),
+  "format-html": () => chooseFormat(false),
+  "format-switch": () => chooseFormat(!state.plain),
+  "format-bold": () => formatText("bold"),
+  "format-italic": () => formatText("italic"),
+  "format-underline": () => formatText("underline"),
+  "format-strike": () => formatText("strikeThrough"),
+  "format-subscript": () => formatText("subscript"),
+  "format-superscript": () => formatText("superscript"),
+  "format-clear": () => { formatText("removeFormat"); formatText("unlink"); },
+  "list-bulleted": () => formatText("insertUnorderedList"),
+  "list-numbered": () => formatText("insertOrderedList"),
+  "align-left": () => formatText("justifyLeft"),
+  "align-center": () => formatText("justifyCenter"),
+  "align-right": () => formatText("justifyRight"),
+  "align-justify": () => formatText("justifyFull"),
+  "indent-more": () => formatText("indent"),
+  "indent-less": () => formatText("outdent"),
+  "quote-text": () => formatText("formatBlock", "blockquote"),
+  "unquote-text": () => formatText("outdent"),
+  "insert-link": () => $("c-link").click(),
+  "security-sign": () => { $("c-sign").checked = !$("c-sign").checked; state.dirty = true; say($("c-sign").checked ? "It will be signed." : "It won't be signed."); },
+  "security-encrypt": () => { $("c-encrypt").checked = !$("c-encrypt").checked; state.dirty = true; say($("c-encrypt").checked ? "It will be encrypted." : "It won't be encrypted."); },
+  "insert-line": () => formatText("insertHorizontalRule"),
+  "insert-signature": () => useSignature(signatureFor($("c-from").value)),
+  "insert-date": () => insertHere(`${dateText(new Date())} ${timeText(new Date())}`),
+  "case-upper": () => changeCase((t) => t.toLocaleUpperCase()),
+  "case-lower": () => changeCase((t) => t.toLocaleLowerCase()),
+  "case-word": () => changeCase((t) => t.toLocaleLowerCase().replace(/(^|[\s\-("“'])(\p{L})/gu, (m, a, b) => a + b.toLocaleUpperCase())),
+  "decode-qp": () => changeCase(decodeQuotedPrintable),
+  "decode-base64": () => changeCase(decodeBase64),
+  "case-invert": () => changeCase((t) => [...t].map((c) => (c === c.toLocaleUpperCase() ? c.toLocaleLowerCase() : c.toLocaleUpperCase())).join("")),
+}[id] || (id.startsWith("text-color-") ? () => textColor(id.slice(11))
+  : id.startsWith("emoji-") ? () => insertHere(EMOJI.find((e) => e[0] === id.slice(6))?.[1] || "")
+  : id.startsWith("emoticon-") ? () => insertHere(EMOTICONS[id.slice(9)] || "")
+  : () => {}))();
+
+/** Pandora's Insert ▸ Emoticon: the classic text smileys. */
+const EMOTICONS = { smile: ":-)", wink: ";-)", frown: ":-(", grin: ":-D", tongue: ":-P", surprised: ":-O", neutral: ":-|", cry: ":'-(" };
+
+/** Text put in where the cursor is in the message being written (Insert ▸ …). */
+function insertHere(text) {
+  if (!text) return;
+  if (!$("c-body").contains(document.activeElement) && document.activeElement !== $("c-body")) $("c-body").focus();
+  document.execCommand("insertText", false, text);
+  state.dirty = true;
+}
+
+/** Pandora's Edit ▸ Decode: chosen text that's quoted-printable or base64 (as mail sends it) made
+ *  readable again, as UTF-8. */
+function utf8(bytes) {
+  return new TextDecoder("utf-8").decode(new Uint8Array(bytes));
+}
+function decodeQuotedPrintable(t) {
+  const bytes = [];
+  const flat = t.replace(/=\r?\n/g, "");
+  for (let i = 0; i < flat.length; i++) {
+    const hex = flat.slice(i + 1, i + 3);
+    if (flat[i] === "=" && /^[0-9A-Fa-f]{2}$/.test(hex)) { bytes.push(parseInt(hex, 16)); i += 2; }
+    else bytes.push(...new TextEncoder().encode(flat[i]));
+  }
+  return utf8(bytes);
+}
+function decodeBase64(t) {
+  try { return utf8([...atob(t.replace(/\s+/g, ""))].map((c) => c.charCodeAt(0))); }
+  catch { say("That isn't base64."); return t; }
+}
+
+/** Pandora's Edit ▸ Case: the text chosen, in UPPER, lower, Word, or iNVERTED case. */
+function changeCase(how) {
+  const text = String(window.getSelection() || "");
+  if (!text) { say("Choose the text to change first."); return; }
+  insertHere(how(text));
+}
+
+/** Pandora's Text Color (Edit ▸ Format ▸ Text Color): a color by its name (the names are CSS's),
+ *  None = the text's usual color. */
+function textColor(name) {
+  formatText("foreColor", name === "none" ? getComputedStyle($("c-body")).color : name);
+}
+
+/** A formatting command from the menu bar on the text being written (an HTML message only: plain
+ *  text has no formatting, and says so). */
+function formatText(cmd, value) {
+  if (state.plain && cmd !== "formatBlock" && cmd !== "outdent") { say("Plain text has no formatting: switch it to HTML first (Format ▸ HTML)."); return; }
+  if (!$("c-body").contains(document.activeElement) && document.activeElement !== $("c-body")) $("c-body").focus();
+  document.execCommand(cmd, false, value);
+  state.dirty = true;
+}
 
 $("c-popout").hidden = !embedded;
 $("c-popout").addEventListener("click", popOut);
@@ -1325,6 +1781,21 @@ $("c-later-morning").addEventListener("click", () => {
 });
 $("c-save").addEventListener("click", save);
 $("c-attach").addEventListener("click", attach);
+/** (the Attach button's own action, from the check before sending) */
+function attach_() { $("c-attach").click(); }
+$("c-separately").addEventListener("change", () => { state.dirty = true; });
+$("c-sign").addEventListener("change", () => { state.dirty = true; });
+$("c-encrypt").addEventListener("change", () => { state.dirty = true; });
+
+// S/MIME: a new message starts signed and / or encrypted as Settings ▸ Privacy and security ▸
+// Certificates says (both off until chosen)
+async function smimeDefaults() {
+  try {
+    const d = JSON.parse((await invoke("setting", { key: "smime" })) || "{}") || {};
+    $("c-sign").checked = !!d.sign;
+    $("c-encrypt").checked = !!d.encrypt;
+  } catch { /* none chosen */ }
+}
 $("c-link").addEventListener("click", async () => {
   // (the question takes the focus: the text chosen for the link is put back first)
   const sel = window.getSelection();
@@ -1346,6 +1817,15 @@ $("c-subject").addEventListener("input", () => setTitle($("c-subject").value));
 if (!embedded) {
   TAURI.webviewWindow.getCurrentWebviewWindow().listen("menu", (e) => window.composeAction(e.payload));
 }
+// the menu bar's shortcuts taken by the page (menukeys.js: on Windows the web view kept them, so
+// Ctrl+S, Ctrl+E, Ctrl+H… never came while writing); inside the main window, they go to it, which
+// sends this message's own on to it (runMenu: activeComposer)
+const COMPOSE_COMMANDS = new Set(["send", "save", "attach", "close", "send-later", "pop-out", "select-all", "undo", "redo", "paste-plain", "transfer", "find-text", "find-again", "find-previous", "check-spelling"]);
+window.watchMenuKeys?.((id) => {
+  if (embedded && !COMPOSE_COMMANDS.has(id)) {
+    try { window.parent.runMenu?.(id); } catch { /* (no main window) */ }
+  } else window.composeAction(id);
+});
 document.addEventListener("keydown", (e) => {
   if (e.key === "Escape" && !e.defaultPrevented && !$("c-spell-box").open && suggest.box?.hidden !== false) close();
 });
@@ -1772,6 +2252,102 @@ document.addEventListener("selectionchange", () => { if ($("c-body").contains(ge
 // characters on the line), as classic Eudora's message window did, never leaving the text.
 // Shift+Tab outdents a list item, and elsewhere still moves back out of the text, so the
 // keyboard can always leave it (Ctrl+Tab / Ctrl+F6 go to the next window).
+/** Word completion and emoji (Pandora's, and a name offers emoji (↑ ↓ and Enter or Tab
+ *  pick one, Esc closes). Settings ▸ Writing ▸ Word completion and emoji turns each off
+ *  (`writing-help`, read when the window opens). */
+const helper = { words: [], on: { words: true, emoji: true, blank_lines: true }, box: null, items: [], pick: 0, kind: "", start: null };
+(async () => {
+  try { helper.on = { ...helper.on, ...(JSON.parse((await invoke("setting", { key: "writing-help" })) || "{}") || {}) }; } catch { /* (both on) */ }
+  if (helper.on.words) helper.words = await invoke("writing_words").catch(() => []);
+})();
+function helperClose() {
+  helper.box?.remove();
+  helper.box = null;
+  helper.items = [];
+  helper.kind = "";
+}
+/** The text before the caret in its text node, and that node. */
+function beforeCaret() {
+  const sel = window.getSelection();
+  if (!sel?.rangeCount || !sel.isCollapsed) return null;
+  const node = sel.anchorNode;
+  if (node?.nodeType !== 3 || !$("c-body").contains(node)) return null;
+  return { node, offset: sel.anchorOffset, text: node.data.slice(0, sel.anchorOffset) };
+}
+function helperShow(kind, items, startOffset, node) {
+  helperClose();
+  if (!items.length) return;
+  helper.kind = kind;
+  helper.items = items;
+  helper.pick = 0;
+  helper.start = { node, offset: startOffset };
+  const box = document.createElement("div");
+  box.className = "c-helper";
+  box.setAttribute("role", "listbox");
+  box.setAttribute("aria-label", kind === "emoji" ? tx("Emoji") : tx("Word completion"));
+  items.forEach((it, i) => {
+    const o = document.createElement("div");
+    o.className = "c-helper-item" + (i === 0 ? " on" : "");
+    o.setAttribute("role", "option");
+    o.textContent = kind === "emoji" ? `${it[1]}  :${it[0]}:` : `${it}  (Tab)`;
+    o.addEventListener("mousedown", (e) => { e.preventDefault(); helper.pick = i; helperTake(); });
+    box.append(o);
+  });
+  const sel = window.getSelection();
+  const r = sel.getRangeAt(0).getBoundingClientRect();
+  box.style.left = `${Math.max(4, r.left)}px`;
+  box.style.top = `${r.bottom + 4}px`;
+  document.body.append(box);
+  helper.box = box;
+}
+function helperTake() {
+  const it = helper.items[helper.pick];
+  const sel = window.getSelection();
+  if (!it || !sel?.rangeCount) { helperClose(); return; }
+  const here = beforeCaret();
+  if (!here || here.node !== helper.start.node) { helperClose(); return; }
+  const r = document.createRange();
+  r.setStart(here.node, helper.start.offset);
+  r.setEnd(here.node, here.offset);
+  sel.removeAllRanges();
+  sel.addRange(r);
+  document.execCommand("insertText", false, helper.kind === "emoji" ? it[1] : it);
+  state.dirty = true;
+  helperClose();
+}
+$("c-body").addEventListener("input", () => {
+  const here = beforeCaret();
+  if (!here) { helperClose(); return; }
+  const emoji = helper.on.emoji && here.text.match(/(?:^|\s):([a-z0-9_+-]{2,})$/i);
+  if (emoji) { helperShow("emoji", emojiFor(emoji[1]), here.offset - emoji[1].length - 1, here.node); return; }
+  const word = helper.on.words && helper.words.length && here.text.match(/(?:^|[^\p{L}'-])([\p{L}][\p{L}'-]{2,})$/u);
+  if (word) {
+    const typed = word[1].toLowerCase();
+    const found = helper.words.find((w) => w.length > typed.length + 1 && w.toLowerCase().startsWith(typed));
+    if (found) {
+      // (keeps the capital the word was started with)
+      const shown = word[1][0] === word[1][0].toUpperCase() ? found[0].toUpperCase() + found.slice(1) : found;
+      helperShow("word", [shown], here.offset - word[1].length, here.node);
+      return;
+    }
+  }
+  helperClose();
+});
+$("c-body").addEventListener("keydown", (e) => {
+  if (!helper.box) return;
+  if (e.key === "Escape") { e.preventDefault(); e.stopImmediatePropagation(); helperClose(); return; }
+  if (e.key === "Tab" && !e.shiftKey && !e.ctrlKey && !e.altKey) { e.preventDefault(); e.stopImmediatePropagation(); helperTake(); return; }
+  if (helper.kind === "emoji" && e.key === "Enter") { e.preventDefault(); e.stopImmediatePropagation(); helperTake(); return; }
+  if (helper.kind === "emoji" && (e.key === "ArrowDown" || e.key === "ArrowUp")) {
+    e.preventDefault();
+    e.stopImmediatePropagation();
+    helper.pick = (helper.pick + (e.key === "ArrowDown" ? 1 : -1) + helper.items.length) % helper.items.length;
+    helper.box.querySelectorAll(".c-helper-item").forEach((o, i) => o.classList.toggle("on", i === helper.pick));
+    return;
+  }
+}, { capture: true });
+$("c-body").addEventListener("blur", () => setTimeout(helperClose, 150));
+
 const TAB_STOP = 4;
 $("c-body").addEventListener("keydown", (e) => {
   if (e.key !== "Tab" || e.ctrlKey || e.metaKey || e.altKey) return;
@@ -1827,7 +2403,13 @@ function menuItem(label, key, act, enabled = true, pressed = null) {
 }
 /** Paste as Plain Text: the clipboard's words only, in the formatting where the cursor is. */
 async function pastePlain() {
-  try { document.execCommand("insertText", false, await navigator.clipboard.readText()); return; } catch { /* (not allowed) */ }
+  // Eleonora reads the clipboard itself: the web view refuses the page from a menu, so the
+  // web's own reading is only the fallback
+  try {
+    const clip = await invoke("clipboard_read");
+    if (clip?.text != null) { document.execCommand("insertText", false, pastedText(clip.text)); return; }
+  } catch { /* (another system: the web's own below) */ }
+  try { document.execCommand("insertText", false, pastedText(await navigator.clipboard.readText())); return; } catch { /* (not allowed) */ }
   say("Paste as plain text with Ctrl+Shift+V: Eleonora wasn't allowed to read the clipboard from the menu.", true);
 }
 // Ctrl+Shift+V in the text: the next paste comes in as its words only (where the menu bar
@@ -1840,17 +2422,72 @@ document.addEventListener("keydown", (e) => {
   }
 }, true);
 
+/** Pasted words, their blank lines tidied when that's on. */
+const pastedText = (t) => (helper.on.blank_lines !== false ? tidyText(t) : t);
+const pastedHtml = (h) => (helper.on.blank_lines !== false ? tidyHtml(h) ?? h : h);
+
+/** A data: address's file for attaching ({name, mime, data}), as a pasted picture is named. */
+function pictureFile(url, i) {
+  const mime = url.slice(5, url.indexOf(";")) || "image/png";
+  const when = new Date().toLocaleString("en-US").replace(/[/:,]/g, "-");
+  return { name: `Pasted picture ${when}${i ? ` (${i + 1})` : ""}.${(mime.split("/")[1] || "png").replace("jpeg", "jpg")}`, mime, data: url.split(",")[1] || "" };
+}
+/** Copied HTML that is only pictures (a picture copied from a web page): no words in it. */
+function onlyPictures(html) {
+  const t = document.createElement("template");
+  t.innerHTML = html;
+  return !t.content.textContent.trim() && !!t.content.querySelector("img");
+}
+
+// Paste from a menu (the right-click menu, Edit ▸ Paste): Eleonora reads the clipboard itself, as
+// Ctrl+V would paste it: copied files attach (pictures go into the text), a picture goes into the
+// text, else the formatted text, else the words
 async function pasteFromMenu() {
+  const inBody = $("c-body").contains(document.activeElement) || $("c-body") === document.activeElement;
+  try {
+    const files = await invoke("clipboard_files_read");
+    if (files.length) {
+      const pictures = inBody ? files.filter((f) => f.mime.startsWith("image/")) : [];
+      const others = files.filter((f) => !pictures.includes(f));
+      if (others.length) {
+        state.files.push(...others);
+        state.dirty = true;
+        renderFiles();
+        say(`${others.length === 1 ? "1 file" : `${others.length} files`} attached.`);
+      }
+      if (pictures.length) {
+        await placePictures(pictures.map((f) => `data:${f.mime};base64,${f.data}`), () => {
+          state.files.push(...pictures);
+          state.dirty = true;
+          renderFiles();
+        });
+      }
+      return;
+    }
+  } catch (err) {
+    if (String(err).includes("couldn't be read")) { say(String(err), true); return; }
+    /* (another system: the rest below) */
+  }
+  try {
+    const clip = await invoke("clipboard_read");
+    if (clip?.picture && (!clip.html || onlyPictures(clip.html))) {
+      if (inBody) await placePictures([clip.picture], () => { state.files.push(pictureFile(clip.picture, 0)); state.dirty = true; renderFiles(); });
+      else { state.files.push(pictureFile(clip.picture, 0)); state.dirty = true; renderFiles(); say("Picture attached."); }
+      return;
+    }
+    if (clip?.html && !state.plain) { document.execCommand("insertHTML", false, pastedHtml(clip.html)); return; }
+    if (clip?.text != null) { document.execCommand("insertText", false, pastedText(clip.text)); return; }
+  } catch { /* (another system: the web's own below) */ }
   try {
     const items = await navigator.clipboard.read();
     for (const item of items) {
       if (item.types.includes("text/html") && !state.plain) {
         const html = await (await item.getType("text/html")).text();
-        document.execCommand("insertHTML", false, html);
+        document.execCommand("insertHTML", false, pastedHtml(html));
         return;
       }
       if (item.types.includes("text/plain")) {
-        document.execCommand("insertText", false, await (await item.getType("text/plain")).text());
+        document.execCommand("insertText", false, pastedText(await (await item.getType("text/plain")).text()));
         return;
       }
     }

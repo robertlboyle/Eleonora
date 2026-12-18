@@ -20,7 +20,7 @@ function el(tag, className, text) {
 function applySkin(key) {
   let skin = "eudora";
   try { skin = key || JSON.parse(localStorage.getItem("eudora.skin") || '"eudora"'); } catch { skin = "eudora"; }
-  document.body.className = skin === "eudora-classic" ? "skin-eudora classic ics-file" : `skin-${skin} ics-file`;
+  document.body.className = skin === "eudora-classic" ? "skin-eudora classic ics-file" : skin === "pandora" ? "skin-eudora skin-pandora classic ics-file" : `skin-${skin} ics-file`;
 }
 applySkin();
 window.addEventListener("storage", (e) => { if (e.key === "eudora.skin") applySkin(); });

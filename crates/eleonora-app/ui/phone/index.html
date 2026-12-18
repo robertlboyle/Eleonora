@@ -16,6 +16,10 @@
 
   <nav id="tabbar" aria-label="Sections"></nav>
 
+  <!-- the mailboxes drawer from the left (the circle at the top of Mail opens it) -->
+  <div id="drawer-scrim" hidden></div>
+  <aside id="drawer" aria-label="Mailboxes" hidden></aside>
+
   <!-- choices from the bottom (a folder to move to, Reply / Reply All / Forward, a question) -->
   <div id="scrim" hidden></div>
   <section id="sheet" role="dialog" aria-modal="true" hidden></section>
@@ -23,6 +27,7 @@
   <!-- a short message at the bottom ("Moved to Archive · Undo") -->
   <div id="toast" role="status" hidden></div>
 
+  <script src="../address-paste.js"></script>
   <script src="phone.js"></script>
 </body>
 </html>

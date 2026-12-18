@@ -74,6 +74,11 @@ pub struct Event {
     pub web_link: Option<String>,
     pub preview: String,
     pub ical_uid: String,
+    /// The event's whole text, as plain text (an invitation's passcode, dial-in numbers and
+    /// links stay readable after it's accepted). Events stored before 2.0.33 get it at the
+    /// calendar's next read.
+    #[serde(default)]
+    pub notes: String,
 }
 
 impl Event {
@@ -84,6 +89,7 @@ impl Event {
             .clone()
             .or_else(|| crate::meeting_links::find_join_link(&self.location))
             .or_else(|| crate::meeting_links::find_join_link(&self.preview))
+            .or_else(|| crate::meeting_links::find_join_link(&self.notes))
     }
 }
 
@@ -100,9 +106,41 @@ fn person(v: &Value) -> Person {
     Person { name: v["name"].as_str().unwrap_or("").to_string(), address: v["address"].as_str().unwrap_or("").to_string() }
 }
 
+/// The most of an event's text kept (characters).
+const NOTES_MAX: usize = 32_000;
+
+/// An event's whole text as plain text (Graph sends it as text when asked; Google's as HTML).
+fn notes_of(v: &Value) -> String {
+    let content = v["body"]["content"].as_str().unwrap_or("");
+    let text = if v["body"]["contentType"].as_str().is_some_and(|t| t.eq_ignore_ascii_case("html")) {
+        mail_parser::decoders::html::html_to_text(content)
+    } else {
+        content.to_string()
+    };
+    // (Outlook's lines of underscores around a Teams block, and runs of blank lines, kept short)
+    let mut out = String::new();
+    let mut blank = 0;
+    for line in text.replace("\r\n", "\n").split('\n') {
+        let line = line.trim_end();
+        if line.trim().is_empty() {
+            blank += 1;
+            if blank > 1 {
+                continue;
+            }
+        } else {
+            blank = 0;
+        }
+        let line = if line.len() > 40 && line.chars().all(|c| c == '_' || c == '-') { "────────" } else { line };
+        out.push_str(line);
+        out.push('\n');
+    }
+    crate::text_repair::clean(out.trim(), NOTES_MAX)
+}
+
 /// An event as Graph gives it (times asked for in UTC).
 pub fn from_graph(v: &Value) -> Event {
     let text = |key: &str| v[key].as_str().unwrap_or("").to_string();
+    let notes = notes_of(v);
     Event {
         subject: text("subject"),
         start: utc(&v["start"]),
@@ -138,12 +176,14 @@ pub fn from_graph(v: &Value) -> Event {
             .map(str::to_string)
             .filter(|u| !u.is_empty())
             .or_else(|| crate::meeting_links::find_join_link(v["location"]["displayName"].as_str().unwrap_or("")))
-            .or_else(|| crate::meeting_links::find_join_link(v["bodyPreview"].as_str().unwrap_or(""))),
+            .or_else(|| crate::meeting_links::find_join_link(v["bodyPreview"].as_str().unwrap_or("")))
+            .or_else(|| crate::meeting_links::find_join_link(&notes)),
         kind: v["type"].as_str().unwrap_or("singleInstance").to_string(),
         series: v["seriesMasterId"].as_str().map(str::to_string),
         web_link: v["webLink"].as_str().map(str::to_string),
         preview: text("bodyPreview"),
         ical_uid: text("iCalUId"),
+        notes,
     }
 }
 
@@ -294,14 +334,22 @@ impl Library {
                     let version = v["changeKey"].as_str();
                     let e = from_graph(v);
                     let json = serde_json::to_string(&e)?;
-                    let original = serde_json::to_string(v)?;
+                    // (Microsoft's text body lives in the event's notes; the server's form keeps an
+                    // HTML body only, which the appointment editor takes as it is)
+                    let original = if v["body"]["contentType"].as_str().is_some_and(|t| t.eq_ignore_ascii_case("text")) {
+                        let mut o = v.clone();
+                        o.as_object_mut().map(|m| m.remove("body"));
+                        serde_json::to_string(&o)?
+                    } else {
+                        serde_json::to_string(v)?
+                    };
                     let changed = self.conn.execute(
                         "INSERT INTO events (calendar, server_id, version, kind, series, start, end, all_day, subject, location, event, original, updated)
                          VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)
                          ON CONFLICT (calendar, server_id) DO UPDATE SET version = excluded.version, kind = excluded.kind, series = excluded.series,
                            start = excluded.start, end = excluded.end, all_day = excluded.all_day, subject = excluded.subject, location = excluded.location,
                            event = excluded.event, original = excluded.original, updated = excluded.updated
-                         WHERE events.version IS NOT excluded.version",
+                         WHERE events.version IS NOT excluded.version OR json_extract(events.event, '$.notes') IS NULL",
                         params![calendar, id, version, e.kind, e.series, e.start, e.end, e.all_day, e.subject, e.location, json, original, at],
                     )?;
                     match known.get(id) {

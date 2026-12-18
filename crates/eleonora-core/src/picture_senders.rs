@@ -64,8 +64,25 @@ pub fn show_for(conn: &rusqlite::Connection, from: &str) -> Result<bool> {
         return Ok(false);
     }
     let value: Option<String> = rusqlite::OptionalExtension::optional(conn.query_row("SELECT value FROM settings_items WHERE key = 'pictures'", [], |r| r.get(0)))?;
+    // View ▸ Online Content (Pandora's, in every look): "all" = every sender's pictures load by
+    // themselves (never a fraud's: the caller leaves those out), "none" = no one's, "trusted" (at
+    // first) = the senders chosen, and the Address Book's when that's ticked
+    match online_mode(value.as_deref()).as_str() {
+        "all" => return Ok(true),
+        "none" => return Ok(false),
+        _ => {}
+    }
     let (senders, book) = read_setting(value.as_deref());
     Ok(listed(&senders, from) || (book && in_address_book(conn, from)?))
+}
+
+/// The pictures setting's Online Content choice: "all", "trusted" (at first), or "none".
+pub fn online_mode(value: Option<&str>) -> String {
+    let v: serde_json::Value = value.and_then(|j| serde_json::from_str(j).ok()).unwrap_or_default();
+    match v["online"].as_str() {
+        Some(m @ ("all" | "none")) => m.to_string(),
+        _ => "trusted".to_string(),
+    }
 }
 
 impl Library {

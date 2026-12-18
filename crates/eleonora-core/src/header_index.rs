@@ -426,6 +426,32 @@ impl crate::Library {
             })
             .collect())
     }
+
+    /// The names of a message's headers as it writes them, each once, in order (for a rule's
+    /// field list: any header a message carries, custom ones included).
+    pub fn header_names(&self, id: i64) -> Result<Vec<String>> {
+        let raw = self.raw_message(id)?;
+        Ok(header_names_of(&raw))
+    }
+}
+
+/// The header names of a raw message, as written, each once (case ignored), in order.
+pub fn header_names_of(raw: &[u8]) -> Vec<String> {
+    let block = crate::parse::decode_8bit(&raw[..header_end(raw)]);
+    let mut seen = std::collections::HashSet::new();
+    let mut out = Vec::new();
+    for line in block.lines() {
+        if line.starts_with([' ', '\t']) {
+            continue;
+        }
+        if let Some((name, _)) = line.split_once(':') {
+            let name = name.trim();
+            if !name.is_empty() && !name.contains(' ') && seen.insert(name.to_ascii_lowercase()) {
+                out.push(name.to_string());
+            }
+        }
+    }
+    out
 }
 
 #[cfg(test)]

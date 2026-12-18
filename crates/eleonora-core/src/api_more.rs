@@ -62,7 +62,10 @@ pub const MORE: &[Method] = &[
     m("v1.library.restore_destination", P::LibraryManage, false, "{dest}", "What a restore's folder holds: empty, an Eleonora library (replace: true replaces it), or other files"),
     m("v1.library.restore", P::LibraryManage, true, "{path, dest?, password?, replace?: bool}", "Restores a backup into an empty folder (else the usual place), or in place of the Eleonora library there (replace); it becomes the library Eleonora opens from then on; never inside Dropbox, OneDrive or another sync folder"),
     m("v1.accounts.classic_import", P::AccountsManage, true, "{path, …the choices of classic_settings_apply, mail?, mailboxes?: [folder..], mail_into_personality?, merge_account?, marks?, attachments?, signatures?, labels?, check_every?}", "Imports what's chosen of a classic Eudora folder, all in one: personalities as accounts, mailboxes (each by its folder as classic_settings lists it; none = all), each message's status / priority / label from the .toc files, the attachments in Attach / Embedded, filters, nicknames, signatures, labels, and the check interval"),
-    m("v1.library.import", P::LibraryManage, true, "{paths: [..], into?, account?, merge?: bool}", "Imports mailbox files, messages or a classic Eudora folder"),
+    m("v1.library.import", P::LibraryManage, true, "{paths: [..], into?, account?, merge?: bool, only_new?: bool}", "Imports mailbox files, messages (.eml, .msg), Outlook data files (.pst, .ost) or a classic Eudora folder; only_new: leave out messages the library already has (not even another place for them)"),
+    m("v1.library.backup_import_look", P::LibraryManage, false, "{path, password?}", "What an Eleonora backup holds, to import mail from it (not a restore): its accounts, each with its messages, folders, mail in Trash / Junk, whether its mail is only in that library (imported files, classic Eudora, POP3: suggested), and the account here it would go into; also when and on what it was made, whether it's a backup of this library, and the space reading it needs"),
+    m("v1.library.backup_import", P::LibraryManage, true, "{path, password?, accounts: [id..], leave_out_trash?: bool (true), only_new?: bool (true)}", "Imports the chosen accounts' mail from an Eleonora backup into this library (not a restore: nothing else comes over, no settings, rules, or passwords): each message once, the ones already here left out, into the account here with the same address (else a new one), folders under the same names, with their read / replied / priority / flagged marks"),
+    m("v1.library.import_survey", P::LibraryManage, false, "{paths: [..]}", "Looks through what an import of these paths would bring in, without importing: the kinds of mail found, mailboxes, messages, how many the library already has (by Message-ID), how many are there more than once, how many are new, and the files that aren't mail"),
     m("v1.library.optimize", P::LibraryManage, true, "{vacuum?: bool}", "Optimize Library: gives back the space of deleted mail"),
     m("v1.library.recompress_plan", P::StatusRead, false, "{}", "What rewriting the stored messages to match Compress messages would do: the form wanted, the messages and message files in the other form, the room they take now and about what they'll take after, and the disk's free space (nothing changed)"),
     m("v1.library.recompress", P::LibraryManage, true, "{}", "Rewrites the stored messages compressed or uncompressed, as Compress messages says (v1.settings.set compress-messages \"on\" / \"off\" first); stops before a message file that wouldn't fit, keeping 2 GB free; every message reads the same after"),
@@ -72,6 +75,7 @@ pub const MORE: &[Method] = &[
     m("v1.library.attachment_files_run", P::LibraryManage, true, "{kind: out | back | stop}", "Moves older mail's attachments out into files (out), puts every one back into its message (back), or stops; the download does it, with progress in v1.library.attachment_files"),
     m("v1.library.classic_mirror", P::StatusRead, false, "{}", "The classic Eudora copy kept current: on or off, its folder and accounts"),
     m("v1.library.classic_mirror_set", P::LibraryManage, true, "{on: bool, folder?, accounts?: [ids], rules?: bool, contacts?: bool}", "Keeps a classic Eudora copy current (one way: changes made in classic Eudora don't come back), or stops"),
+    m("v1.library.old_attachments_missing", P::LibraryManage, false, "{}", "Full paths, as classic Eudora wrote them, of the attached files not found yet (to copy from the old computer)"),
     m("v1.library.old_attachments", P::LibraryManage, true, "{folders?: [..]}", "Finds classic Eudora's attachment files still missing"),
     m("v1.sync.setup", P::LibraryManage, true, "{}", "Starts sync on this computer (its recovery phrase is shown only in the window)"),
     m("v1.sync.join", P::LibraryManage, true, "{phrase}", "Joins sync with the recovery phrase from another computer"),
@@ -82,7 +86,9 @@ pub const MORE: &[Method] = &[
     m("v1.plugins.enable", P::LibraryManage, true, "{id, on: bool}", "Switches a plugin on or off"),
     m("v1.plugins.remove", P::LibraryManage, true, "{id}", "Removes a plugin and its permissions"),
     m("v1.plugins.run", P::LibraryManage, true, "{id, command, context?}", "Runs a plugin's command (it sees only what it was granted)"),
-    m("v1.rules.import_classic", P::LibraryManage, false, "{path, account?}", "Reads classic Eudora's Filters.pce: its rules (not saved); account: the address whose mailboxes they file into (none: each message's own account)"),
+    m("v1.rules.import_classic", P::LibraryManage, false, "{path, account?}", "Reads classic Eudora's Filters.pce or Pandora's Filters.xml: its rules (not saved); account: the address whose mailboxes they file into (none: each message's own account)"),
+    m("v1.rules.text", P::RulesRead, false, "{rule}", "A rule's tests written as text, the way searches are: (from:boss AND subject:urgent) OR (to:sales AND NOT from:noreply)"),
+    m("v1.rules.parse", P::RulesRead, false, "{text}", "Reads such text into a rule's tests: {all, tests, groups} (an error says what couldn't be read)"),
     m("v1.rules.make_mailboxes", P::RulesRead, false, "{}", "Whether the rules make a mailbox they name that isn't there: {on}"),
     m("v1.rules.make_mailboxes_set", P::RulesWrite, true, "{on: bool}", "Lets the rules make a mailbox they name that isn't there (under its plain name: \"Business.fol/Clients\" = \"Business/Clients\"), or not"),
     m("v1.accounts.classic_settings", P::LibraryManage, false, "{path}", "Reads a classic Eudora folder's settings without its mail: each personality as the account it would become (servers, ports, leave mail on server; exists = already here), how many filters and nicknames"),
@@ -94,9 +100,13 @@ pub const MORE: &[Method] = &[
     m("v1.accounts.health", P::AccountsRead, false, "{}", "Each account's last check for mail: {accounts: {address: {ok, kind: sign-in | network | other, error, at, since}}, ignored: [addresses the user ignores until they work], offline: Work Offline}"),
     m("v1.accounts.health_ignore", P::AccountsManage, true, "{address, on}", "Ignore Until It Works for an account's failed checks (on), or say them again (off); an account that works again is no longer ignored"),
     m("v1.accounts.check_every", P::AccountsRead, false, "{}", "How often each account is checked for new mail: {accounts: {address: minutes} (those not at the default), default, choices}"),
-    m("v1.accounts.check_every_set", P::AccountsManage, true, "{address, minutes}", "How often an account is checked for new mail (1, 5, 10, 15, 30 or 60 minutes)"),
+    m("v1.accounts.check_every_set", P::AccountsManage, true, "{address, minutes}", "How often an account is checked for new mail (1, 5, 10, 15, 30 or 60 minutes, or 0: never, only when asked with v1.folders.check_now)"),
+    m("v1.accounts.check_manual", P::AccountsRead, false, "{}", "The accounts and shared mailboxes checked only when asked (Never / Manual): [addresses]"),
+    m("v1.accounts.check_manual_set", P::AccountsManage, true, "{address, manual: bool}", "Checks an account or shared mailbox only when asked (true), or at the interval it had before again (false)"),
     m("v1.accounts.local_only", P::AccountsManage, false, "{}", "Which accounts keep their mail, calendar (with To Do), or contacts on this computer only, never changing the server: [{account, address, kind, services, local: {mail, calendar, contacts}}]"),
     m("v1.accounts.local_only_set", P::AccountsManage, true, "{address, mail?, calendar?, contacts?}", "Keeps an account's mail, calendar (with To Do), or contacts local (true) or sends Eleonora's changes to the server again (false); a field left out stays as it is. Turning one local drops the changes still waiting for the server: {dropped}. Changes made while local are never sent later"),
+    m("v1.accounts.aliases", P::AccountsRead, false, "{address?}", "Each account's aliases (other addresses that reach it; they count as your own, rules test them as «Alias», search finds them with alias:, and each is a From address sent through its account): [{account, kind, aliases: [{address, name}]}], or one account's"),
+    m("v1.accounts.aliases_set", P::AccountsManage, true, "{address, aliases: [{address, name?}] or [address]}", "Replaces an account's aliases (an empty list takes them all away). Each must be one email address, not an account here nor another account's alias: {aliases} as kept"),
     m("v1.accounts.download_period", P::AccountsRead, false, "{}", "How much mail is downloaded from the servers: {chosen, days, mb} (a period in days, or a space in megabytes; both null = everything; chosen false = never asked, everything)"),
     m("v1.accounts.download_period_set", P::AccountsManage, true, "{days, mb}", "How much mail to download from the servers and keep on this computer: the last N days (any number), or up to N megabytes of space (newest first), or both null for everything. Older mail then leaves this computer once its server confirms it still has it; mail only here (POP3, imported files, classic Eudora) always stays"),
     m("v1.accounts.keep_preview", P::AccountsRead, false, "{days}", "What keeping only the last N days on this computer would mean, changing nothing: {before, older, older_bytes, removable, removable_bytes, only_here, flagged_or_waiting, messages, library_bytes}"),
@@ -125,7 +135,27 @@ pub const MORE: &[Method] = &[
     m("v1.mail.count", P::HeadersRead, false, "{folders?: [..], view?, accounts?: [..], hide_sent?: bool}", "How many messages a list holds"),
     m("v1.mail.sorted", P::HeadersRead, false, "{folders?: [..], view?, accounts?: [..], hide_sent?: bool, sort: date|added|size|attachments|status|priority|subject|from|to|cc|preview|list|msgid, ascending?: bool, offset?, limit?}", "A list sorted by a column, a page at a time"),
     m("v1.mail.ids", P::HeadersRead, false, "{folders?: [..], view?, accounts?: [..], hide_sent?: bool}", "Every message of a list with a folder it's in"),
+    m("v1.contacts.photo", P::ContactsRead, false, "{address}", "The photo (a data: address) of the contact with this address, when there is one"),
+    m("v1.contacts.from_messages", P::ContactsWrite, true, "{ids, account?}", "Make Address Book Entry: a contact for each sender of these messages not in the address book yet"),
+    m("v1.accounts.pop3_on_server", P::HeadersRead, false, "{address}", "Mail on Server: a POP3 account's messages waiting on its server (the newest 500), and whether Eleonora has each"),
+    m("v1.accounts.pop3_delete", P::Delete, true, "{address, uidls: [..]}", "Deletes these messages from a POP3 server"),
+    m("v1.accounts.pop3_fetch", P::AccountsManage, true, "{address, uidls: [..]}", "Fetches these POP3 messages at the next check, though over the account's size limit"),
+    m("v1.mail.edit", P::Change, true, "{id, edit: {html, text, keep: [part numbers], add: [{name, mime, data (base64)}]}}", "Edits a received message: shown from the edit, the original kept byte for byte (never changed on the server)"),
+    m("v1.mail.show_original", P::Change, true, "{id}", "Shows an edited message's original again (the edit is kept)"),
+    m("v1.mail.rows", P::HeadersRead, false, "{ids}", "These messages' list rows (date, sender, subject, preview, size, status), at most 500"),
+    m("v1.mail.groups", P::HeadersRead, false, "{ids, by: date | from | subject}", "Group By: these messages under headings by date, sender, or subject, with their ids"),
+    m("v1.smime.certificates", P::SettingsRead, false, "{}", "S/MIME certificates: yours ({address, name, issuer, not_before, not_after, fingerprint, key_here}) and the ones kept from other people's signed mail ([address, {…}]). Importing a certificate is done in the window or the command line only: a program could put its own in place of someone's"),
+    m("v1.smime.remove", P::SettingsWrite, true, "{address, own}", "Removes your certificate for an address (own: true; its private key leaves this computer) or one kept from someone's signed mail"),
+    m("v1.stationery.get", P::SettingsRead, false, "{}", "Stationery: messages kept to start from ({name, subject, html}; fill-ins {to-name}, {to-first}, {my-name}, {date}, {time}, {subject}, {original-sender})"),
+    m("v1.stationery.set", P::SettingsWrite, true, "{list: [{name, subject, html}]}", "Replaces the stationery"),
+    m("v1.stationery.import_classic", P::SettingsWrite, true, "{dir}", "Brings in classic Eudora's stationery (.sta files) from its folder"),
+    m("v1.reminders.list", P::HeadersRead, false, "{}", "Reminders on messages not yet done, soonest first"),
+    m("v1.reminders.add", P::Change, true, "{id, at: unix seconds, note?}", "Remind about a message at a time"),
+    m("v1.reminders.set", P::Change, true, "{reminder, at?: unix seconds (snooze), done?: bool}", "Snoozes a reminder, or marks it done"),
+    m("v1.reminders.delete", P::Change, true, "{reminder}", "Takes a reminder away"),
+    m("v1.mail.find_attachments", P::AttachmentsRead, false, "{name?, kind?: document | image | pdf | …, since?, before?, min_size?, inline?: bool, limit?}", "Find Attachments: every file attached to mail, by name or kind, newest first, with its message"),
     m("v1.mail.header_values", P::HeadersRead, false, "{ids, names: [..]}", "These headers' values for these messages"),
+    m("v1.mail.header_names", P::HeadersRead, false, "{id}", "The names of every header a message carries (custom ones included)"),
     m("v1.mail.copies", P::HeadersRead, false, "{id}", "Where a message's original copies came from"),
     m("v1.mail.links", P::HeadersRead, false, "{id}", "The payment or receipt linked to a message"),
     m("v1.views.list", P::HeadersRead, false, "{accounts?: [..]}", "Synthetic Views (Receipts, Invoices, Red Alert…) with their counts"),
@@ -176,6 +206,7 @@ pub const MORE: &[Method] = &[
     m("v1.calendar.invite_spam", P::CalendarWrite, true, "{event, series?: bool}", "Reports an invitation as spam: no answer is sent; the meeting leaves the calendar, its email goes to Spam and the sender is blocked"),
     m("v1.calendar.invite_ignore", P::CalendarWrite, true, "{event, ignore?: bool}", "Ignores an invitation (ignore: false shows it again): it leaves the Invites list (a series whole) but stays on the calendar unanswered; nothing is sent. Answers whether it's ignored; without ignore, only says"),
     m("v1.calendar.invites", P::CalendarRead, false, "{}", "Invitations ahead waiting for an answer, each with what else is on the calendar then"),
+    m("v1.calendar.invitation_spam", P::CalendarWrite, true, "{id}", "Reports an invitation email as spam: no answer is sent; its meeting leaves the calendar when it's there, the email goes to Spam and its sender is blocked"),
     m("v1.calendar.invitation", P::CalendarRead, false, "{id}", "A message's invitation (its invite file) and its event on the calendar"),
     m("v1.calendar.invitation_add", P::CalendarWrite, true, "{id, calendar?}", "Adds an invitation email's meeting to a calendar (the account's default if none given), without its people: nobody is sent anything"),
     m("v1.calendar.reservations_answer", P::CalendarWrite, true, "{add: [keys], decline: [keys]}", "Puts offered reservations on the calendar, or declines them (not asked again)"),
@@ -196,13 +227,14 @@ pub const MORE: &[Method] = &[
     m("v1.calendar.delete", P::CalendarWrite, true, "{id, series?}", "Deletes an event as Outlook does: someone else's meeting is declined, your own meeting with people invited is canceled (they're told); series: true = every meeting of its series"),
     m("v1.trash.summary", P::HeadersRead, false, "{}", "Each account's Trash and what Empty Trash would delete"),
     m("v1.labels.list", P::HeadersRead, false, "{}", "The labels to choose from (name, color)"),
-    m("v1.mail.view", P::BodiesRead, false, "{id}", "A message as the window shows it (text, HTML, attachments)"),
+    m("v1.mail.view", P::BodiesRead, false, "{id, charset?}", "A message as the window shows it (text, HTML, attachments); charset: its text read in that character set (View ▸ Character Encoding)"),
     m("v1.mail.source", P::BodiesRead, false, "{id}", "A message's original bytes as text"),
     m("v1.mail.copy_source", P::BodiesRead, false, "{copy}", "One original copy's bytes as text"),
     m("v1.mail.pictures", P::BodiesRead, false, "{id, keep?: bool}", "A message's pictures from the web (fetched by Eleonora)"),
     // changing mail
     m("v1.mail.copy", P::Change, true, "{ids, to}", "Copies messages into another folder"),
     m("v1.mail.subject", P::Change, true, "{id, subject?}", "Gives a message a subject of your own, in Eleonora only (the message keeps the one it came with; none or empty = that one again); returns the subject it has now"),
+    m("v1.folders.check_now", P::LibraryManage, true, "{folders?: [..], accounts?: [address..]}", "Check Now: the running download checks these folders (and these accounts whole) for new mail at once, whatever their interval, those checked only when asked included"),
     m("v1.folders.unread", P::HeadersRead, false, "{}", "Unread messages per folder: [[folder, count]]"),
     m("v1.folders.mark_read", P::Change, true, "{folders: [..]}", "Marks every unread message in these folders read (the servers told in the background)"),
     m("v1.folders.create", P::Change, true, "{account, path}", "Makes a new mailbox, here and on the server"),
@@ -213,8 +245,12 @@ pub const MORE: &[Method] = &[
     m("v1.rules.run_items", P::Change, true, "{items: [[id, folder]..], dry_run?: bool}", "Runs the rules on messages from several folders"),
     m("v1.trash.empty", P::Delete, true, "{accounts: [..]}", "Empty Trash (Microsoft 365: deleted on the server too)"),
     // writing mail
-    m("v1.compose.start", P::Compose, false, "{mode: new | reply | replyAll | forward | redirect | again | forwardMany, id?, ids?, quoting?: classic | modern | swap}", "What a new message, reply, forward… starts with"),
+    m("v1.compose.start", P::Compose, false, "{mode: new | reply | replyAll | forward | redirect | again | forwardMany, id?, ids?, quoting?: classic | modern | swap, excerpt?: {text, html?}}", "What a new message, reply, forward… starts with"),
     m("v1.compose.spell", P::Compose, false, "{texts: [..], language?}", "Spelling mistakes in these texts, with suggestions (in an installed language; none = the system's default)"),
+    m("v1.compose.check", P::Compose, false, "{draft}", "What to say before this message goes: a missing attachment, or wording and links that look like spam (Settings ▸ Before sending)"),
+    m("v1.compose.writing_words", P::Compose, false, "{messages?, limit?}", "Word completion: the longer words you write most, from your own sent mail, most used first"),
+    m("v1.compose.checks", P::SettingsRead, false, "{}", "Which checks before sending are on: {attachment, spam}"),
+    m("v1.compose.checks_set", P::SettingsWrite, true, "{attachment, spam}", "Turns the checks before sending on or off"),
     m("v1.compose.spell_languages", P::Compose, false, "{}", "The spell checker's default language and the installed ones"),
     m("v1.compose.spell_add", P::Compose, true, "{word, ignore?}", "Adds a word to your own dictionary (ignore: true = ignored always, in any case)"),
     m("v1.compose.spell_words", P::SettingsRead, false, "{}", "Your own dictionary: {words, ignored}"),
@@ -252,6 +288,8 @@ pub const MORE: &[Method] = &[
     m("v1.spam.rules", P::SpamFilter, false, "{}", "The spam filter's rules in checking order"),
     m("v1.spam.rule_set", P::SpamFilter, true, "{key, settings}", "A rule's settings: off, exceptions, inclusions, mailboxes"),
     m("v1.spam.entry_add", P::SpamFilter, true, "{pattern, kind: block | allow, action?, note?, mailbox?}", "A blacklist or whitelist entry (in one mailbox when given)"),
+    m("v1.spam.high_priority", P::SpamFilter, false, "{}", "The high priority senders: their mail always stays in the Inbox"),
+    m("v1.spam.high_priority_set", P::SpamFilter, true, "{pattern, on: bool, mailbox?}", "Marks a sender (address or @domain) high priority, or takes the mark off"),
     m("v1.spam.rule_remove", P::SpamFilter, true, "{key}", "Removes a blacklist / whitelist entry or a \"like this\" rule"),
     m("v1.spam.like_preview", P::SpamFilter, false, "{id}", "A \"messages like this one\" rule from a message, and what it would catch"),
     m("v1.spam.like_add", P::SpamFilter, true, "{name, keys, action, mailbox?}", "Saves a \"like this\" rule (in one mailbox when given)"),
@@ -560,7 +598,13 @@ impl Library {
                 if paths.is_empty() {
                     return Err(bad("paths: what to import"));
                 }
-                let options = crate::ImportOptions { destination: p.opt_str("into"), account: p.opt_str("account"), merge_account: p.0["merge"].as_bool(), ..Default::default() };
+                let options = crate::ImportOptions {
+                    destination: p.opt_str("into"),
+                    account: p.opt_str("account"),
+                    merge_account: p.0["merge"].as_bool(),
+                    only_new: p.0["only_new"].as_bool() == Some(true),
+                    ..Default::default()
+                };
                 let shown = paths.iter().map(|x| x.display().to_string()).collect::<Vec<_>>().join(", ");
                 let r = host.exclusive(&mut || {
                     let mut l = open_writer(&root)?;
@@ -569,6 +613,37 @@ impl Library {
                     Ok(serde_json::to_value(r?)?)
                 })?;
                 (r, format!("imported {shown}"))
+            }
+            "v1.library.backup_import_look" => {
+                whole()?;
+                let path = PathBuf::from(p.str("path")?.trim());
+                let look = crate::backup_import::look(self, &path, p.opt_str("password").as_deref(), &crate::Silent)?;
+                (to(look)?, format!("looked through the backup {}", path.display()))
+            }
+            "v1.library.backup_import" => {
+                whole()?;
+                let path = PathBuf::from(p.str("path")?.trim());
+                let options = crate::backup_import::BackupImportOptions {
+                    accounts: p.0["accounts"].as_array().map(|a| a.iter().filter_map(|v| v.as_i64()).collect()).unwrap_or_default(),
+                    leave_out_trash: p.0["leave_out_trash"].as_bool() != Some(false),
+                    only_new: p.0["only_new"].as_bool() != Some(false),
+                };
+                let password = p.opt_str("password");
+                let r = host.exclusive(&mut || {
+                    let mut l = open_writer(&root)?;
+                    let r = crate::backup_import::import_backup(&mut l, &path, password.as_deref(), &options, &crate::Silent);
+                    l.close(&crate::Silent)?;
+                    Ok(serde_json::to_value(r?)?)
+                })?;
+                (r, format!("imported mail from the backup {}", path.display()))
+            }
+            "v1.library.import_survey" => {
+                let paths: Vec<PathBuf> = p.strings("paths").into_iter().map(|s| PathBuf::from(s.trim())).collect();
+                if paths.is_empty() {
+                    return Err(bad("paths: what to look through"));
+                }
+                let shown = paths.iter().map(|x| x.display().to_string()).collect::<Vec<_>>().join(", ");
+                (to(self.import_survey(&paths, &crate::Silent)?)?, format!("looked through {shown}"))
             }
             "v1.accounts.classic_import" => {
                 whole()?;
@@ -666,6 +741,11 @@ impl Library {
                 })?;
                 (r, "looked for old attachments".into())
             }
+            "v1.library.old_attachments_missing" => {
+                let paths = self.missing_old_attachments()?;
+                let n = paths.len();
+                (to(paths)?, format!("{n} classic attachment files still missing"))
+            }
             "v1.sync.setup" => {
                 use crate::sync_envelope::SyncKey;
                 if SyncKey::load().is_some() {
@@ -736,12 +816,22 @@ impl Library {
                 let what = format!("from classic Eudora: {} accounts, {} rules, {} contacts", done.accounts.len(), done.rules, done.contacts);
                 (to(done)?, what)
             }
+            "v1.rules.text" => {
+                let rule: crate::rules::Rule = serde_json::from_value(p.0["rule"].clone()).map_err(|e| bad(format!("rule: {e}")))?;
+                (json!({ "text": crate::rules_expr::to_text(&rule) }), "a rule's tests as text".into())
+            }
+            "v1.rules.parse" => {
+                let (all, tests, groups) = crate::rules_expr::parse(&p.str("text")?).map_err(|e| bad(e.to_string()))?;
+                (json!({ "all": all, "tests": tests, "groups": groups }), "read a rule's tests from text".into())
+            }
             "v1.rules.import_classic" => {
                 let (path, account) = (p.str("path")?, p.opt_str("account").filter(|a| !a.trim().is_empty()));
                 let bytes = std::fs::read(&path).map_err(|e| bad(format!("{path}: {e}")))?;
-                let rules = crate::rules::import_classic_with(&crate::parse::decode_8bit(&bytes), account.as_deref(), &Default::default())?;
-                let n = rules.len();
-                (to(rules)?, format!("read {n} classic rules from {path}"))
+                // (Pandora's Filters.xml too; what it couldn't carry over is in the log line)
+                let read = crate::rules_pandora::import_filters(&bytes, account.as_deref(), &Default::default())?;
+                let n = read.rules.len();
+                let notes = if read.notes.is_empty() { String::new() } else { format!("; {}", read.notes.join("; ")) };
+                (to(read.rules)?, format!("read {n} rules from {path}{notes}"))
             }
 
             // ── accounts ──
@@ -763,9 +853,17 @@ impl Library {
             "v1.accounts.check_every_set" => {
                 whole()?;
                 let (address, minutes) = (p.str("address")?, p.i64("minutes")?);
-                let minutes = u32::try_from(minutes).map_err(|_| bad("minutes: 1, 5, 10, 15, 30 or 60"))?;
+                let minutes = u32::try_from(minutes).map_err(|_| bad("minutes: 1, 5, 10, 15, 30 or 60, or 0 (only when asked)"))?;
                 crate::graph_sync::set_check_minutes(self, &address, minutes)?;
-                (json!({}), format!("{address} checked every {minutes} minutes"))
+                (json!({}), if minutes == crate::graph_sync::MANUAL { format!("{address} checked only when asked") } else { format!("{address} checked every {minutes} minutes") })
+            }
+            "v1.accounts.check_manual" => (json!(crate::graph_sync::manual_accounts(self)), "accounts checked only when asked".into()),
+            "v1.accounts.check_manual_set" => {
+                whole()?;
+                let address = p.str("address")?;
+                let manual = p.0.get("manual").and_then(|v| v.as_bool()).ok_or_else(|| bad("manual: true or false"))?;
+                crate::graph_sync::set_check_manual(self, &address, manual)?;
+                (json!({ "address": address, "manual": manual }), format!("{address} {}", if manual { "checked only when asked" } else { "checked at its interval again" }))
             }
             "v1.accounts.local_only" => (to(self.local_only_list()?)?, "local-only choices".into()),
             "v1.accounts.local_only_set" => {
@@ -781,6 +879,28 @@ impl Library {
                 let dropped = self.set_local_only(&address, choice)?;
                 let said = |b: bool| if b { "local only" } else { "to the server" };
                 (json!({ "dropped": dropped, "local": choice }), format!("{address}: mail {}, calendar {}, contacts {}", said(choice.mail), said(choice.calendar), said(choice.contacts)))
+            }
+            "v1.accounts.aliases" => {
+                let all = self.all_aliases()?;
+                match p.0.get("address").and_then(|v| v.as_str()).filter(|a| !a.trim().is_empty()) {
+                    Some(address) => (json!({ "account": address, "aliases": self.aliases(address)? }), format!("{address}'s aliases")),
+                    None => (to(all)?, "every account's aliases".into()),
+                }
+            }
+            "v1.accounts.aliases_set" => {
+                whole()?;
+                let address = p.str("address")?;
+                let list = p.0.get("aliases").and_then(|v| v.as_array()).ok_or_else(|| bad("aliases: a list of {address, name} (or of addresses); empty takes them away"))?;
+                let mut aliases = Vec::new();
+                for v in list {
+                    aliases.push(match v {
+                        serde_json::Value::String(a) => crate::aliases::Alias { address: a.clone(), name: String::new() },
+                        other => serde_json::from_value(other.clone()).map_err(|e| bad(format!("aliases: {e}")))?,
+                    });
+                }
+                let kept = self.set_aliases(&address, &aliases)?;
+                let n = kept.len();
+                (json!({ "aliases": kept }), format!("{address}: {n} alias{}", if n == 1 { "" } else { "es" }))
             }
             "v1.accounts.download_period" => {
                 let chosen = crate::graph_sync::download_period(self);
@@ -979,11 +1099,121 @@ impl Library {
                     }
                 }
             }
+            "v1.contacts.photo" => (to(self.contact_photo(&p.str("address")?)?)?, "read a contact's photo".to_string()),
+            "v1.contacts.from_messages" => {
+                let ids = p.ids("ids")?;
+                messages(&ids)?;
+                let (added, known) = self.contacts_from_messages(&ids, p.opt_i64("account"))?;
+                (serde_json::json!({ "added": added, "already": known }), format!("{added} contacts made from messages ({known} already there)"))
+            }
+            "v1.accounts.pop3_on_server" => {
+                whole()?;
+                let (list, total) = self.pop3_on_server(&p.str("address")?)?;
+                (serde_json::json!({ "messages": list, "total": total }), format!("listed {total} messages on a POP3 server"))
+            }
+            "v1.accounts.pop3_delete" => {
+                whole()?;
+                let gone = self.pop3_delete_on_server(&p.str("address")?, &p.strings("uidls"))?;
+                (serde_json::json!({ "deleted": gone }), format!("deleted {gone} messages from a POP3 server"))
+            }
+            "v1.accounts.pop3_fetch" => {
+                whole()?;
+                let uidls = p.strings("uidls");
+                self.pop3_fetch_anyway(&p.str("address")?, &uidls)?;
+                (serde_json::json!(true), format!("{} POP3 messages to fetch at the next check", uidls.len()))
+            }
+            "v1.mail.edit" => {
+                let id = p.i64("id")?;
+                messages(&[id])?;
+                let edit: crate::message_edit::Edit = p.de("edit")?;
+                self.edit_message(id, &edit)?;
+                (serde_json::json!(true), format!("edited message {id}"))
+            }
+            "v1.mail.show_original" => {
+                let id = p.i64("id")?;
+                messages(&[id])?;
+                self.show_original(id)?;
+                (serde_json::json!(true), format!("message {id}: the original shown again"))
+            }
+            "v1.mail.rows" => {
+                let ids: Vec<i64> = p.ids("ids")?.into_iter().take(500).collect();
+                messages(&ids)?;
+                let rows = self.rows(&ids)?;
+                let n = rows.len();
+                (Value::Array(rows.iter().map(crate::api::row_json).collect()), format!("read {n} rows"))
+            }
+            "v1.mail.groups" => {
+                let ids = p.ids("ids")?;
+                messages(&ids)?;
+                let groups = self.group_messages(&ids, &p.str("by")?)?;
+                let n = groups.len();
+                (to(groups)?, format!("grouped {} messages under {n} headings", ids.len()))
+            }
+            "v1.smime.certificates" => {
+                let (own, others) = self.smime_certificates()?;
+                (serde_json::json!({ "own": own, "others": others }), format!("listed {} certificates of yours and {} kept from others", own.len(), others.len()))
+            }
+            "v1.smime.remove" => {
+                let address = p.str("address")?;
+                let own = p.bool("own", false);
+                let gone = self.smime_remove(&address, own)?;
+                (serde_json::json!(gone), format!("removed the certificate for {address}"))
+            }
+            "v1.stationery.get" => (to(self.stationery()?)?, "read the stationery".to_string()),
+            "v1.stationery.set" => {
+                let list: Vec<crate::stationery::Stationery> = p.de("list")?;
+                self.set_stationery(&list)?;
+                (serde_json::json!(true), format!("stationery set: {} pieces", list.len()))
+            }
+            "v1.stationery.import_classic" => {
+                whole()?;
+                let dir = p.str("dir")?;
+                let n = self.import_classic_stationery(std::path::Path::new(&dir))?;
+                (serde_json::json!({ "added": n }), format!("brought in {n} pieces of classic stationery"))
+            }
+            "v1.reminders.list" => {
+                whole()?;
+                let list = self.reminders()?;
+                let n = list.len();
+                (to(list)?, format!("listed {n} reminders"))
+            }
+            "v1.reminders.add" => {
+                let id = p.i64("id")?;
+                messages(&[id])?;
+                let r = self.remind(id, p.i64("at")?, &p.opt_str("note").unwrap_or_default())?;
+                (to(r)?, format!("reminder on message {id}"))
+            }
+            "v1.reminders.set" => {
+                whole()?;
+                let id = p.str("reminder")?;
+                self.reminder_set(&id, p.opt_i64("at"), p.bool("done", false))?;
+                (serde_json::json!(true), format!("reminder {id} changed"))
+            }
+            "v1.reminders.delete" => {
+                whole()?;
+                let id = p.str("reminder")?;
+                self.reminder_delete(&id)?;
+                (serde_json::json!(true), format!("reminder {id} taken away"))
+            }
+            "v1.mail.find_attachments" => {
+                whole()?;
+                let q: crate::find_attachments::Query = serde_json::from_value(p.0.clone()).map_err(Error::from)?;
+                let found = self.find_attachments(&q)?;
+                let n = found.len();
+                (to(found)?, format!("found {n} attachments"))
+            }
             "v1.mail.header_values" => {
                 let ids = p.ids("ids")?;
                 messages(&ids)?;
                 let names = p.strings("names");
                 (to(self.header_values(&ids, &names)?)?, format!("{} headers of {} messages", names.len(), ids.len()))
+            }
+            "v1.mail.header_names" => {
+                let id = p.i64("id")?;
+                messages(&[id])?;
+                let names = self.header_names(id)?;
+                let n = names.len();
+                (to(names)?, format!("{n} header names of message {id}"))
             }
             "v1.mail.copies" => {
                 let id = p.i64("id")?;
@@ -1170,6 +1400,12 @@ impl Library {
                 let id = p.i64("id")?;
                 whole()?;
                 (to(self.invitation(id)?)?, format!("invitation in message {id}"))
+            }
+            "v1.calendar.invitation_spam" => {
+                let id = p.i64("id")?;
+                whole()?;
+                let said = self.invitation_spam(id)?;
+                (to(&said)?, format!("invitation in message {id} reported as spam"))
             }
             "v1.calendar.invitation_add" => {
                 let id = p.i64("id")?;
@@ -1416,7 +1652,8 @@ impl Library {
             "v1.mail.view" => {
                 let id = p.i64("id")?;
                 messages(&[id])?;
-                (to(self.message_view(id)?)?, format!("message {id} as shown"))
+                let charset = p.opt_str("charset");
+                (to(self.message_view_as(id, charset.as_deref())?)?, format!("message {id} as shown"))
             }
             "v1.mail.source" => {
                 let id = p.i64("id")?;
@@ -1449,6 +1686,19 @@ impl Library {
             "v1.folders.unread" => {
                 whole()?;
                 (to(self.unread_by_folder()?)?, "unread per folder".into())
+            }
+            "v1.folders.check_now" => {
+                let folders = p.opt_ids("folders").unwrap_or_default();
+                folders_ok(&folders)?;
+                let accounts: Vec<String> = p.0.get("accounts").and_then(|v| v.as_array()).map(|a| a.iter().filter_map(|x| x.as_str().map(str::to_string)).collect()).unwrap_or_default();
+                if !accounts.is_empty() {
+                    whole()?;
+                }
+                if folders.is_empty() && accounts.is_empty() {
+                    return Err(bad("folders or accounts: what to check"));
+                }
+                crate::graph_sync::request_check_folders(&root, &folders, &accounts)?;
+                (json!({ "folders": folders.len(), "accounts": accounts.len() }), format!("check now: {} folders, {} accounts", folders.len(), accounts.len()))
             }
             "v1.folders.mark_read" => {
                 let folders = p.ids("folders")?;
@@ -1554,12 +1804,32 @@ impl Library {
                     messages(&quoted)?;
                 }
                 let quoting = p.opt_str("quoting");
-                (to(self.compose_start_quoting(&mode, id, &ids, quoting.as_deref())?)?, format!("started a {mode}"))
+                // (a reply quoting only part of the message: the part selected)
+                let excerpt: Option<crate::compose::Excerpt> = p.0.get("excerpt").and_then(|v| serde_json::from_value(v.clone()).ok());
+                (to(self.compose_start_quoting(&mode, id, &ids, quoting.as_deref(), excerpt.as_ref())?)?, format!("started a {mode}"))
             }
             "v1.compose.spell" => {
                 let texts = p.strings("texts");
                 let language = p.opt_str("language");
                 (to(self.without_own_words(crate::spell::check_in(&texts, language.as_deref())?)?)?, format!("checked spelling of {} texts", texts.len()))
+            }
+            "v1.compose.check" => {
+                let draft: crate::compose::Draft = p.de("draft")?;
+                let warnings = self.check_before_send(&draft)?;
+                let n = warnings.len();
+                (to(warnings)?, format!("checked a message before sending: {n} warnings"))
+            }
+            "v1.compose.writing_words" => {
+                whole()?;
+                let words = self.writing_words(p.0["messages"].as_u64().unwrap_or(1_500) as usize, p.0["limit"].as_u64().unwrap_or(5_000) as usize)?;
+                let n = words.len();
+                (to(words)?, format!("listed {n} words for completion"))
+            }
+            "v1.compose.checks" => (to(self.send_checks()?)?, "read the checks before sending".to_string()),
+            "v1.compose.checks_set" => {
+                let checks: crate::send_checks::Checks = serde_json::from_value(p.0.clone()).map_err(Error::from)?;
+                self.set_send_checks(&checks)?;
+                (serde_json::json!(true), format!("checks before sending: attachment {}, spam {}", checks.attachment, checks.spam))
             }
             "v1.compose.spell_languages" => (to(crate::spell::languages()?)?, "listed the spelling languages".to_string()),
             "v1.compose.spell_add" => {
@@ -1807,6 +2077,13 @@ impl Library {
                 let action: Option<crate::triage::Action> = if p.0["action"].is_null() { None } else { Some(p.de("action")?) };
                 let id = self.set_sender_rule_in(&pattern, &kind, action.as_ref(), &p.opt_str("note").unwrap_or_default(), &p.opt_str("mailbox").unwrap_or_default())?;
                 (json!({ "id": id }), format!("{kind} {pattern}"))
+            }
+            "v1.spam.high_priority" => (to(self.high_priority_senders()?)?, "high priority senders".into()),
+            "v1.spam.high_priority_set" => {
+                let pattern = p.str("pattern")?;
+                let on = p.0["on"].as_bool().ok_or_else(|| bad("on: true or false"))?;
+                self.set_high_priority(&pattern, on, &p.opt_str("mailbox").unwrap_or_default())?;
+                (json!({}), format!("{pattern} {}", if on { "marked high priority" } else { "no longer high priority" }))
             }
             "v1.spam.rule_remove" => {
                 let key = p.str("key")?;

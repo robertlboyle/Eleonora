@@ -234,6 +234,11 @@ impl Library {
         if doubled > 0 {
             said.push(format!("{doubled} messages the search index held twice written once"));
         }
+        // (and holding every message: an index file Windows refused once lost some, before 2.0.19)
+        let missing = self.repair_index_missing(&crate::progress::Silent)?;
+        if missing > 0 {
+            said.push(format!("{missing} messages missing from the search index added"));
+        }
 
         // 3. what the database's planner knows (a sample per index: seconds, not minutes)
         step(3, "updating the database's statistics for its indexes");

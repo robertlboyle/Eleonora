@@ -4,9 +4,19 @@
 //! Each commit records the highest message id it covers (the commit payload). Messages
 //! stored after that (a crash between the database commit and the index commit) are
 //! added again when the library opens for writing.
+//!
+//! **One failed write never stops the mail.** Windows can refuse to create one new index file (error 5: an antivirus or
+//! indexing program looking at the folder, or its permissions), Tantivy's writer stops for good
+//! after an indexing thread's I/O error ("killed"), and since the index is written in the same
+//! step as the database, every later message stored, and so every later check of the account,
+//! failed with it until Eleonora was restarted. Now an edit the writer can't take is only noted
+//! (`trouble`, `unsaved_ids`), the mail is stored as usual, and the library opens a new writer and
+//! does everything since the last save again (`Library::save_index`).
 
-use std::path::Path;
-use std::sync::Mutex;
+use std::collections::BTreeSet;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use tantivy::collector::{Count, TopDocs};
@@ -15,6 +25,8 @@ use tantivy::schema::{
     DateOptions, DateTimePrecision, FAST, Field, INDEXED, IndexRecordOption, NumericOptions, STORED, Schema,
     TextFieldIndexing, TextOptions,
 };
+use tantivy::directory::error::{DeleteError, LockError, OpenReadError, OpenWriteError};
+use tantivy::directory::{Directory, DirectoryLock, FileHandle, Lock, MmapDirectory, WatchCallback, WatchHandle, WritePtr};
 use tantivy::{DateTime, Index, IndexReader, IndexWriter, Order, ReloadPolicy, TantivyDocument, Term};
 
 use crate::error::{Error, Result};
@@ -378,22 +390,97 @@ pub struct SearchIndex {
     reader: IndexReader,
     pub fields: Fields,
     writer: Mutex<Option<IndexWriter>>,
+    /// The writer's threads and memory (`start_writing`), to open it again after a failure.
+    writing: Mutex<Option<(usize, usize)>>,
+    /// Why the writer failed (Some): the edits since the last save are lost from it and are
+    /// done again once a new writer is open (`recover`).
+    trouble: Mutex<Option<String>>,
+    /// The messages added, replaced, or deleted since the last save (what a failure loses).
+    touched: Mutex<BTreeSet<u64>>,
+    /// Tests: the index folder refuses new files, as Windows did ("Access is denied").
+    #[cfg_attr(not(test), allow(dead_code))]
+    refuse_writes: Arc<AtomicBool>,
+    /// When a failed writer may be opened again, and the wait after the next failure: the first
+    /// try at once, then 1, 2, 4… minutes up to 30, since each try does every edit since the
+    /// last save again.
+    retry: Mutex<(Option<Instant>, Duration)>,
+}
+
+/// The index folder (Tantivy's own `MmapDirectory`), with a switch for tests that makes creating
+/// a file fail as Windows refused it (error 5); never set outside tests.
+#[derive(Clone, Debug)]
+struct IndexFolder {
+    inner: MmapDirectory,
+    refuse_writes: Arc<AtomicBool>,
+}
+
+impl Directory for IndexFolder {
+    fn get_file_handle(&self, path: &Path) -> std::result::Result<Arc<dyn FileHandle>, OpenReadError> {
+        self.inner.get_file_handle(path)
+    }
+    fn delete(&self, path: &Path) -> std::result::Result<(), DeleteError> {
+        self.inner.delete(path)
+    }
+    fn exists(&self, path: &Path) -> std::result::Result<bool, OpenReadError> {
+        self.inner.exists(path)
+    }
+    fn open_write(&self, path: &Path) -> std::result::Result<WritePtr, OpenWriteError> {
+        if self.refuse_writes.load(Ordering::SeqCst) {
+            let denied = std::io::Error::new(std::io::ErrorKind::PermissionDenied, "Access is denied. (os error 5)");
+            return Err(OpenWriteError::wrap_io_error(denied, PathBuf::from(path)));
+        }
+        self.inner.open_write(path)
+    }
+    fn atomic_read(&self, path: &Path) -> std::result::Result<Vec<u8>, OpenReadError> {
+        self.inner.atomic_read(path)
+    }
+    fn atomic_write(&self, path: &Path, data: &[u8]) -> std::io::Result<()> {
+        self.inner.atomic_write(path, data)
+    }
+    fn acquire_lock(&self, lock: &Lock) -> std::result::Result<DirectoryLock, LockError> {
+        self.inner.acquire_lock(lock)
+    }
+    fn watch(&self, watch_callback: WatchCallback) -> tantivy::Result<WatchHandle> {
+        self.inner.watch(watch_callback)
+    }
+    fn sync_directory(&self) -> std::io::Result<()> {
+        self.inner.sync_directory()
+    }
 }
 
 impl SearchIndex {
     pub fn open(dir: &Path) -> Result<SearchIndex> {
         std::fs::create_dir_all(dir).map_err(|source| Error::Io { context: format!("creating {}", dir.display()), source })?;
         let (schema, fields) = schema();
+        let refuse_writes = Arc::new(AtomicBool::new(false));
+        let inner = MmapDirectory::open(dir).map_err(|e| Error::Other(format!("opening the search index at {}: {e}", dir.display())))?;
+        let folder = IndexFolder { inner, refuse_writes: refuse_writes.clone() };
         let index = if dir.join("meta.json").exists() {
-            Index::open_in_dir(dir)?
+            Index::open(folder)?
         } else {
-            Index::create_in_dir(dir, schema.clone())?
+            Index::create(folder, schema.clone(), tantivy::IndexSettings::default())?
         };
         if index.schema() != schema {
-            return Err(Error::Other("the search index was made by another version: rebuild it (eudora reindex)".into()));
+            return Err(Error::Other("the search index was made by another version: rebuild it (eleonora-cli reindex)".into()));
         }
         let reader = index.reader_builder().reload_policy(ReloadPolicy::Manual).try_into()?;
-        Ok(SearchIndex { index, reader, fields, writer: Mutex::new(None) })
+        Ok(SearchIndex {
+            index,
+            reader,
+            fields,
+            writer: Mutex::new(None),
+            writing: Mutex::new(None),
+            trouble: Mutex::new(None),
+            touched: Mutex::new(BTreeSet::new()),
+            refuse_writes,
+            retry: Mutex::new((None, Duration::from_secs(60))),
+        })
+    }
+
+    /// Tests: makes the index folder refuse new files (Windows' "Access is denied"), or not.
+    #[cfg(test)]
+    pub(crate) fn refuse_writes(&self, on: bool) {
+        self.refuse_writes.store(on, Ordering::SeqCst);
     }
 
     /// Opens the writer: `threads` indexing threads sharing `memory` bytes.
@@ -403,6 +490,75 @@ impl SearchIndex {
             let threads = threads.clamp(1, 8);
             let memory = memory.max(threads * 20 * 1024 * 1024);
             *writer = Some(self.index.writer_with_num_threads(threads, memory)?);
+            *self.writing.lock().unwrap() = Some((threads, memory));
+        }
+        Ok(())
+    }
+
+    /// Why the writer failed, while it hasn't been opened again (`recover`).
+    pub fn trouble(&self) -> Option<String> {
+        self.trouble.lock().unwrap().clone()
+    }
+
+    /// The messages edited since the last save: after a failure, what has to be done again.
+    pub fn unsaved_ids(&self) -> Vec<u64> {
+        self.touched.lock().unwrap().iter().copied().collect()
+    }
+
+    /// Notes a failed edit or save: from then on edits are only noted until `recover`.
+    fn failed(&self, e: &dyn std::fmt::Display) {
+        let mut trouble = self.trouble.lock().unwrap();
+        if trouble.is_none() {
+            *trouble = Some(e.to_string());
+        }
+    }
+
+    /// Opens a new writer in place of one that failed (the old one is closed first: it holds the
+    /// index's lock). The edits since the last save aren't in it: the caller does them again
+    /// (`unsaved_ids`, and every message after the last save's highest id). The noted ids stay
+    /// until a save works.
+    pub fn recover(&self) -> Result<()> {
+        let Some((threads, memory)) = *self.writing.lock().unwrap() else {
+            return Err(Error::Other("the index isn't open for writing".into()));
+        };
+        let mut writer = self.writer.lock().unwrap();
+        drop(writer.take());
+        *writer = Some(self.index.writer_with_num_threads(threads, memory)?);
+        *self.trouble.lock().unwrap() = None;
+        Ok(())
+    }
+
+    /// Whether a failed writer may be tried again now (`recover`).
+    pub fn may_try_again(&self) -> bool {
+        self.retry.lock().unwrap().0.is_none_or(|at| Instant::now() >= at)
+    }
+
+    /// Records a try at mending the writer: worked (the next failure is tried at once), or not
+    /// (the next try after a wait twice as long as the last, up to 30 minutes).
+    pub fn tried_again(&self, worked: bool) {
+        let mut retry = self.retry.lock().unwrap();
+        if worked {
+            *retry = (None, Duration::from_secs(60));
+        } else {
+            let wait = retry.1;
+            *retry = (Some(Instant::now() + wait), (wait * 2).min(Duration::from_secs(30 * 60)));
+        }
+    }
+
+    /// Runs one edit on the writer: noted first (a failure loses every edit since the last
+    /// save), skipped while the writer has failed, and a failure only noted, never the caller's
+    /// error, so the mail it belongs to is stored all the same.
+    fn edit(&self, id: u64, run: impl FnOnce(&IndexWriter) -> Result<()>) -> Result<()> {
+        let guard = self.writer.lock().unwrap();
+        // (failed: no writer at all when opening a new one failed too)
+        if self.trouble.lock().unwrap().is_some() {
+            self.touched.lock().unwrap().insert(id);
+            return Ok(());
+        }
+        let writer = guard.as_ref().ok_or_else(|| Error::Other("the index isn't open for writing".into()))?;
+        self.touched.lock().unwrap().insert(id);
+        if let Err(e) = run(writer) {
+            self.failed(&e);
         }
         Ok(())
     }
@@ -454,22 +610,43 @@ impl SearchIndex {
         Ok(twice.into_iter().collect())
     }
 
+    /// Every message the index holds an entry for (as saved last).
+    pub fn indexed_ids(&self) -> Result<IdSet> {
+        let searcher = self.reader.searcher();
+        let mut ids = Vec::with_capacity(searcher.num_docs() as usize);
+        for segment in searcher.segment_readers() {
+            let column = segment.fast_fields().u64("id")?;
+            let alive = segment.alive_bitset();
+            for doc in 0..segment.max_doc() {
+                if alive.is_some_and(|a| !a.is_alive(doc)) {
+                    continue;
+                }
+                if let Some(id) = column.first(doc) {
+                    ids.push(id);
+                }
+            }
+        }
+        Ok(IdSet::new(ids))
+    }
+
     /// Replaces a message's entry (e.g. it's now in one more folder).
     pub fn replace(&self, d: &IndexDoc) -> Result<()> {
         let doc = self.document(d);
-        let writer = self.writer.lock().unwrap();
-        let writer = writer.as_ref().ok_or_else(|| Error::Other("the index isn't open for writing".into()))?;
-        writer.delete_term(Term::from_field_u64(self.fields.id, d.id));
-        writer.add_document(doc)?;
-        Ok(())
+        let term = Term::from_field_u64(self.fields.id, d.id);
+        self.edit(d.id, |writer| {
+            writer.delete_term(term);
+            writer.add_document(doc)?;
+            Ok(())
+        })
     }
 
     /// Removes a message's entry.
     pub fn delete(&self, id: u64) -> Result<()> {
-        let writer = self.writer.lock().unwrap();
-        let writer = writer.as_ref().ok_or_else(|| Error::Other("the index isn't open for writing".into()))?;
-        writer.delete_term(Term::from_field_u64(self.fields.id, id));
-        Ok(())
+        let term = Term::from_field_u64(self.fields.id, id);
+        self.edit(id, |writer| {
+            writer.delete_term(term);
+            Ok(())
+        })
     }
 
     pub fn delete_all(&self) -> Result<()> {
@@ -480,13 +657,23 @@ impl SearchIndex {
     }
 
     /// Makes everything added so far searchable, recording the highest id it covers.
+    /// A writer that failed (`trouble`) saves nothing: it says why, and `recover` comes first.
     pub fn commit(&self, max_id: i64) -> Result<()> {
         {
             let mut guard = self.writer.lock().unwrap();
+            if let Some(why) = self.trouble() {
+                return Err(Error::Other(format!("search index: {why}")));
+            }
             let writer = guard.as_mut().ok_or_else(|| Error::Other("the index isn't open for writing".into()))?;
-            let mut prepared = writer.prepare_commit()?;
-            prepared.set_payload(&serde_json::json!({ "max_id": max_id, "version": INDEX_VERSION }).to_string());
-            prepared.commit()?;
+            let saved = writer.prepare_commit().and_then(|mut prepared| {
+                prepared.set_payload(&serde_json::json!({ "max_id": max_id, "version": INDEX_VERSION }).to_string());
+                prepared.commit()
+            });
+            if let Err(e) = saved {
+                self.failed(&e);
+                return Err(e.into());
+            }
+            self.touched.lock().unwrap().clear();
         }
         self.reader.reload()?;
         Ok(())
@@ -777,5 +964,52 @@ mod tests {
         index.reload().unwrap();
         assert_eq!(index.search("budget", 10, SortOrder::Newest).unwrap().ids, vec![1]);
         assert!(index.duplicate_ids().unwrap().is_empty());
+    }
+
+    /// Windows refusing one new index file ("Access is denied", error 5) and Tantivy's
+    /// writer stayed dead, so every message added after it failed until a restart.
+    #[test]
+    fn a_refused_index_file_is_noted_and_a_new_writer_carries_on() {
+        let dir = tempfile::tempdir().unwrap();
+        let index = SearchIndex::open(dir.path()).unwrap();
+        index.start_writing(2, 50_000_000).unwrap();
+        index.add(&doc(1, "Ann <ann@x.com>", "Budget", "the numbers")).unwrap();
+        index.commit(1).unwrap();
+
+        index.refuse_writes(true);
+        index.add(&doc(2, "Bob <bob@y.com>", "Lunch", "at noon")).unwrap();
+        let e = index.commit(2).unwrap_err().to_string();
+        assert!(e.contains("Access is denied"), "{e}");
+        assert!(index.trouble().is_some());
+        // edits after the failure don't fail: they're noted for later
+        index.add(&doc(3, "Cy <cy@z.com>", "Lunch again", "at one")).unwrap();
+        index.delete(1).unwrap();
+        assert_eq!(index.unsaved_ids(), vec![1, 2, 3]);
+        assert!(index.commit(3).is_err(), "a failed writer saves nothing until it's opened again");
+
+        // the folder lets files be made again: a new writer, the lost edits done again
+        index.refuse_writes(false);
+        index.recover().unwrap();
+        assert!(index.trouble().is_none());
+        index.add(&doc(2, "Bob <bob@y.com>", "Lunch", "at noon")).unwrap();
+        index.add(&doc(3, "Cy <cy@z.com>", "Lunch again", "at one")).unwrap();
+        index.commit(3).unwrap();
+        assert!(index.unsaved_ids().is_empty());
+        let mut found = index.search("lunch", 10, SortOrder::Newest).unwrap().ids;
+        found.sort();
+        assert_eq!(found, vec![2, 3]);
+        assert_eq!(index.committed_max_id().unwrap(), 3);
+    }
+
+    #[test]
+    fn a_failed_writer_waits_longer_after_each_failed_try() {
+        let dir = tempfile::tempdir().unwrap();
+        let index = SearchIndex::open(dir.path()).unwrap();
+        assert!(index.may_try_again());
+        index.tried_again(false);
+        assert!(!index.may_try_again());
+        assert_eq!(index.retry.lock().unwrap().1, Duration::from_secs(120));
+        index.tried_again(true);
+        assert!(index.may_try_again());
     }
 }

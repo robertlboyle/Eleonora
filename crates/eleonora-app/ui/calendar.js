@@ -590,6 +590,23 @@ function calAgenda(rows, found) {
 
 const calResponse = { accepted: "accepted", tentativelyAccepted: "maybe", declined: "declined", notResponded: "hasn't answered", none: "", organizer: "organizer" };
 
+/** Text with its web links clickable (they open in the browser, or Zoom's app). */
+function calLinkedText(text, cls) {
+  const box = el("div", cls);
+  let at = 0;
+  for (const m of text.matchAll(/https?:\/\/[^\s<>"')\]]+/g)) {
+    const url = m[0].replace(/[.,;:!?]+$/, "");
+    box.append(document.createTextNode(text.slice(at, m.index)));
+    const a = el("a", "", url);
+    a.href = "#";
+    a.addEventListener("click", (ev) => { ev.preventDefault(); openLink(url); });
+    box.append(a);
+    at = m.index + url.length;
+  }
+  box.append(document.createTextNode(text.slice(at)));
+  return box;
+}
+
 /** An event whole: when, where, who, the meeting link. */
 async function calShowEvent(id) {
   let v;
@@ -616,10 +633,18 @@ async function calShowEvent(id) {
   if (!e.is_organizer && calResponse[e.response]) line("You", calResponse[e.response]);
   if (e.reminder != null) line("Reminder", e.reminder === 0 ? "at the start" : `${e.reminder} minutes before`);
   if (e.cancelled) line("Status", "Cancelled");
-  if (e.preview) {
-    const p = el("p", "cal-dpreview", e.preview);
-    box.append(p);
+  if (e.join_url) {
+    const row = el("div", "cal-dline");
+    const a = el("a", "cal-invite-link", e.join_url);
+    a.href = "#";
+    a.addEventListener("click", (ev) => { ev.preventDefault(); openLink(e.join_url); });
+    const value = el("span", "cal-dvalue");
+    value.append(a);
+    row.append(el("span", "cal-dlabel", meetingKind(e.join_url)), value);
+    box.append(row);
   }
+  // the event's whole text (passcodes, dial-in numbers, links), else its preview
+  if (e.notes || e.preview) box.append(calLinkedText(e.notes || e.preview, "cal-dpreview cal-dnotes"));
   const buttons = [];
   if (e.is_organizer && calState.calendars?.find((c) => c.id === v.calendar)?.can_edit !== false) buttons.push({ label: "Edit", value: "edit" });
   buttons.push({ label: "Send as .ics…", value: "ics" });
@@ -1595,15 +1620,24 @@ async function proposeNewTime(inv, after) {
   } catch (err) { showError("Proposing a new time", err); }
 }
 
-/** An invitation's lines and buttons (the Invites view and the email's bar share them). */
-function calInviteParts(inv, after, fromEmail) {
+/** A meeting's title, time, who and where, and what else is on the calendar then (an
+ *  invitation on the calendar, or one read from the email's invite file). */
+function calInviteFacts(inv, status) {
   const body = el("div", "cal-trip-body");
   body.append(el("div", "cal-trip-title", inv.subject || "(no subject)"));
   body.append(el("div", "cal-trip-when", calInviteWhen(inv)));
-  const details = [inv.organizer && `From ${inv.organizer}`, inv.location, inv.attendees > 1 && `${inv.attendees} people`, inv.series && "a series: your answer covers every meeting in it"].filter(Boolean);
+  const details = [inv.organizer && `From ${inv.organizer}`, inv.location, inv.attendees > 1 && `${inv.attendees} people`, inv.series && "a series: your answer covers every meeting in it", inv.repeats && "it repeats"].filter(Boolean);
   if (details.length) body.append(el("div", "cal-trip-details", details.join(" · ")));
-  const [said, kind] = inv.cancelled ? ["The organizer canceled it", "off"] : CAL_ANSWERS[inv.response] || [inv.response, ""];
-  body.append(el("span", `cal-trip-status ${kind}`, said));
+  if (inv.join_url) {
+    const link = el("a", "cal-invite-link", inv.join_url);
+    link.href = "#";
+    link.title = "Join the meeting";
+    link.addEventListener("click", (ev) => { ev.preventDefault(); openLink(inv.join_url); });
+    const row = el("div", "cal-trip-details");
+    row.append(document.createTextNode(`${meetingKind(inv.join_url)}: `), link);
+    body.append(row);
+  }
+  if (status) body.append(status);
   // what else is on the calendar then
   const clash = el("div", "cal-invite-conflicts");
   if (inv.conflicts.length) {
@@ -1614,6 +1648,44 @@ function calInviteParts(inv, after, fromEmail) {
     clash.textContent = "No conflicts: nothing else on your calendar then.";
   }
   if (clash.childNodes.length) body.append(clash);
+  return body;
+}
+
+/** Which service a meeting link is for, in words (the services meeting_links.rs knows; the core
+ *  has already decided the link is a meeting's, so the host is enough to name it). */
+const MEETING_SERVICES = [
+  [/^meet\.google\.com$/, "Google Meet"], [/(^|\.)teams\.(microsoft|live)\.com$|(^|\.)teams\.cloud\.microsoft$/, "Microsoft Teams"],
+  [/(^|\.)zoom(gov)?\.(us|com)$/, "Zoom"], [/(^|\.)webex\.com$/, "Webex"],
+  [/(^|\.)gotowebinar\.com$/, "GoTo Webinar"], [/(^|\.)(gotomeeting\.com|gotomeet\.me)$|^(meet|app)\.goto\.com$/, "GoTo Meeting"],
+  [/ringcentral\.com$/, "RingCentral Video"], [/^meet(ing)?\.zoho\./, "Zoho Meeting"], [/^join\.me$/, "join.me"],
+  [/^meet\.jit\.si$/, "Jitsi Meet"], [/^8x8\.vc$/, "8x8 Meet"], [/(^|\.)whereby\.com$/, "Whereby"], [/^app\.slack\.com$/, "Slack huddle"],
+  [/(^|\.)pexip\.me$/, "Pexip"], [/\.daily\.co$/, "Daily"], [/(^|\.)bigmarker\.com$/, "BigMarker"], [/(^|\.)streamyard\.com$/, "StreamYard"],
+  [/^meetings\.dialpad\.com$/, "Dialpad Meetings"], [/lifesizecloud\.com$/, "Lifesize"], [/(^|\.)livestorm\.co$/, "Livestorm"],
+  [/\.adobeconnect\.com$/, "Adobe Connect"], [/\.clickmeeting\.com$/, "ClickMeeting"], [/(^|\.)join\.gong\.io$/, "Gong"],
+  [/freeconferencecall\.com$/, "FreeConferenceCall"], [/^app\.gather\.town$/, "Gather"], [/(^|\.)riverside\.fm$/, "Riverside"],
+  [/demio\.com$/, "Demio"], [/(^|\.)airmeet\.com$/, "Airmeet"], [/^event\.on24\.com$/, "ON24"],
+];
+function meetingKind(url) {
+  const host = (() => { try { return new URL(url).hostname.toLowerCase(); } catch { return ""; } })();
+  return MEETING_SERVICES.find(([re]) => re.test(host))?.[1] || "Online meeting";
+}
+
+/** Reports an invitation as spam and blocks its sender: nothing is sent to them. */
+async function calInviteSpam(inv, run, after) {
+  const who = inv.organizer || "the sender";
+  if (!(await askYesNo("Spam: block the sender", `Mark “${inv.subject}” as spam and block ${who}? Nothing is sent to them: no answer of any kind. The meeting leaves your calendar${inv.series ? " (every meeting in the series)" : ""}, the email goes to Spam, and their mail goes to Spam from now on.`, "Mark as spam and block", "Cancel"))) return;
+  try {
+    const said = await run();
+    status(`Spam: ${said.join("; ")}.`);
+    calInvitesCount();
+    after?.();
+  } catch (err) { showError("Marking the invitation as spam", err); }
+}
+
+/** An invitation's lines and buttons (the Invites view and the email's bar share them). */
+function calInviteParts(inv, after, fromEmail) {
+  const [said, kind] = inv.cancelled ? ["The organizer canceled it", "off"] : CAL_ANSWERS[inv.response] || [inv.response, ""];
+  const body = calInviteFacts(inv, el("span", `cal-trip-status ${kind}`, said));
   const actions = el("div", "cal-trip-actions");
   const button = (label, act, cls = "") => { const b = el("button", `cal-trip-btn ${cls}`, label); b.addEventListener("click", act); actions.append(b); };
   // (someone else's calendar shared with the user, or no answers asked: no answer buttons)
@@ -1627,17 +1699,15 @@ function calInviteParts(inv, after, fromEmail) {
   // ignore: out of Invites, still on the calendar on its day, no answer sent
   if (!inv.cancelled && !inv.no_answer) button("Ignore", () => calIgnoreInvite(inv.event, true, inv.subject, inv.series, after));
   // spam
-  button("Spam", async () => {
-    const who = inv.organizer || "the sender";
-    if (!(await askYesNo("Invitation is spam", `Mark “${inv.subject}” as spam? Nothing is sent to ${who}: no answer of any kind. The meeting leaves your calendar${inv.series ? " (every meeting in the series)" : ""}, the email goes to Spam, and mail from ${who.replace(/^.*<|>$/g, "")} goes to Spam from now on.`, "Mark as spam", "Cancel"))) return;
-    try {
-      const said = await invoke("invite_spam", { event: inv.event, series: inv.series });
-      status(`Spam: ${said.join("; ")}.`);
-      calInvitesCount();
-      after?.();
-    } catch (err) { showError("Marking the invitation as spam", err); }
-  }, "danger-soft");
+  button("Spam (Block Sender)…", () => calInviteSpam(inv, () => (fromEmail && inv.message ? invoke("invitation_spam", { id: inv.message }) : invoke("invite_spam", { event: inv.event, series: inv.series })), after), "danger-soft");
   if (inv.join_url) button("Join the meeting", () => openLink(inv.join_url));
+  // delete as the calendar does: declines someone else's meeting (they're told)
+  button("Delete…", async () => {
+    try {
+      const v = await invoke("calendar_event", { id: inv.event });
+      if (await calDeleteEvent({ ...v, id: inv.event })) { calInvitesCount(); after?.(); }
+    } catch (err) { showError("Deleting the meeting", err); }
+  });
   button("Show in calendar", async () => {
     if (fromEmail) await openCalendar();
     calState.day = calMidnight(new Date(inv.start * 1000));
@@ -1725,8 +1795,9 @@ async function showInviteBar(m) {
     const name = found.summary || m.subject;
     const added = found.added || store.get(`inviteAdded:${m.id}`, null);
     const answered = { accept: "Accepted", tentative: "Tentative", decline: "Declined" }[found.answered];
-    const body = el("div", "cal-trip-body");
-    body.append(el("span", `cal-trip-status ${answered ? (found.answered === "decline" ? "off" : "ok") : "ask"}`, answered ? `${answered} by email` : "Invitation"));
+    const mark = el("span", `cal-trip-status ${answered ? (found.answered === "decline" ? "off" : "ok") : "ask"}`, answered ? `${answered} by email` : "Invitation");
+    const body = found.meeting ? calInviteFacts(found.meeting, mark) : el("div", "cal-trip-body");
+    if (!found.meeting) body.append(mark);
     body.append(document.createTextNode(
       answered ? ` You answered “${name}”; the organizer's calendar records it from your email.${added ? " It's on your calendar." : ""}`
       : added ? ` “${name}” is on your calendar. You can still answer the organizer.`
@@ -1779,6 +1850,15 @@ async function showInviteBar(m) {
       });
       actions.append(add);
     }
+    const meeting = found.meeting || { subject: name };
+    if (meeting.join_url) {
+      const join = el("button", "cal-trip-btn", "Join the meeting");
+      join.addEventListener("click", () => openLink(meeting.join_url));
+      actions.append(join);
+    }
+    const spam = el("button", "cal-trip-btn danger-soft", "Spam (Block Sender)…");
+    spam.addEventListener("click", () => calInviteSpam({ ...meeting, organizer: meeting.organizer || m.from?.[0]?.address }, () => invoke("invitation_spam", { id: m.id }), null));
+    actions.append(spam);
   } else {
     const item = el("div", "cal-trip-item");
     const mark = el("div", "cal-trip-icon");

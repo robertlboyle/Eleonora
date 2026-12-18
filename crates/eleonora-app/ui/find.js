@@ -9,10 +9,10 @@ function textFinder(places) {
   let at = -1;
 
   function styled(doc) {
-    if (doc.getElementById("eudora-find-style")) return;
+    if (doc.getElementById("eleonora-find-style")) return;
     const s = doc.createElement("style");
-    s.id = "eudora-find-style";
-    s.textContent = "::highlight(eudora-find){background:#ffe066;color:#000}::highlight(eudora-find-now){background:#ff9632;color:#000}";
+    s.id = "eleonora-find-style";
+    s.textContent = "::highlight(eleonora-find){background:#ffe066;color:#000}::highlight(eleonora-find-now){background:#ff9632;color:#000}";
     (doc.head || doc.documentElement).append(s);
   }
 
@@ -25,8 +25,8 @@ function textFinder(places) {
       styled(doc);
       const mine = matches.filter((m, i) => m.doc === doc && i !== at).map((m) => m.range);
       const now = matches.filter((m, i) => m.doc === doc && i === at).map((m) => m.range);
-      win.CSS.highlights.set("eudora-find", new win.Highlight(...mine));
-      win.CSS.highlights.set("eudora-find-now", new win.Highlight(...now));
+      win.CSS.highlights.set("eleonora-find", new win.Highlight(...mine));
+      win.CSS.highlights.set("eleonora-find-now", new win.Highlight(...now));
     }
   }
 

@@ -217,6 +217,11 @@ pub(crate) fn secret_names(conn: &rusqlite::Connection) -> Result<Vec<String>> {
     let dav: Vec<String> = stmt.query_map([], |r| r.get(0))?.collect::<rusqlite::Result<_>>()?;
     names.extend(dav.iter().map(|a| format!("dav:{}", a.to_lowercase())));
     names.push("sync-key".into());
+    // your S/MIME private keys (one per address your certificate names)
+    let own: Option<String> = conn.query_row("SELECT value FROM settings_items WHERE key = 'smime-own'", [], |r| r.get(0)).ok();
+    if let Some(map) = own.and_then(|v| serde_json::from_str::<std::collections::BTreeMap<String, serde_json::Value>>(&v).ok()) {
+        names.extend(map.keys().map(|a| format!("smime:{}", a.to_lowercase())));
+    }
     names.extend(["spamhaus-dqs", "maps:google", "zoom:app"].map(String::from));
     let twos: Option<String> = conn.query_row("SELECT value FROM settings_items WHERE key = 'twos-user'", [], |r| r.get(0)).ok();
     if let Some(user) = twos.filter(|u| !u.trim().is_empty()) {
@@ -230,7 +235,7 @@ pub(crate) fn secret_names(conn: &rusqlite::Connection) -> Result<Vec<String>> {
 fn secret_allowed(name: &str) -> bool {
     let address = |rest: &str| !rest.is_empty() && rest.len() <= 320 && rest.contains('@') && !rest.chars().any(|c| c.is_control() || c.is_whitespace());
     matches!(name, "sync-key" | "spamhaus-dqs" | "maps:google" | "zoom:app")
-        || ["imap:", "smtp:", "dav:"].iter().any(|p| name.strip_prefix(p).is_some_and(address))
+        || ["imap:", "smtp:", "dav:", "smime:"].iter().any(|p| name.strip_prefix(p).is_some_and(address))
         || name.strip_prefix("twos:").is_some_and(|u| !u.is_empty() && u.len() <= 200 && !u.chars().any(char::is_control))
 }
 
@@ -407,7 +412,7 @@ fn lock(root: &Path) -> Result<File> {
     Ok(file)
 }
 
-fn gb(bytes: u64) -> String {
+pub fn gb(bytes: u64) -> String {
     format!("{:.1} GB", bytes as f64 / 1e9)
 }
 
@@ -446,7 +451,7 @@ fn write_backup<W: Write>(root: &Path, options: &BackupOptions, scratch: &Path, 
     let library_id: String = conn.query_row("SELECT value FROM meta WHERE key = 'library_id'", [], |r| r.get(0)).unwrap_or_default();
 
     // the database, whole and consistent, beside the backup (deleted when done)
-    let db_copy = scratch.join(format!("eudora-database-{}.tmp", std::process::id()));
+    let db_copy = scratch.join(format!("eleonora-database-{}.tmp", std::process::id()));
     let _ = std::fs::remove_file(&db_copy);
     progress.report(0, 0, &format!("Copying the database ({})…", gb(sizes(root)?.database)));
     conn.execute("VACUUM INTO ?1", [db_copy.to_string_lossy()])?;
@@ -833,7 +838,32 @@ pub fn restore_rest(input: impl Read, header: &Header, dest: &Path, password: Op
     if dest.exists() && std::fs::read_dir(dest).context(|| format!("reading {}", dest.display()))?.next().is_some() {
         return Err(Error::Other(format!("{} isn't empty: restore into an empty folder, or replace the library there", dest.display())));
     }
-    restore_body(input, header, dest, password, progress, false)
+    restore_body(input, header, dest, password, progress, Mode::Restore)
+}
+
+/// Takes a backup's library out into `dest` (an empty folder) to import mail from it
+/// (`backup_import`), which isn't a restore: no secret goes into this computer's credential store,
+/// the search indexes are left out, and with `database_only` only the database (the stream's
+/// first file) is read, enough to list what the backup holds, however big it is.
+pub fn extract_for_import(backup: &Path, dest: &Path, password: Option<&str>, database_only: bool, progress: &dyn Progress) -> Result<Header> {
+    let parts = backup_parts(backup)?;
+    let mut input = Joined { parts, next: 0, file: None };
+    let header = read_header(&mut input)?;
+    if dest.exists() && std::fs::read_dir(dest).context(|| format!("reading {}", dest.display()))?.next().is_some() {
+        return Err(Error::Other(format!("{} isn't empty", dest.display())));
+    }
+    restore_body(input, &header, dest, password, progress, Mode::Import { database_only })?;
+    Ok(header)
+}
+
+/// What `restore_body` does with what it reads.
+#[derive(Clone, Copy, PartialEq)]
+enum Mode {
+    Restore,
+    /// A copy to a phone cut off and picked up again (`resume_rest`).
+    Resume,
+    /// For importing from (`extract_for_import`).
+    Import { database_only: bool },
 }
 
 /// Goes on with a copy to a phone that was cut off: `dest` holds what came before, and the
@@ -841,7 +871,7 @@ pub fn restore_rest(input: impl Read, header: &Header, dest: &Path, password: Op
 /// stream didn't name (a file cut off half way, one the computer has since let go) is deleted,
 /// so the folder holds exactly the library sent.
 pub fn resume_rest(input: impl Read, header: &Header, dest: &Path, password: Option<&str>, progress: &dyn Progress) -> Result<RestoreReport> {
-    restore_body(input, header, dest, password, progress, true)
+    restore_body(input, header, dest, password, progress, Mode::Resume)
 }
 
 /// Every file under `dest` (path with '/', size), but the mark of an unfinished copy.
@@ -867,7 +897,9 @@ pub fn files_in(dest: &Path) -> Vec<(String, u64)> {
     out
 }
 
-fn restore_body(input: impl Read, header: &Header, dest: &Path, password: Option<&str>, progress: &dyn Progress, resume: bool) -> Result<RestoreReport> {
+fn restore_body(input: impl Read, header: &Header, dest: &Path, password: Option<&str>, progress: &dyn Progress, mode: Mode) -> Result<RestoreReport> {
+    let resume = mode == Mode::Resume;
+    let importing = matches!(mode, Mode::Import { .. });
     let mut named = std::collections::HashSet::new();
     if header.encrypted {
         progress.report(0, 0, "Checking the password…");
@@ -936,6 +968,10 @@ fn restore_body(input: impl Read, header: &Header, dest: &Path, password: Option
                     hash.update(&value);
                     // (only the kinds of secret a backup holds: a changed backup file can't put
                     // anything else, a sign-in for instance, into the credential store)
+                    if importing {
+                        // (an import takes mail, never this computer's passwords)
+                        continue;
+                    }
                     if !secret_allowed(&name) {
                         return Err(Error::Other(format!("the backup holds a secret it shouldn't ({}): not restored", name.chars().take(40).collect::<String>())));
                     }
@@ -948,6 +984,21 @@ fn restore_body(input: impl Read, header: &Header, dest: &Path, password: Option
                 hash.update(&size);
                 let size = u64::from_be_bytes(size);
                 let path = safe_path(dest, &name)?;
+                // (an import has no use for the search indexes: read past them)
+                if importing && kind_of(&name) == "indexes" {
+                    let mut left = size;
+                    while left > 0 {
+                        if progress.canceled() {
+                            return Err(Error::Canceled);
+                        }
+                        let n = (buf.len() as u64).min(left) as usize;
+                        r.take(&mut buf[..n])?;
+                        hash.update(&buf[..n]);
+                        left -= n as u64;
+                        done += n as u64;
+                    }
+                    continue;
+                }
                 if let Some(dir) = path.parent() {
                     std::fs::create_dir_all(dir).context(|| format!("creating {}", dir.display()))?;
                 }
@@ -964,12 +1015,16 @@ fn restore_body(input: impl Read, header: &Header, dest: &Path, password: Option
                     out.write_all(&buf[..n]).context(|| format!("writing {}", path.display()))?;
                     left -= n as u64;
                     done += n as u64;
-                    progress.report(done, total, &format!("Restoring: {} of {} (file {} of {}: {name})", gb(done), gb(total), report.files + report.kept + 1, header.files));
+                    progress.report(done, total, &format!("{}: {} of {} (file {} of {}: {name})", if importing { "Reading the backup" } else { "Restoring" }, gb(done), gb(total), report.files + report.kept + 1, header.files));
                 }
                 out.flush().context(|| format!("writing {}", path.display()))?;
                 named.insert(name);
                 report.files += 1;
                 report.bytes += size;
+                if mode == (Mode::Import { database_only: true }) {
+                    // the database comes first in every backup: that's all a look needs
+                    return Ok(report);
+                }
             }
             _ => return Err(Error::Other("the backup is damaged".into())),
         }

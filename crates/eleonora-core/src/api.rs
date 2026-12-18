@@ -373,6 +373,7 @@ pub const METHODS: &[Method] = &[
     Method { name: "v1.mail.move", permission: Some(Permission::Change), write: true, params: "{ids, from, to}", summary: "Files messages into another folder (the server too)" },
     Method { name: "v1.mail.mark", permission: Some(Permission::Change), write: true, params: "{ids, status?, priority?, label?, unlabel?}", summary: "Status, priority, labels" },
     Method { name: "v1.mail.delete", permission: Some(Permission::Delete), write: true, params: "{ids, from}", summary: "Moves messages to the account's Trash" },
+    Method { name: "v1.mail.shred", permission: Some(Permission::Delete), write: true, params: "{ids, from}", summary: "Deletes messages for good at once, the Trash skipped, here and on their servers (Shift+Delete)" },
     Method { name: "v1.mail.send", permission: Some(Permission::Send), write: true, params: "{draft: {from, to, cc?, bcc?, subject, html?, text?}, send_at?: unix seconds (Send Later), ai?: {model, provider, task, app} (an AI agent: what wrote it, kept in its AI mark)}", summary: "Sends a message: the user confirms it first unless they allowed this client to send without asking" },
     Method { name: "v1.mail.send_status", permission: Some(Permission::Send), write: false, params: "{send}", summary: "Whether a message waiting for the user was sent or refused" },
     Method { name: "v1.rules.list", permission: Some(Permission::RulesRead), write: false, params: "{}", summary: "The rules (filters)" },
@@ -882,6 +883,18 @@ impl Library {
                 let n = bytes.len();
                 Ok((json!({ "mime": mime, "data": base64::engine::general_purpose::STANDARD.encode(bytes) }), format!("attachment {part} of message {id} ({n} bytes)")))
             }
+            "v1.mail.shred" => {
+                let list = ids("ids")?;
+                let from = p["from"].as_i64().ok_or_else(|| Refusal::new(-32602, "from: the folder they're in"))?;
+                if !scope.folder_ok(from) {
+                    return Err(Refusal::new(-32001, "this program may not change that folder"));
+                }
+                for id in &list {
+                    scope.require(self, *id)?;
+                }
+                let n = self.shred(&list, from)?;
+                Ok((json!({ "shredded": n }), format!("shredded {n} messages from folder {from}: {}", short(&list))))
+            }
             "v1.mail.move" | "v1.mail.delete" => {
                 let list = ids("ids")?;
                 let from = p["from"].as_i64().ok_or_else(|| Refusal::new(-32602, "from: the folder they're in"))?;
@@ -911,7 +924,7 @@ impl Library {
                 }
                 let mut did = Vec::new();
                 if let Some(s) = p["status"].as_str() {
-                    let status = crate::marks::Status::parse(s).ok_or_else(|| Refusal::new(-32602, "status: unread, read, replied, forwarded or redirected"))?;
+                    let status = crate::marks::Status::parse(s).ok_or_else(|| Refusal::new(-32602, "status: unread, read, replied, forwarded, redirected, not replied, not forwarded, or not redirected"))?;
                     self.set_status(&list, status)?;
                     did.push(format!("status {s}"));
                 }
@@ -1005,7 +1018,7 @@ fn describe(g: &Grant) -> String {
     s
 }
 
-fn row_json(r: &crate::library::MessageRow) -> Value {
+pub(crate) fn row_json(r: &crate::library::MessageRow) -> Value {
     json!({
         "id": r.id, "date": r.date, "from": r.from, "subject": r.subject, "size": r.size, "attachments": r.attachments,
         "message_id": r.message_id, "labels": r.labels, "unread": r.flags & crate::marks::UNREAD != 0,

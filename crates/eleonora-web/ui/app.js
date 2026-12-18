@@ -34,7 +34,7 @@ class SignedOut extends Error {}
 async function api(path, body, method) {
   const options = { method: method || (body === undefined ? "GET" : "POST"), credentials: "same-origin", headers: {} };
   if (options.method !== "GET") {
-    options.headers["x-eudora"] = "1";
+    options.headers["x-eleonora"] = "1";
     options.headers["content-type"] = "application/json";
     options.body = JSON.stringify(body ?? {});
   }

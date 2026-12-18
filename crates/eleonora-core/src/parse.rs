@@ -204,7 +204,9 @@ fn empty(raw: &[u8], hash: [u8; 32]) -> ParsedMessage {
 fn parse_inner(raw: &[u8], hash: [u8; 32], hints: DateHints, now: i64) -> Option<ParsedMessage> {
     let mut out = empty(raw, hash);
     let fixed = fix_header_block(raw);
-    if matches!(fixed, Cow::Owned(_)) {
+    // (the headers' own bytes only: a classic message read with its MIME headers replaced is
+    // rewritten too, and that had said this of plain ASCII headers)
+    if matches!(fix_header_block_as_is(raw), Cow::Owned(_)) {
         // (headers are 7-bit ASCII by RFC 5322, other characters encoded by RFC 2047)
         out.note("header-8bit", "the headers hold unencoded 8-bit characters, which RFC 5322 doesn't allow (headers are 7-bit ASCII, other characters encoded as RFC 2047 says); they were read as Windows-1252, what the sending program most likely meant");
     }
@@ -311,14 +313,13 @@ fn display_bodies(raw: &[u8]) -> Option<(Option<String>, String, Vec<String>)> {
     let fixed = fix_header_block(raw);
     let message = MessageParser::default().parse(fixed.as_ref())?;
     let mut scratch = empty(raw, [0; 32]);
-    let html = message
-        .html_body
-        .iter()
-        .filter_map(|&id| message.parts.get(id as usize))
-        .find(|p| p.is_text_html())
-        .map(|p| inline_pictures(&message, part_text(fixed.as_ref(), p, &mut scratch).into_owned()));
+    let (html, placed) = html_in_order(&message, fixed.as_ref(), &mut scratch);
+    let html = html.map(|h| inline_pictures(&message, h));
     let (html, inline) = match html {
-        Some((h, parts)) => (Some(h), parts),
+        Some((h, mut parts)) => {
+            parts.extend(placed);
+            (Some(h), parts)
+        }
         None => (None, Vec::new()),
     };
     let mut text = String::new();
@@ -328,6 +329,8 @@ fn display_bodies(raw: &[u8]) -> Option<(Option<String>, String, Vec<String>)> {
         let body = part_text(fixed.as_ref(), part, &mut scratch);
         let body = if part.is_text_html() { Cow::Owned(mail_parser::decoders::html::html_to_text(&body)) } else { body };
         let body = extract_inline_attachments(&body, &mut scratch, &mut uu_count);
+        // Apple Mail marks where a pasted picture or file sat with U+FFFC (object replacement)
+        let body = if body.contains('\u{FFFC}') { Cow::Owned(body.replace('\u{FFFC}', "[attachment]")) } else { body };
         if !text.is_empty() {
             text.push_str("\n\n");
         }
@@ -359,6 +362,73 @@ pub fn all_text(raw: &[u8]) -> String {
     out
 }
 
+/// The message's HTML as its sender laid it out. Usually one HTML part; but Apple Mail sends a
+/// message with pasted pictures or files as multipart/mixed pieces in order (HTML, a picture,
+/// HTML, a file, HTML…), each piece a page of its own, and reading only the first lost all
+/// the rest. Every HTML piece's body is put inside the first piece's page, in order, a plain
+/// text piece as text, and a picture between them where it was (a `data:` picture); a file
+/// that isn't a picture stays in the attachment list. With the part numbers of the pictures
+/// placed this way.
+fn html_in_order(message: &Message, raw: &[u8], scratch: &mut ParsedMessage) -> (Option<String>, Vec<String>) {
+    use base64::Engine as _;
+    let ids: Vec<usize> = message.html_body.iter().map(|&id| id as usize).collect();
+    let Some(first) = ids.iter().position(|&id| message.parts.get(id).is_some_and(|p| p.is_text_html())) else { return (None, Vec::new()) };
+    let page = part_text(raw, &message.parts[ids[first]], scratch).into_owned();
+    let mut more = String::new();
+    let mut placed = Vec::new();
+    for &id in &ids[first + 1..] {
+        let Some(part) = message.parts.get(id) else { continue };
+        if part.is_text_html() {
+            let piece = part_text(raw, part, scratch);
+            more.push_str(body_inside(&piece));
+        } else if part.is_text() {
+            let piece = part_text(raw, part, scratch);
+            more.push_str("<div style=\"white-space: pre-wrap\">");
+            more.push_str(&escape_text(&piece));
+            more.push_str("</div>");
+        } else if let Some(ct) = part.content_type().filter(|ct| ct.ctype().eq_ignore_ascii_case("image")) {
+            // a picture the HTML names by cid: is put in where it's named, not here
+            if part.content_id().is_some_and(|cid| {
+                let reference = format!("cid:{}", cid.trim().trim_matches(['<', '>']));
+                page.contains(&reference) || more.contains(&reference)
+            }) || part.content_disposition().is_some_and(|d| d.ctype().eq_ignore_ascii_case("attachment"))
+                || !could_be_picture(part.contents())
+            {
+                continue;
+            }
+            let mime = format!("image/{}", ct.subtype().unwrap_or("png")).to_ascii_lowercase();
+            let name = escape_text(part.attachment_name().unwrap_or(""));
+            more.push_str(&format!(
+                "<div><img src=\"data:{mime};base64,{}\" alt=\"{name}\" style=\"max-width: 100%\"></div>",
+                base64::engine::general_purpose::STANDARD.encode(part.contents())
+            ));
+            placed.push(id.to_string());
+        }
+    }
+    if more.is_empty() {
+        return (Some(page), placed);
+    }
+    // inside the first page's body, before its last </body> (else at the end)
+    let lower = page.to_ascii_lowercase();
+    let html = match lower.rfind("</body") {
+        Some(at) => format!("{}{more}{}", &page[..at], &page[at..]),
+        None => format!("{page}{more}"),
+    };
+    (Some(html), placed)
+}
+
+/// What's between an HTML page's `<body …>` and `</body>` (the whole text when it has none).
+fn body_inside(page: &str) -> &str {
+    let lower = page.to_ascii_lowercase();
+    let start = lower.find("<body").and_then(|at| lower[at..].find('>').map(|end| at + end + 1)).unwrap_or(0);
+    let end = lower.rfind("</body").filter(|&e| e >= start).unwrap_or(page.len());
+    &page[start..end]
+}
+
+fn escape_text(text: &str) -> String {
+    text.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;").replace('"', "&quot;")
+}
+
 /// Points `cid:` references at the pictures themselves (`data:` URLs); with the part numbers
 /// of the pictures it showed that way.
 fn inline_pictures(message: &Message, mut html: String) -> (String, Vec<String>) {
@@ -376,6 +446,9 @@ fn inline_pictures(message: &Message, mut html: String) -> (String, Vec<String>)
             continue;
         }
         let mime = format!("image/{}", ct.subtype().unwrap_or("png")).to_ascii_lowercase();
+        if !could_be_picture(part.contents()) {
+            continue;
+        }
         let url = format!("data:{mime};base64,{}", base64::engine::general_purpose::STANDARD.encode(part.contents()));
         let reference = format!("cid:{}", cid.trim().trim_matches(['<', '>']));
         if named.contains(&reference) {
@@ -386,6 +459,14 @@ fn inline_pictures(message: &Message, mut html: String) -> (String, Vec<String>)
         }
     }
     (html, shown)
+}
+
+/// Whether bytes said to be a picture could be one: not a web page.
+pub fn could_be_picture(bytes: &[u8]) -> bool {
+    let start = bytes.trim_ascii_start();
+    let head = &start[..start.len().min(16)];
+    let lower = head.to_ascii_lowercase();
+    !(lower.starts_with(b"<!doctype") || lower.starts_with(b"<html") || lower.starts_with(b"<head") || lower.starts_with(b"<body"))
 }
 
 /// What's kept when the parser can't read a message: the header lines we can find and the
@@ -695,13 +776,15 @@ fn fix_header_block(raw: &[u8]) -> Cow<'_, [u8]> {
 /// between `<x-html>` tags, attachments saved apart ("Attachment Converted:" lines), while the
 /// original `Content-Type` header stays, often multipart with a boundary that no longer appears
 /// in the body. Read that way the body was one unnamed attachment and the message showed
-/// "(no text)" (a tester's import, 2026-11-27). Such a message is read with its MIME headers
+/// "(no text)". Such a message is read with its MIME headers
 /// replaced: HTML when it holds `<x-html>`, else plain text. The stored bytes never change, so
 /// messages imported before read right with no new import.
 fn classic_converted(raw: &[u8]) -> Option<Vec<u8>> {
     let end = header_end(raw);
     let body = &raw[end..];
-    let content_type = raw_header(raw, "Content-Type").map(|v| String::from_utf8_lossy(&v).into_owned()).unwrap_or_default();
+    // (the last Content-Type, the one the parser goes by: an old mailer wrote "text/plain" and
+    // then "multipart/mixed", and read by the first the text was lost)
+    let content_type = last_header(raw, "Content-Type").map(|v| String::from_utf8_lossy(&v).into_owned()).unwrap_or_default();
     let ct = content_type.to_ascii_lowercase();
     let head = String::from_utf8_lossy(&body[..body.len().min(256 * 1024)]).to_ascii_lowercase();
     // (on a line of its own, closed again: a message that only talks about the tag isn't one)
@@ -718,7 +801,24 @@ fn classic_converted(raw: &[u8]) -> Option<Vec<u8>> {
     // (its first line; the closing tag can be missing in a damaged mailbox)
     // (classic sometimes wrote the first words on the tag's own line: "<x-flowed>At 9:06 AM…")
     let has_flowed = head.lines().find(|l| !l.trim().is_empty()).is_some_and(|l| l.trim_start().starts_with("<x-flowed>"));
-    if !lost_boundary && !has_flowed && !(has_html && !ct.starts_with("multipart/")) {
+    // classic's own sent mail written in HTML: the page as it is, with no Content-Type and no
+    // <x-html> tags, so it showed as its source
+    let bare_html = content_type.trim().is_empty()
+        && !has_html
+        && (first_line.starts_with("<html") || first_line.starts_with("<!doctype html"))
+        && (head.contains("</html>") || head.contains("</body>"));
+    if bare_html {
+        let charset = if std::str::from_utf8(body).is_ok() { "utf-8" } else { "windows-1252" };
+        let mut out = Vec::with_capacity(raw.len() + 80);
+        out.extend_from_slice(raw[..end].trim_ascii_end());
+        out.extend_from_slice(format!("\r\nContent-Type: text/html; charset={charset}\r\nContent-Transfer-Encoding: 8bit\r\n\r\n").as_bytes());
+        out.extend_from_slice(body.strip_prefix(b"\r\n").or_else(|| body.strip_prefix(b"\n")).unwrap_or(body));
+        return Some(out);
+    }
+    // classic's styled text (text/enriched, RFC 1896) between <x-rich> tags: shown as nothing,
+    // the parser not reading enriched text
+    let has_rich = !has_html && first_line.starts_with("<x-rich>");
+    if !lost_boundary && !has_flowed && !has_rich && !(has_html && !ct.starts_with("multipart/")) {
         return None;
     }
     let charset = if std::str::from_utf8(body).is_ok() { "utf-8" } else { "windows-1252" };
@@ -744,8 +844,76 @@ fn classic_converted(raw: &[u8]) -> Option<Vec<u8>> {
     out.extend_from_slice(format!("Content-Type: {kind}; charset={charset}\r\nContent-Transfer-Encoding: 8bit\r\n\r\n").as_bytes());
     // (the body as stored begins with the header block's blank line)
     let body = body.strip_prefix(b"\r\n").or_else(|| body.strip_prefix(b"\n")).unwrap_or(body);
-    out.extend_from_slice(&classic_body(body, has_html));
+    let shown = classic_body(body, has_html);
+    out.extend_from_slice(&if has_rich { enriched_to_text(&shown) } else { shown });
     Some(out)
+}
+
+/// An HTML page's words, its tags (and what's inside `<style>` / `<head>` markup) taken out.
+fn strip_tags(html: &str) -> String {
+    let mut out = String::with_capacity(html.len() / 2);
+    let mut in_tag = false;
+    for c in html.chars() {
+        match c {
+            '<' => in_tag = true,
+            '>' if in_tag => {
+                in_tag = false;
+                out.push(' ');
+            }
+            _ if !in_tag => out.push(c),
+            _ => {}
+        }
+    }
+    out
+}
+
+/// Enriched text (RFC 1896) as plain text: `<param>` contents dropped, other tags taken out,
+/// "<<" a "<", a lone line break a space and n line breaks n - 1 (the RFC's rule).
+fn enriched_to_text(body: &[u8]) -> Vec<u8> {
+    let text = String::from_utf8_lossy(body).replace("\r\n", "\n");
+    let mut out = String::with_capacity(text.len());
+    let mut chars = text.chars().peekable();
+    let mut param = 0usize;
+    let mut breaks = 0usize;
+    while let Some(c) = chars.next() {
+        if c == '\n' {
+            breaks += 1;
+            continue;
+        }
+        if breaks > 0 {
+            if param == 0 {
+                if breaks == 1 {
+                    out.push(' ');
+                } else {
+                    out.extend(std::iter::repeat_n('\n', breaks - 1));
+                }
+            }
+            breaks = 0;
+        }
+        if c == '<' {
+            if chars.peek() == Some(&'<') {
+                chars.next();
+                if param == 0 {
+                    out.push('<');
+                }
+                continue;
+            }
+            let tag: String = chars.by_ref().take_while(|c| *c != '>').collect();
+            match tag.trim().to_ascii_lowercase().as_str() {
+                "param" => param += 1,
+                "/param" => param = param.saturating_sub(1),
+                _ => {}
+            }
+            continue;
+        }
+        if param == 0 {
+            out.push(c);
+        }
+    }
+    if breaks > 1 {
+        out.extend(std::iter::repeat_n('\n', breaks - 1));
+    }
+    out.replace('\n', "\r\n").into_bytes()
 }
 
 /// A classic body made readable: a part header classic left at its start dropped; HTML = what's
@@ -795,16 +963,49 @@ fn classic_body(body: &[u8], html: bool) -> Vec<u8> {
     let tag = |l: &[u8]| String::from_utf8_lossy(l.trim_ascii()).to_ascii_lowercase();
     let mut out = Vec::with_capacity(body.len() + 64);
     if html {
-        let (mut page, mut outside) = (Vec::new(), Vec::<&[u8]>::new());
-        let mut inside = false;
+        let (mut page, mut outside, mut before) = (Vec::new(), Vec::<&[u8]>::new(), Vec::<&[u8]>::new());
+        let (mut inside, mut pages) = (false, 0usize);
         for l in &lines {
             match tag(l).as_str() {
-                "<x-html>" => inside = true,
+                "<x-html>" => {
+                    inside = true;
+                    pages += 1;
+                }
                 "</x-html>" => inside = false,
                 "<x-flowed>" | "</x-flowed>" | "<x-rich>" | "</x-rich>" => {}
                 _ if inside => page.extend_from_slice(l),
-                _ => outside.push(l),
+                _ => {
+                    // a file classic saved apart, between the parts of the page (Apple Mail
+                    // sends a picture or file between two HTML parts): kept in its place, for
+                    // the message view to show there (`classic_attachments_in`)
+                    let mut one = b"\r\n".to_vec();
+                    one.extend_from_slice(l);
+                    let found = crate::old_attachments::references(&one);
+                    match found.first() {
+                        Some(r) if r.kind == "attached" => {
+                            let esc = |s: &str| s.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;").replace('"', "&quot;");
+                            page.extend_from_slice(
+                                format!("\r\n<div class=\"classic-attachment\" data-classic-name=\"{}\">Attachment Converted: &quot;{}&quot;</div>\r\n", esc(&r.name), esc(&r.path)).as_bytes(),
+                            );
+                        }
+                        _ if pages == 0 => before.push(l),
+                        _ => outside.push(l),
+                    }
+                }
             }
+        }
+        // the text version classic kept before the HTML (a message sent as text and HTML): the
+        // same words again under the page, so left out when the page has nearly all of them
+        if !before.is_empty() {
+            let words = |s: &str| -> Vec<String> { s.split(|c: char| !c.is_alphanumeric()).filter(|w| w.chars().count() >= 3).map(str::to_lowercase).collect() };
+            let text: Vec<String> = before.iter().flat_map(|l| words(&String::from_utf8_lossy(l))).collect();
+            let shown: std::collections::HashSet<String> = words(&strip_tags(&String::from_utf8_lossy(&page))).into_iter().collect();
+            let have = text.iter().filter(|w| shown.contains(*w)).count();
+            if text.is_empty() || (text.len() >= 3 && have * 10 >= text.len() * 8) {
+                before.clear();
+            }
+            before.append(&mut outside);
+            outside = before;
         }
         out.extend_from_slice(&page);
         let words: Vec<String> = outside.iter().map(|l| String::from_utf8_lossy(l).trim_end().to_string()).collect();
@@ -920,6 +1121,28 @@ pub fn raw_header(raw: &[u8], name: &str) -> Option<Vec<u8>> {
         }
     }
     value
+}
+
+/// A header's last value (folded lines joined), when a message names it more than once.
+fn last_header(raw: &[u8], name: &str) -> Option<Vec<u8>> {
+    let end = header_end(raw);
+    let mut last = None;
+    let mut at = 0;
+    while at < end {
+        let rest = &raw[at..end];
+        if let Some(v) = raw_header(rest, name) {
+            last = Some(v);
+        }
+        // the next header line that starts with the name
+        let lower = rest.to_ascii_lowercase();
+        let key = format!("
+{}:", name.to_ascii_lowercase());
+        match lower.windows(key.len()).skip(1).position(|w| w == key.as_bytes()) {
+            Some(i) => at += i + 2,
+            None => break,
+        }
+    }
+    last
 }
 
 /// Finds uuencoded and BinHex blocks inside text, records them as attachments and
@@ -1223,6 +1446,49 @@ Content-Disposition: attachment; filename=report.pdf\nContent-Transfer-Encoding:
     }
 
     #[test]
+    fn classic_attachments_stay_between_the_parts_of_the_page() {
+        // a message sent as several HTML parts with files between them (Apple Mail), as classic
+        // keeps it: the text version first, then each part in <x-html>, each file's line between
+        let raw = b"From: Ann <ann@example.com>\r\nSubject: Re: the package\r\nContent-Type: multipart/alternative;\r\n\tboundary=\"Apple-Mail=_X\"\r\nMime-Version: 1.0\r\n\r\n\
+and I still get that message after:\r\n\xef\xbf\xbc\r\nHere's a package:\r\n\xef\xbf\xbc\r\n\r\n\
+<x-html>\r\n<html><body>and I still get that message after:<div></div></body></html>\r\n</x-html>\r\n\r\n\
+Attachment Converted: \"c:\\users\\ann\\mail\\attach\\PastedGraphic-12.png\"\r\n\
+<x-html>\r\n<html><body><div>Here's a package:</div></body></html>\r\n</x-html>\r\n\r\n\
+Attachment Converted: \"c:\\users\\ann\\mail\\attach\\Package & Notes.zip\"\r\n\
+<x-html>\r\n<html><body><div>Thanks, Ann</div></body></html>\r\n</x-html>\r\n";
+        let html = display(raw, 0).html.unwrap();
+        let at = |s: &str| html.find(s).unwrap_or_else(|| panic!("{s} missing in {html}"));
+        // in order: the first part, the picture, the second part, the file, the last part
+        assert!(at("still get") < at("PastedGraphic-12.png") && at("PastedGraphic-12.png") < at("a package") && at("a package") < at("Package &amp; Notes.zip") && at("Package &amp; Notes.zip") < at("Thanks, Ann"), "{html}");
+        assert_eq!(html.matches("class=\"classic-attachment\" data-classic-name=").count(), 2, "{html}");
+        // the text version isn't shown again under the page
+        assert_eq!(html.matches("still get").count(), 1, "{html}");
+        assert!(!html.contains("classic-outside"), "{html}");
+    }
+
+    #[test]
+    fn display_shows_apple_mail_s_pieces_in_order() {
+        // Apple Mail's pasted pictures: multipart/alternative of text and a multipart/mixed of
+        // HTML, picture, HTML, file, HTML; only the first HTML piece had been shown
+        let png = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGP4z8AAAAMBAQDJ/pLvAAAAAElFTkSuQmCC";
+        let raw = format!("From: a@b.c\r\nSubject: pics\r\nMIME-Version: 1.0\r\nContent-Type: multipart/alternative; boundary=\"A\"\r\n\r\n\
+--A\r\nContent-Type: text/plain; charset=utf-8\r\nContent-Transfer-Encoding: quoted-printable\r\n\r\nfirst\r\n=EF=BF=BC\r\nsecond\r\n\
+--A\r\nContent-Type: multipart/mixed; boundary=\"M\"\r\n\r\n\
+--M\r\nContent-Type: text/html\r\n\r\n<html><body><div>first</div></body></html>\r\n\
+--M\r\nContent-Disposition: inline; filename=Pasted.png\r\nContent-Type: image/png; name=Pasted.png\r\nContent-Transfer-Encoding: base64\r\n\r\n{png}\r\n\
+--M\r\nContent-Type: text/html\r\n\r\n<html><body><div>second</div></body></html>\r\n\
+--M\r\nContent-Disposition: attachment; filename=a.zip\r\nContent-Type: application/zip\r\nContent-Transfer-Encoding: base64\r\n\r\nUEsFBgAAAAAAAAAAAAAAAAAAAAAAAA==\r\n\
+--M\r\nContent-Type: text/html\r\n\r\n<html><body><div>third</div></body></html>\r\n--M--\r\n--A--\r\n");
+        let d = display(raw.as_bytes(), 2_000_000_000);
+        let html = d.html.unwrap();
+        let (a, img, b, c) = (html.find("first").unwrap(), html.find("<img src=\"data:image/png").unwrap(), html.find("second").unwrap(), html.find("third").unwrap());
+        assert!(a < img && img < b && b < c, "{html}");
+        assert_eq!(html.matches("</body>").count(), 1, "one page: {html}");
+        assert_eq!(d.inline.len(), 1, "the picture is shown, not listed");
+        assert!(d.text.contains("[attachment]") && !d.text.contains('\u{FFFC}'));
+    }
+
+    #[test]
     fn display_keeps_bodies_and_inlines_pictures() {
         let raw = b"From: A <a@example.com>\r\nSubject: Pic\r\nMIME-Version: 1.0\r\nContent-Type: multipart/related; boundary=b\r\n\r\n\
 --b\r\nContent-Type: text/html; charset=utf-8\r\n\r\n<p>Hi <img src=\"cid:p1@x\"></p>\r\n\
@@ -1280,7 +1546,7 @@ Content-Disposition: attachment; filename=report.pdf\nContent-Transfer-Encoding:
         let d = display(html, 0);
         let h = d.html.unwrap();
         assert!(!h.contains("x-html") && !h.contains("Content-Type") && h.trim_start().starts_with("<!DOCTYPE"), "{h}");
-        assert!(h.contains("Bob, here it is.") && h.contains("Attachment Converted: \"C:\\TEMP\\resume.doc\""), "{h}");
+        assert!(h.contains("Bob, here it is.") && h.contains("data-classic-name=\"resume.doc\">Attachment Converted: &quot;C:\\TEMP\\resume.doc&quot;"), "{h}");
         assert!(mail_parser::decoders::html::html_to_text(&h).contains("Bob, here it is."));
         // flowed text: tags gone, soft breaks joined, quotes kept apart
         let flowed = b"From: a@b.c\r\nContent-Type: text/plain; charset=\"us-ascii\"; format=flowed\r\n\r\n<x-flowed>\r\nThis account only has web hosting, no emergency \r\naccess so it can wait.\r\n\r\n>Service: Cable \r\n>Company: Frantasy\r\n-- \r\nVinny\r\n</x-flowed>\r\n";
@@ -1293,6 +1559,23 @@ Content-Disposition: attachment; filename=report.pdf\nContent-Transfer-Encoding:
         let same = b"From: a@b.c\r\nContent-Type: text/plain; format=flowed\r\n\r\n<x-flowed>At 9:06 AM, Ann wrote:\r\n>Pay me.\r\n\r\nCheck went \r\nout.\r\n-Pat</x-flowed>\r\n";
         let d = display(same, 0);
         assert!(!d.text.contains("x-flowed") && d.text.contains("At 9:06 AM, Ann wrote:") && d.text.contains("Check went out.") && d.text.contains("-Pat"), "{:?}", d.text);
+        // classic's enriched text: tags and their parameters gone, lines joined as RFC 1896 says
+        let rich = b"From: a@b.c\r\nContent-Type: text/enriched; charset=\"us-ascii\"\r\n\r\n<x-rich><fontfamily><param>Arial</param>If you haven't taken your hood off\r\nyet, there are two <<small> holes.\r\n\r\n-RSH-</fontfamily>\r\n</x-rich>\r\n";
+        let d = display(rich, 0);
+        assert!(d.text.contains("If you haven't taken your hood off yet, there are two <small> holes.") && d.text.contains("-RSH-") && !d.text.contains("Arial") && !d.text.contains("x-rich"), "{:?}", d.text);
+        // two Content-Type lines (an old mailer's): the parser goes by the last, multipart, so the
+        // text classic kept is read as text, not lost as a preamble
+        let twice = b"From: kevin@example.com\r\nSubject: Software (3 of 3)\r\nContent-Type: text/plain; charset=\"us-ascii\"\r\nContent-Type: multipart/mixed; boundary=\"====x===_1==_\"\r\nMime-Version: 1.0\r\n\r\n\r\nThanks for signing up!\r\nPlease find attached the software.\r\n\r\nAttachment Converted: \"C:\\TEMP\\aspm.zip\"\r\n";
+        let d = display(twice, 0);
+        assert!(d.text.contains("Thanks for signing up!"), "{:?} / {:?}", d.text, d.html);
+        // classic's own sent HTML: no Content-Type, no <x-html> tags; shown as a page, and its
+        // plain ASCII headers draw no note about 8-bit characters
+        let sent = b"To: \"Smith, Ann\" <ann@example.edu>\r\nFrom: Bob <bob@example.org>\r\nSubject: v1.47\r\nCc: \r\nBcc: \r\nX-Attachments: \r\nMessage-Id: <7.1.0.9.2.20260722214624.09544258@example.org>\r\nX-Persona: <Bob>\r\n\r\n<html>\r\n<body>\r\n<font size=3>Ann -<br><br>\r\nI have uploaded <b>v147.zip</b>.</font></body>\r\n</html>\r\n";
+        let d = display(sent, 0);
+        assert!(d.html.as_deref().is_some_and(|h| h.contains("I have uploaded")), "{:?} / {:?}", d.html, d.text);
+        assert!(!d.parsed.problems.iter().any(|p| p.kind == "header-8bit"), "{:?}", d.parsed.problems);
+        let converted = parse(html, DateHints::default(), 0);
+        assert!(!converted.problems.iter().any(|p| p.kind == "header-8bit"), "{:?}", converted.problems);
         // a real multipart message, and one that only mentions the tag, stay as they are
         let real = b"From: a@b.c\r\nContent-Type: multipart/mixed; boundary=\"xyz\"\r\n\r\n--xyz\r\nContent-Type: text/plain\r\n\r\nWe talk about <x-html> here.\r\n--xyz\r\nContent-Type: application/pdf; name=a.pdf\r\nContent-Transfer-Encoding: base64\r\n\r\nAAAA\r\n--xyz--\r\n";
         assert!(classic_converted(real).is_none());

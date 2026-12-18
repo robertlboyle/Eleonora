@@ -638,7 +638,7 @@ mod tests {
 
     #[test]
     fn same_seed_same_bytes_and_counts_add_up() {
-        let dir = std::env::temp_dir().join(format!("eudora-corpus-test-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("eleonora-corpus-test-{}", std::process::id()));
         // (30,000: old mail is ~1 % of the corpus, and the rare old-mail cases need some of it)
         let opts = Options { messages: 30_000, seed: 7, attachment_scale: 0.05 };
         let a = generate(&dir.join("a"), &opts, &|_, _| {}).unwrap();

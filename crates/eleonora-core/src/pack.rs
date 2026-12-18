@@ -308,7 +308,7 @@ impl PackStore {
 
     /// A dictionary by its id. One trained after this store was opened (another program's
     /// writer: the window reading while an import or the download trains the first one) is
-    /// read from its file then (a tester, 2.0.15: every message of a classic import read
+    /// read from its file then (before 2.0.16 every message of a classic import read
     /// "Damaged data in pack-000002.epk: dictionary 1 is missing" in the window until it
     /// started again).
     pub fn dictionary(&self, id: u32) -> Option<Arc<Dictionary>> {

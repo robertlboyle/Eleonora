@@ -17,6 +17,12 @@
 # made once on this Mac by the user (it asks for an app-specific password from
 # account.apple.com, typed by the user, never in chat):
 #   xcrun notarytool store-credentials PlanetNotary --apple-id <Apple ID> --team-id TEAMID1234
+# Make it in the login keychain's file, so the script also finds it when started from another
+# program (a shell another program starts may not reach the default place, the data
+# protection keychain):
+#   xcrun notarytool store-credentials PlanetNotary --apple-id <Apple ID> --team-id TEAMID1234 \
+#       --keychain ~/Library/Keychains/login.keychain-db
+# A profile in either place is used.
 # A Mac that has only the old "PlanetPDF" profile (the same Apple team) uses that one, and says so.
 # Without either the .dmg is signed but not notarized, and says so.
 set -euo pipefail
@@ -63,26 +69,35 @@ mkdir -p "$work"
 bash "$root/scripts/mac_app.sh" "$app" --release
 identity="$(security find-identity -v -p codesigning | sed -n 's/.*\([0-9A-F]\{40\}\) "Developer ID Application: .*/\1/p' | head -1)"
 
+login_kc="$HOME/Library/Keychains/login.keychain-db"
+kc=""  # the keychain file holding the profile, or "" for the default place
+has_profile() {  # name: found in the default place, else in the login keychain's file (sets kc)
+    if xcrun notarytool history --keychain-profile "$1" >/dev/null 2>&1; then kc=""; return 0; fi
+    if xcrun notarytool history --keychain-profile "$1" --keychain "$login_kc" >/dev/null 2>&1; then
+        kc="$login_kc"; return 0
+    fi
+    return 1
+}
+
 notarize() {  # file: sent to Apple, waited for, the ticket stapled on
     local target="$1" send="$1"
     if [ "${target##*.}" = "app" ]; then
         send="$work/Eleonora.zip"
         ditto -c -k --keepParent "$target" "$send"
     fi
-    xcrun notarytool submit "$send" --keychain-profile "$profile" --wait
+    xcrun notarytool submit "$send" --keychain-profile "$profile" ${kc:+--keychain "$kc"} --wait
     xcrun stapler staple "$target"
 }
 
 step 3 "Notarizing the app"
 notarized=0
-if [ -n "$fallback" ] && ! xcrun notarytool history --keychain-profile "$profile" >/dev/null 2>&1 \
-    && xcrun notarytool history --keychain-profile "$fallback" >/dev/null 2>&1; then
+if [ -n "$fallback" ] && ! has_profile "$profile" && has_profile "$fallback"; then
     echo "No notarytool profile \"$profile\" on this Mac: using \"$fallback\" (the same Apple team)"
     profile="$fallback"
 fi
 if [ -z "$identity" ]; then
     echo "Skipped: no Developer ID certificate in the keychain"
-elif ! xcrun notarytool history --keychain-profile "$profile" >/dev/null 2>&1; then
+elif ! has_profile "$profile"; then
     echo "Skipped: no notarytool profile \"$profile\" on this Mac (see the top of this script)"
 else
     notarize "$app"

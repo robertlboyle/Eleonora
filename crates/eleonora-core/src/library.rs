@@ -180,8 +180,8 @@ pub struct Stats {
 
 /// Where the library goes when none is named: the system's place for an app's local data,
 /// never a synced folder (Windows: `%LOCALAPPDATA%\Eleonora\Library`; the Mac:
-/// `~/Library/Application Support/Eleonora/Library`; Linux: `$XDG_DATA_HOME/eudora/library` or
-/// `~/.local/share/eudora/library`).
+/// `~/Library/Application Support/Eleonora/Library`; Linux: `$XDG_DATA_HOME/eleonora/library` or
+/// `~/.local/share/eleonora/library`).
 pub fn default_library_path() -> Option<PathBuf> {
     // a phone app's own storage, as its system names it (set_app_data_dir)
     if let Some(dir) = APP_DATA.get() {
@@ -951,7 +951,13 @@ impl Library {
                 h.start_writing()?;
             }
             library.index.start_writing(index_threads(), INDEX_MEMORY)?;
-            library.catch_up_index(progress)?;
+            // (an index that can't save doesn't keep the library from opening: `save_index`)
+            if let Err(e) = library.catch_up_index(progress) {
+                if library.index.trouble().is_none() {
+                    return Err(e);
+                }
+                library.mend_index(progress)?;
+            }
             progress.report(0, 0, "Checking that every message's original copy is recorded…");
             db::fill_first_copies(&library.conn)?;
             // once: classic mailboxes imported twice under two names joined (2.0.18)
@@ -961,6 +967,15 @@ impl Library {
                 library.set_setting("classic-names-joined", &format!("{{\"joined\":{joined},\"renamed\":{renamed}}}"))?;
                 if joined + renamed > 0 {
                     progress.event(&format!("Classic Eudora mailboxes: {joined} imported twice joined into one, {renamed} given their plain names."));
+                }
+            }
+            // once: mailboxes whose names differed only in capitals joined (2.0.30)
+            if library.setting("folder-case-joined")?.is_none() {
+                progress.report(0, 0, "Joining mailboxes whose names differ only in capitals…");
+                let joined = library.join_case_twins()?;
+                library.set_setting("folder-case-joined", &format!("{{\"joined\":{joined}}}"))?;
+                if joined > 0 {
+                    progress.event(&format!("{joined} mailboxes whose names differed only in capitals joined into one each."));
                 }
             }
         }
@@ -1123,8 +1138,12 @@ impl Library {
 
     /// Rows for these ids, in the same order.
     pub fn rows(&self, ids: &[i64]) -> Result<Vec<MessageRow>> {
+        // (classic Eudora's attachments are files beside the message, not parts of it: counted
+        // too, so its row has the paperclip)
         let mut stmt = self.conn.prepare_cached(
-            "SELECT id, date, from_display, subject, snippet, size, attachment_count, message_id, list_id, added, flags FROM messages WHERE id = ?1",
+            "SELECT id, date, from_display, subject, snippet, size,
+                    attachment_count + (SELECT count(*) FROM old_attachments o WHERE o.message = messages.id AND o.kind <> 'embedded'),
+                    message_id, list_id, added, flags FROM messages WHERE id = ?1",
         )?;
         let mut labels = self.conn.prepare_cached("SELECT label FROM categories WHERE message = ?1 ORDER BY rowid")?;
         let mut rows = Vec::with_capacity(ids.len());
@@ -1249,8 +1268,8 @@ impl Library {
             .collect()
     }
 
-    /// Every address the user's own: their accounts' addresses (not shared mailboxes) and old
-    /// Eleonora personalities.
+    /// Every address the user's own: their accounts' addresses (not shared mailboxes), those
+    /// accounts' aliases, and old classic Eudora personalities.
     pub fn own_addresses(&self) -> Result<Vec<String>> {
         own_addresses_in(&self.conn)
     }
@@ -1270,6 +1289,8 @@ pub fn own_addresses_in(conn: &Connection) -> Result<Vec<String>> {
                 out.extend(list.split(", ").filter(|p| p.contains('@')).map(str::to_string));
             }
         }
+        // each account's aliases (not a shared mailbox's: `aliases`)
+        out.extend(crate::aliases::own_in(conn)?);
         out.sort_by_key(|a| a.to_lowercase());
         out.dedup_by(|a, b| a.eq_ignore_ascii_case(b));
         Ok(out)
@@ -2537,8 +2558,88 @@ impl Library {
             return Ok(0);
         }
         self.reindex_ids(&twice, |_| true, "Writing messages the search index held twice once again", progress)?;
-        self.index.commit(self.index.committed_max_id()?)?;
+        self.save_index(progress)?;
         Ok(twice.len())
+    }
+
+    /// Messages stored but missing from the search index, indexed again; returns how many. Before
+    /// 2.0.19 an index file Windows refused lost what one of the writer's threads held, and the
+    /// next save counted those messages as done, so they couldn't be found by search. Run by maintenance.
+    pub fn repair_index_missing(&self, progress: &dyn Progress) -> Result<usize> {
+        // (messages after the last save are the catch-up's, not missing)
+        let committed = self.index.committed_max_id()?;
+        let held = self.index.indexed_ids()?;
+        let missing: Vec<i64> = {
+            let mut stmt = self.conn.prepare("SELECT id FROM messages WHERE id <= ?1 ORDER BY id")?;
+            let ids = stmt.query_map(params![committed], |r| r.get::<_, i64>(0))?;
+            let mut missing = Vec::new();
+            for id in ids {
+                let id = id?;
+                if !held.contains(id as u64) {
+                    missing.push(id);
+                }
+            }
+            missing
+        };
+        if missing.is_empty() {
+            return Ok(0);
+        }
+        self.reindex_ids(&missing, |_| true, "Adding messages the search index was missing", progress)?;
+        self.save_index(progress)?;
+        Ok(missing.len())
+    }
+
+    /// Saves the search index with every message stored so far (the download's and an import's
+    /// regular save). **A save or an edit that fails never stops the mail** (one index file Windows
+    /// wouldn't let Eleonora create, "Access is denied", had stopped every check of an account): the messages it lost are noted in `index_pending`, a new writer is
+    /// opened and does everything since the last save again (`mend_index`), and while that can't
+    /// be done the window says so (`account_health::record_index`).
+    pub(crate) fn save_index(&self, progress: &dyn Progress) -> Result<()> {
+        if self.index.trouble().is_none() {
+            let max: i64 = self.conn.query_row("SELECT COALESCE(MAX(id), 0) FROM messages", [], |r| r.get(0))?;
+            if self.index.commit(max).is_ok() {
+                self.conn.execute("DELETE FROM index_pending", [])?;
+                crate::account_health::record_index(&self.root, None);
+                return Ok(());
+            }
+        }
+        self.mend_index(progress)
+    }
+
+    /// After the index's writer failed: notes the messages it lost, and (when it's time to try
+    /// again: `SearchIndex::may_try_again`) opens a new writer and does every message since the
+    /// last save again. Its own failure is only recorded; any other (the database) is returned.
+    fn mend_index(&self, progress: &dyn Progress) -> Result<()> {
+        let why = self.index.trouble().unwrap_or_else(|| "the search index couldn't save".into());
+        {
+            // (the ids after the last save are found again by `catch_up_index`; these are the
+            // messages changed or removed before it)
+            let mut note = self.conn.prepare_cached("INSERT OR IGNORE INTO index_pending (message) VALUES (?1)")?;
+            for id in self.index.unsaved_ids() {
+                note.execute(params![id as i64])?;
+            }
+        }
+        if !self.index.may_try_again() {
+            crate::account_health::record_index(&self.root, Some(&why));
+            return Ok(());
+        }
+        let tried = self.index.recover().and_then(|()| self.catch_up_index(progress));
+        match tried {
+            Ok(()) => {
+                self.index.tried_again(true);
+                crate::account_health::record_index(&self.root, None);
+                progress.event(&format!("The search index couldn't save ({why}); it was opened again and has caught up. No mail was lost."));
+                Ok(())
+            }
+            Err(Error::Canceled) => Err(Error::Canceled),
+            Err(e) if self.index.trouble().is_some() || matches!(e, Error::Index(_)) => {
+                self.index.tried_again(false);
+                crate::account_health::record_index(&self.root, Some(&e.to_string()));
+                progress.event(&format!("The search index can't save ({e}). Mail still downloads; new messages become searchable once it can, and Eleonora tries again by itself."));
+                Ok(())
+            }
+            Err(e) => Err(e),
+        }
     }
 
     /// Adds index entries the database has but the last index commit didn't cover.

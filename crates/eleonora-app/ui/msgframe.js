@@ -9,7 +9,7 @@ function sandboxed(html) {
   const head = `<meta http-equiv="Content-Security-Policy" content="${policy}">` +
     `<style>body{font:14px/1.45 system-ui,-apple-system,"Segoe UI",sans-serif;margin:12px 16px;color:#1d1d1f;background:#fff;word-wrap:break-word}img{max-width:100%;height:auto}` +
     // (the text cursor: black with a white outline, visible on any background; see base.css)
-    `body{cursor:${IBEAM}}a{cursor:pointer}` +
+    `body{cursor:${IBEAM}}a{cursor:pointer}img{cursor:default}` +
     `@media screen and (prefers-color-scheme: dark){html{background:${DARK_PAGE}}body{color:${DARK_TEXT};background:${DARK_PAGE}}a{color:#8ab4f8}}</style>`;
   return `<!doctype html><html><head>${head}</head><body>${html}</body></html>`;
 }
@@ -53,9 +53,17 @@ function darkenMessage(doc) {
       // dark text goes light (black: the page's own light; colored text: a light version)
       if (l < 0.6) changes.push([el, "color", css([h, s, 0.9 - l * 0.35], fg[3])]);
     }
-    if (el.hasAttribute("bgcolor")) el.removeAttribute("bgcolor");
+    if (el.hasAttribute("bgcolor")) {
+      el.setAttribute("data-el-bgcolor", el.getAttribute("bgcolor"));
+      el.removeAttribute("bgcolor");
+    }
   }
-  for (const [el, prop, value] of changes) el.style.setProperty(prop, value, "important");
+  // (what each element had is kept, so a reply quoting a selection quotes the email's own
+  // colors, not these: `messageExcerpt` in app.js)
+  for (const [el, prop, value] of changes) {
+    if (!el.hasAttribute("data-el-style")) el.setAttribute("data-el-style", el.getAttribute("style") || "");
+    el.style.setProperty(prop, value, "important");
+  }
 }
 
 /** A message shown in a frame scrolls with the wheel and a touchpad's two fingers, done by

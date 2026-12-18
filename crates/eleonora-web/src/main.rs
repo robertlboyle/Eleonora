@@ -169,10 +169,11 @@ fn device(headers: &HeaderMap) -> String {
 }
 
 /// Every /api request but signing in needs a session; every change needs our own header too
-/// (a page on another site can't send it without asking first, which we never allow).
+/// (a page on another site can't send it without asking first, which we never allow). The header
+/// was `x-eudora` before 2.0.19: a page still open from then sends that one.
 async fn guard(State(state): State<Shared>, request: Request, next: Next) -> Response {
     let path = request.uri().path().to_string();
-    if request.method() != Method::GET && request.headers().get("x-eudora").is_none() {
+    if request.method() != Method::GET && request.headers().get("x-eleonora").is_none() && request.headers().get("x-eudora").is_none() {
         return bad(StatusCode::FORBIDDEN, "missing request header").into_response();
     }
     let public = ["/api/me", "/api/setup", "/api/login", "/api/passkey/login-options", "/api/passkey/login"];
@@ -612,7 +613,7 @@ async fn icon(UrlPath(name): UrlPath<String>) -> Response {
 /// sign-in needed).
 async fn ca_certificate(State(state): State<Shared>) -> Result<Response, ApiError> {
     let pem = std::fs::read(state.root.join("web").join("tls").join("ca.pem")).map_err(|_| bad(StatusCode::NOT_FOUND, "Eleonora isn't using its own certificate"))?;
-    Ok(([(header::CONTENT_TYPE, "application/x-x509-ca-cert"), (header::CONTENT_DISPOSITION, "attachment; filename=\"eudora-local-ca.crt\"")], pem).into_response())
+    Ok(([(header::CONTENT_TYPE, "application/x-x509-ca-cert"), (header::CONTENT_DISPOSITION, "attachment; filename=\"eleonora-local-ca.crt\"")], pem).into_response())
 }
 
 fn router(state: Shared) -> Router {

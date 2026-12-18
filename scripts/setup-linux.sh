@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Sets up a Linux computer to build Eudora (BUILDING.md): the system's packages Tauri needs
+# Sets up a Linux computer to build Eleonora (BUILDING.md): the system's packages Tauri needs
 # (WebKitGTK 4.1, GTK 3, the tray-icon library) and Rust. Debian / Ubuntu, Fedora, and Arch
 # (others: it says what to install); uses sudo for the system's packages.
 #

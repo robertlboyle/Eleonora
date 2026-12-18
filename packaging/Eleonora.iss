@@ -7,17 +7,17 @@
 ; (PrivilegesRequiredOverridesAllowed=dialog) asks, with "for everyone" first; 2.0.13 to 2.0.16
 ; asked in [Code] and started Setup again for everyone, which Inno never allows before installing
 ; ("Can't be used to execute Setup itself until the installation has started"), so every Yes came
-; back as no permission (a tester, 2.0.15). An upgrade keeps its copy's mode
-; (UsePreviousPrivileges). The mail library is never part of the install: it stays where it is (the
-; one last opened is remembered, else %LOCALAPPDATA%\Eleonora\Library), and uninstalling keeps it
-; unless the user asks, typing DELETE, at the end of uninstalling (see "Deleting the user's data"
-; in [Code]). Silent install for IT: /VERYSILENT /SUPPRESSMSGBOXES (for every user; /CURRENTUSER
-; for one).
+; back as no permission. An upgrade keeps its copy's mode (UsePreviousPrivileges). The mail library
+; is never part of the install: it stays where it is (the one last opened is remembered, else
+; %LOCALAPPDATA%\Eleonora\Library), and uninstalling keeps it unless the user asks, typing DELETE,
+; at the end of uninstalling (see "Deleting the user's data" in [Code]). Silent install for IT:
+; /VERYSILENT /SUPPRESSMSGBOXES (for every user; /CURRENTUSER for one).
 ;
 ; Eleonora was Eudora until 2.0.0 (docs/RENAME-ELEONORA.md). It keeps Eudora's AppId, so this
 ; Setup upgrades an installed Eudora 1.x: a copy in a folder named "Eudora" moves to "Eleonora"
 ; beside it (the old folder, its PATH entry, shortcuts, and file-type registrations removed), a
-; copy in a folder of the user's own choosing is upgraded where it is. Eudora 1.x's own updater
+; copy in a folder of the user's own choosing is upgraded where it is. An Eleonora installed in a
+; folder named "Eudora" moves to "Eleonora" the same way at its next upgrade. Eudora 1.x's own updater
 ; runs this Setup too (with /DIR= its old folder: TargetDir in [Code] moves it on).
 
 #ifndef AppVersion
@@ -304,8 +304,9 @@ var
   N: Integer;
 begin
   if not RegQueryStringValue(Root, UninstallKey, 'Inno Setup: App Path', Dir) then exit;
-  { (from before 1.0.0, or a folder that's gone: nothing to upgrade there) }
-  if (CompareText(ExtractFileName(RemoveBackslashUnlessRoot(Dir)), 'Eudora 27') = 0) or
+  { (from before 1.0.0, or a folder that's gone: nothing to upgrade there; an Eleonora that updates
+    put in "Eudora 27" is one, and moves out: EudoraNamedCopy) }
+  if ((CompareText(ExtractFileName(RemoveBackslashUnlessRoot(Dir)), 'Eudora 27') = 0) and not FileExists(AddBackslash(Dir) + 'eleonora.exe')) or
     not (FileExists(AddBackslash(Dir) + 'eleonora.exe') or FileExists(AddBackslash(Dir) + 'eudora.exe')) then exit;
   RegQueryStringValue(Root, UninstallKey, 'DisplayVersion', Version);
   N := GetArrayLength(CopyDir);
@@ -319,13 +320,27 @@ begin
   CopyEudora[N] := not FileExists(AddBackslash(Dir) + 'eleonora.exe');
 end;
 
-{ Where Eleonora goes when upgrading the copy in Dir: an Eudora 1.x in a folder named "Eudora"
-  (Setup's own name for it) moves to "Eleonora" beside it; any other folder is the user's own
-  choice and is upgraded where it is. }
+{ Whether Dir is a folder named after Eudora holding a copy to move to "Eleonora" beside it: an
+  Eudora 1.x in "Eudora" (Setup's own name for its folder), or an Eleonora that Setup installed in
+  "Eudora" or "Eudora 27". }
+function EudoraNamedCopy(Dir: String): Boolean;
+var
+  Name: String;
+begin
+  Dir := RemoveBackslashUnlessRoot(Dir);
+  Name := ExtractFileName(Dir);
+  Result := ((CompareText(Name, 'Eudora') = 0) and FileExists(AddBackslash(Dir) + 'eudora.exe')) or
+    (((CompareText(Name, 'Eudora') = 0) or (CompareText(Name, 'Eudora 27') = 0)) and
+     FileExists(AddBackslash(Dir) + 'eleonora.exe') and FileExists(AddBackslash(Dir) + 'unins000.exe'));
+end;
+
+{ Where Eleonora goes when upgrading the copy in Dir: a copy in a folder named "Eudora" moves to
+  "Eleonora" beside it (EudoraNamedCopy); any other folder is the user's own choice and is
+  upgraded where it is. }
 function TargetDir(Dir: String): String;
 begin
   Dir := RemoveBackslashUnlessRoot(Dir);
-  if (CompareText(ExtractFileName(Dir), 'Eudora') = 0) and FileExists(AddBackslash(Dir) + 'eudora.exe') then
+  if EudoraNamedCopy(Dir) then
     Result := AddBackslash(ExtractFileDir(Dir)) + 'Eleonora'
   else
     Result := Dir;
@@ -710,23 +725,25 @@ begin
   end;
 end;
 
-{ Upgrading an Eudora 1.x. OldDir: its folder, when Eleonora goes into a new folder beside it
-  (TargetDir); InPlace: it's upgraded in its own folder (one the user chose). Either way its
-  window is closed first, and after installing its files, folder, PATH entry, shortcuts, and
-  registrations go. }
+{ Upgrading an Eudora 1.x, or an Eleonora in a folder named "Eudora". OldDir: its folder, when
+  Eleonora goes into a new folder beside it (TargetDir); InPlace: an Eudora 1.x upgraded in its own
+  folder (one the user chose). Either way its window is closed first, and after installing its
+  files, folder, PATH entry, shortcuts, and registrations go. }
 var
   OldDir: String;
   OldDirOnPath, InPlace: Boolean;
 
-{ Stops eudora.exe / eudora-cli.exe running from Dir: an Eudora that started this update is
-  quitting by itself, so it's given 10 s first. (Its background download runs from the library's
-  own copy, which Eleonora stops when it first starts and takes the library over.) }
+{ Stops the old copy's programs running from Dir (Eudora 1.x's eudora.exe / eudora-cli.exe, or
+  Eleonora's when it moves out of a folder named "Eudora"): a copy that started this update is
+  quitting by itself, so it's given 10 s first (Eleonora's open messages were already kept as
+  drafts: KeepDrafts). (Its background download runs from the library's own copy, which Eleonora
+  stops when it first starts and takes the library over.) }
 procedure StopEudoraIn(Dir: String);
 var
   Code: Integer;
 begin
   Exec('powershell.exe', '-NoProfile -NonInteractive -Command "$d = ''' + AddBackslash(Dir) + '''; ' +
-    'function Running { Get-Process eudora, eudora-cli -ErrorAction SilentlyContinue | Where-Object { $_.Path -and $_.Path.StartsWith($d, [StringComparison]::OrdinalIgnoreCase) } }; ' +
+    'function Running { Get-Process eudora, eudora-cli, eleonora, eleonora-cli, eleonora-web -ErrorAction SilentlyContinue | Where-Object { $_.Path -and $_.Path.StartsWith($d, [StringComparison]::OrdinalIgnoreCase) } }; ' +
     'for ($i = 0; ($i -lt 20) -and (Running); $i++) { Start-Sleep -Milliseconds 500 }; Running | Stop-Process -Force"',
     '', SW_HIDE, ewWaitUntilTerminated, Code);
 end;
@@ -755,7 +772,9 @@ begin
   CloseEudora27;
   App := RemoveBackslashUnlessRoot(WizardDirValue);
   Candidate := AddBackslash(ExtractFileDir(App)) + 'Eudora';
-  if (CompareText(ExtractFileName(App), 'Eleonora') = 0) and FileExists(AddBackslash(Candidate) + 'eudora.exe')
+  if not EudoraNamedCopy(Candidate) then
+    Candidate := AddBackslash(ExtractFileDir(App)) + 'Eudora 27';
+  if (CompareText(ExtractFileName(App), 'Eleonora') = 0) and EudoraNamedCopy(Candidate)
     and FileExists(AddBackslash(Candidate) + 'unins000.exe') then
   begin
     OldDir := Candidate;
@@ -904,12 +923,17 @@ begin
       RemoveFromPath(OldDir);
       AddToPath(ExpandConstant('{app}'));
     end;
-    if FileExists(AddBackslash(OldDir) + 'eudora.exe') and FileExists(AddBackslash(OldDir) + 'unins000.exe') then
+    if EudoraNamedCopy(OldDir) and FileExists(AddBackslash(OldDir) + 'unins000.exe') then
       DelTree(OldDir, True, True, True);
     { (the emptied folder itself can be held a moment longer, as Explorer let go of it: on the
       first real upgrade, 2026-11-17, an empty C:\Program Files\Eudora was left; tried for 5 s) }
     for I := 1 to 10 do
       if DirExists(OldDir) and not RemoveDir(OldDir) then Sleep(500);
+    { an Eleonora moved out of "Eudora": its own desktop shortcut pointed into the old folder
+      (an update passes /TASKS=, so [Icons] doesn't make it again) }
+    Old := ExpandConstant('{autodesktop}\Eleonora.lnk');
+    if FileExists(Old) and not WizardIsTaskSelected('desktopicon') then
+      CreateShellLink(Old, 'Mail for decades of messages', ExpandConstant('{app}\eleonora.exe'), '', ExpandConstant('{app}'), '', 0, SW_SHOWNORMAL);
   end
   else
   begin
@@ -1046,7 +1070,8 @@ begin
   ShowTip(0);
   MakeUpgradePage;
   MakeLibraryPage;
-  { Eudora 1.x's updater names its own folder (/DIR=…\Eudora): Eleonora goes beside it }
+  { the updater names its own folder (/DIR=…\Eudora, from Eudora 1.x or an Eleonora installed
+    there): Eleonora goes beside it }
   WizardForm.DirEdit.Text := TargetDir(WizardForm.DirEdit.Text);
 end;
 

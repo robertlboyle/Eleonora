@@ -115,7 +115,7 @@ static SCHEDULE: std::sync::Mutex<()> = std::sync::Mutex::new(());
 fn schedule_path() -> Option<std::path::PathBuf> {
     // (tests never touch the user's own Eleonora folder)
     if cfg!(test) {
-        return Some(std::env::temp_dir().join(format!("eudora-test-gmail-schedule-{}.json", std::process::id())));
+        return Some(std::env::temp_dir().join(format!("eleonora-test-gmail-schedule-{}.json", std::process::id())));
     }
     crate::library::app_data_dir().map(|d| d.join("gmail-schedule.json"))
 }
@@ -360,6 +360,14 @@ impl GoogleClient {
     }
 
     // ------------------------------------------------------------------ Gmail
+
+    /// Whether Gmail sends as `alias` for `account`: it must be on the account's Send mail as
+    /// list (Gmail ▸ Settings ▸ Accounts) and confirmed; Gmail otherwise puts the account's own
+    /// address in From. Says so plainly when it isn't.
+    pub fn check_send_as(&mut self, account: &str, alias: &str) -> Result<()> {
+        let v = self.get_json(&format!("{GMAIL}/settings/sendAs"))?;
+        send_as_allows(&v, account, alias)
+    }
 
     /// The account's labels (id, name, kind "system" / "user"), as Gmail keeps them.
     pub fn labels(&mut self) -> Result<Vec<(String, String, String)>> {
@@ -900,6 +908,22 @@ pub fn sign_out(address: &str) -> Result<()> {
     Ok(())
 }
 
+/// Whether Gmail's Send mail as list (`users.settings.sendAs.list`'s answer) lets `account`
+/// send as `alias`: on the list and confirmed ("accepted"; the account's own address needs no
+/// confirming).
+pub fn send_as_allows(list: &Value, account: &str, alias: &str) -> Result<()> {
+    let found = list["sendAs"].as_array().into_iter().flatten().find(|e| e["sendAsEmail"].as_str().is_some_and(|a| a.eq_ignore_ascii_case(alias)));
+    match found {
+        Some(e) if e["isPrimary"].as_bool() == Some(true) || e["verificationStatus"].as_str().is_none_or(|s| s == "accepted") => Ok(()),
+        Some(_) => Err(Error::Other(format!(
+            "Gmail hasn't confirmed {alias} for {account} yet: open the confirmation message Gmail sent to {alias}, then send again. Nothing was sent."
+        ))),
+        None => Err(Error::Other(format!(
+            "Gmail sends as {alias} only once it's on {account}'s Send mail as list (Gmail on the web ▸ Settings ▸ Accounts and Import ▸ Send mail as ▸ Add another email address). Without it, Gmail would put {account} in From instead. Nothing was sent."
+        ))),
+    }
+}
+
 /// The Google accounts signed in on this computer.
 pub fn signed_in_accounts() -> Vec<String> {
     keyring_entry(ACCOUNTS).ok().and_then(|e| e.get_password().ok()).and_then(|j| serde_json::from_str(&j).ok()).unwrap_or_default()
@@ -1020,6 +1044,18 @@ pub fn card_from_person(p: &Value) -> crate::cards::Card {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn gmail_sends_as_an_alias_only_from_its_send_as_list() {
+        let list = serde_json::json!({ "sendAs": [
+            { "sendAsEmail": "me@gmail.com", "isPrimary": true },
+            { "sendAsEmail": "Work@Example.com", "verificationStatus": "accepted" },
+            { "sendAsEmail": "new@example.com", "verificationStatus": "pending" },
+        ] });
+        assert!(send_as_allows(&list, "me@gmail.com", "work@example.com").is_ok());
+        assert!(send_as_allows(&list, "me@gmail.com", "new@example.com").unwrap_err().to_string().contains("confirmed"));
+        assert!(send_as_allows(&list, "me@gmail.com", "other@example.com").unwrap_err().to_string().contains("Send mail as"));
+    }
 
     #[test]
     fn gmail_s_retry_time_is_read_and_an_account_waits_for_it() {

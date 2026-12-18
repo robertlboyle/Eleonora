@@ -51,7 +51,54 @@ pub struct Draft {
     /// draft is saved again, deleted when it's sent or thrown away.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub server_copy: Option<crate::draft_copies::ServerCopy>,
+    /// Send Separately (Pandora's): one message to each person on To, Cc, and Bcc, each seeing
+    /// only their own address (`separate`).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub separately: bool,
+    /// S/MIME (`smime`): signed with the sender's certificate, and / or encrypted to every
+    /// recipient's certificate.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub sign: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub encrypt: bool,
 }
+
+/// Send Separately: the draft as one message per person on To, Cc, and Bcc (each with only that
+/// person on To; repeats left out). A draft not marked so, or with one person, stays as it is.
+pub fn separate(draft: &Draft) -> Vec<Draft> {
+    if !draft.separately {
+        return vec![draft.clone()];
+    }
+    let mut seen = std::collections::HashSet::new();
+    let people: Vec<String> = [&draft.to, &draft.cc, &draft.bcc]
+        .iter()
+        .flat_map(|f| split_addresses(f))
+        .filter(|p| seen.insert(address_of(p).to_lowercase()))
+        .collect();
+    if people.len() <= 1 {
+        let mut one = draft.clone();
+        one.separately = false;
+        return vec![one];
+    }
+    people
+        .into_iter()
+        .enumerate()
+        .map(|(i, person)| {
+            let mut d = draft.clone();
+            d.to = person;
+            d.cc.clear();
+            d.bcc.clear();
+            d.separately = false;
+            // (the draft's copy on the server goes with the first; the original's mark once)
+            if i > 0 {
+                d.server_copy = None;
+                d.origin = None;
+            }
+            d
+        })
+        .collect()
+}
+
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct Origin {
@@ -248,7 +295,7 @@ pub fn build_mime(draft: &Draft, forwarded: &[(String, String, Vec<u8>)], now: c
     if !draft.from.contains('@') {
         return Err(Error::Other("choose who it's from".into()));
     }
-    let domain = draft.from.rsplit('@').next().unwrap_or("eudora.invalid");
+    let domain = draft.from.rsplit('@').next().unwrap_or("eleonora.invalid");
     let mut random = [0u8; 12];
     getrandom::fill(&mut random).map_err(|e| Error::Other(format!("no randomness: {e}")))?;
     let message_id = format!("{}.{}@{domain}", now.timestamp(), base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(random));
@@ -531,8 +578,36 @@ fn inner_body(html: &str) -> &str {
 /// The original as HTML for quoting (its own HTML, or its text with line breaks kept).
 fn original_html(d: &parse::DisplayMessage) -> String {
     match &d.html {
-        Some(html) => inner_body(html).to_string(),
+        Some(html) => with_own_styles(html, inner_body(html)),
         None => format!("<div style=\"white-space:pre-wrap\">{}</div>", escape(&d.text)),
+    }
+}
+
+/// The part of a page inside its body, with the style sheets its head held kept to it: a
+/// marketing message's layout lives there (which of its desktop and phone versions shows, the
+/// widths), so without them a reply showed both, all askew (a Lorex
+/// message). Each is put in `@scope { }` inside a box around the part, so it styles only that
+/// part, never the message being written around it (a sheet's `body { margin: 0 }`, `* { … }`).
+fn with_own_styles(html: &str, body: &str) -> String {
+    let lower = html.to_ascii_lowercase();
+    let head_end = lower.find("<body").unwrap_or(0);
+    let mut sheets = String::new();
+    let mut at = 0;
+    while let Some(open) = lower[at..head_end].find("<style").map(|o| at + o) {
+        let Some(start) = lower[open..head_end].find('>').map(|e| open + e + 1) else { break };
+        let Some(end) = lower[start..].find("</style").map(|e| start + e) else { break };
+        let css = html[start..end].replace("<!--", "").replace("-->", "");
+        // (lines that can't be inside @scope: a sheet's @import and @charset)
+        let css: String = css.lines().filter(|l| !{ let t = l.trim_start().to_ascii_lowercase(); t.starts_with("@import") || t.starts_with("@charset") }).collect::<Vec<_>>().join("\n");
+        if !css.trim().is_empty() {
+            sheets.push_str(&format!("<style>@scope {{\n{css}\n}}</style>"));
+        }
+        at = end;
+    }
+    if sheets.is_empty() {
+        body.to_string()
+    } else {
+        format!("<div class=\"quoted-original\">{sheets}{body}</div>")
     }
 }
 
@@ -555,7 +630,35 @@ pub fn reply(raw: &[u8], all: bool, mine: &[String]) -> Seed {
 
 /// A reply quoting the original as `quoting` says.
 pub fn reply_as(raw: &[u8], all: bool, mine: &[String], quoting: Quoting) -> Seed {
-    let d = parse::display(raw, crate::library::now());
+    reply_excerpt(raw, all, mine, quoting, None)
+}
+
+/// The part of a message selected when Reply was chosen: only it is quoted, as classic Eudora
+/// did. `html`: the selection as shown (an HTML message), else None.
+#[derive(Clone, Debug, Default, serde::Deserialize)]
+pub struct Excerpt {
+    pub text: String,
+    #[serde(default)]
+    pub html: Option<String>,
+}
+
+impl Excerpt {
+    /// Something to quote: words, not only spaces.
+    pub fn usable(&self) -> bool {
+        !self.text.trim().is_empty()
+    }
+}
+
+/// As `reply_as`, quoting only `excerpt` when there is one.
+pub fn reply_excerpt(raw: &[u8], all: bool, mine: &[String], quoting: Quoting, excerpt: Option<&Excerpt>) -> Seed {
+    let mut d = parse::display(raw, crate::library::now());
+    if let Some(x) = excerpt.filter(|x| x.usable()) {
+        // (the quote is made from these below, as from the whole message)
+        d.text = x.text.clone();
+        if d.html.is_some() {
+            d.html = Some(x.html.clone().filter(|h| !h.trim().is_empty()).unwrap_or_else(|| format!("<div style=\"white-space:pre-wrap\">{}</div>", escape(&x.text))));
+        }
+    }
     let p = &d.parsed;
     let is_mine = |a: &str| mine.iter().any(|m| m.eq_ignore_ascii_case(a));
     let reply_to: Vec<String> = mail_parser::MessageParser::default()
@@ -594,14 +697,14 @@ pub fn reply_as(raw: &[u8], all: bool, mine: &[String], quoting: Quoting) -> See
     let attribution = format!("At {}, {} wrote:", when(p.date), sender);
     let html = match quoting {
         Quoting::Modern => format!(
-            "<div><br></div><div>{}</div><blockquote type=\"cite\" style=\"margin:0 0 0 .8ex;border-left:2px solid #1f5fae;padding-left:1ex\">{}</blockquote>",
+            "<div><br></div><div>{}</div><blockquote type=\"cite\" style=\"display:flow-root;margin:0 0 0 .8ex;border-left:2px solid #1f5fae;padding-left:1ex\">{}</blockquote>",
             escape(&attribution),
             original_html(&d)
         ),
         // classic Eudora 7.1 quoted an HTML message with its gray excerpt bar, not "> "; the
         // reply below it, as classic
         Quoting::Classic if d.html.is_some() => format!(
-            "<div>{}</div><blockquote type=\"cite\" class=\"cite\" style=\"margin:0 0 0 .8ex;border-left:4px solid #b0b0b0;padding-left:1ex\">{}</blockquote><div><br></div><div class=\"eudora-reply-here\"><br></div>",
+            "<div>{}</div><blockquote type=\"cite\" class=\"cite\" style=\"display:flow-root;margin:0 0 0 .8ex;border-left:4px solid #b0b0b0;padding-left:1ex\">{}</blockquote><div><br></div><div class=\"eudora-reply-here\"><br></div>",
             escape(&attribution),
             original_html(&d)
         ),
@@ -1085,6 +1188,50 @@ Hello
         assert_eq!(r.to, "Eudora-Dev <Eudora-Dev@hades.listmoms.net>");
         assert_eq!(r.cc, "ann@example.com, Bob <bob@example.com>".replace("ann@example.com", &r.cc.split(", ").next().unwrap().to_string()));
         assert_eq!(r.cc.split(", ").count(), 2, "{}", r.cc);
+    }
+
+    #[test]
+    fn a_reply_keeps_the_originals_styles_to_the_quote() {
+        // (a classic Eudora message: the page between <x-html> tags, its layout in the head)
+        let raw = b"From: Lorex <news@lorex.com>\r\nSubject: Sale\r\nContent-Type: text/html; charset=utf-8\r\n\r\n<x-html>\r\n<!doctype html><html><head><style>\r\n*{box-sizing:border-box}body{margin:0}.desktop_hide{display:none}\r\n</style></head><body><div class=\"desktop_hide\">phone</div><p>desktop</p></body></html>\r\n</x-html>\r\n";
+        let r = reply_as(raw, false, &[], Quoting::Classic);
+        assert!(r.html.contains("<style>@scope {") && r.html.contains(".desktop_hide{display:none}"), "{}", r.html);
+        assert!(r.html.contains("class=\"quoted-original\""), "{}", r.html);
+        assert!(!r.html.contains("<x-html>") && !r.html.contains("<head>"), "{}", r.html);
+        assert!(r.html.contains("display:flow-root"), "{}", r.html);
+        // (a page with no sheet of its own is quoted as before)
+        let plain_html = b"From: a@b.c\r\nContent-Type: text/html\r\n\r\n<html><body><p>Hi</p></body></html>\r\n";
+        assert!(!reply_as(plain_html, false, &[], Quoting::Modern).html.contains("@scope"));
+    }
+
+    #[test]
+    fn a_reply_quotes_only_the_selected_part() {
+        let plain = b"From: Ann <ann@example.com>
+Subject: Plans
+
+First paragraph.
+
+Second paragraph, the one I answer.
+";
+        let part = Excerpt { text: "Second paragraph, the one I answer.".into(), html: None };
+        let r = reply_excerpt(plain, false, &[], Quoting::Classic, Some(&part));
+        assert!(r.html.contains("&gt; Second paragraph") && !r.html.contains("First paragraph"), "{}", r.html);
+        let r = reply_excerpt(plain, false, &[], Quoting::Modern, Some(&part));
+        assert!(r.html.contains("Second paragraph") && !r.html.contains("First paragraph"), "{}", r.html);
+        // an HTML message: the selection's HTML, in classic's gray bar
+        let html = b"From: Ann <ann@example.com>
+Subject: Lunch
+Content-Type: text/html
+
+<html><body><p>Hello.</p><p>Noon <b>today</b>?</p></body></html>
+";
+        let part = Excerpt { text: "Noon today?".into(), html: Some("<p>Noon <b>today</b>?</p>".into()) };
+        let r = reply_excerpt(html, false, &[], Quoting::Classic, Some(&part));
+        assert!(r.html.contains("<b>today</b>") && !r.html.contains("Hello.") && r.html.contains("#b0b0b0"), "{}", r.html);
+        // nothing really selected (spaces): the whole message, as before
+        let blank = Excerpt { text: "  
+".into(), html: None };
+        assert!(reply_excerpt(plain, false, &[], Quoting::Modern, Some(&blank)).html.contains("First paragraph"));
     }
 
     #[test]

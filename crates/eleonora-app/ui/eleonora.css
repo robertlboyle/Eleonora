@@ -57,7 +57,6 @@ body.skin-eudora:not(.classic) .search input { padding: 7px 0; }
 body.skin-eudora:not(.classic) #toolbar .tool { background: transparent; border-color: transparent; color: var(--muted); }
 body.skin-eudora:not(.classic) #toolbar .tool:hover { background: var(--hover); color: var(--text); }
 body.skin-eudora:not(.classic) #toolbar .tool:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
-body.skin-eudora:not(.classic) .skin-pick select { border-color: transparent; background: var(--search); border-radius: 999px; padding: 4px 10px; }
 
 /* the sidebar: on the window's background, small headings, rounded rows, a tinted selection */
 body.skin-eudora:not(.classic) .pane-title {
@@ -99,7 +98,6 @@ body.skin-eudora:not(.classic) .row.on .c-status { color: inherit; }
 body.skin-eudora:not(.classic) #list:focus-visible { border-radius: 0 0 12px 12px; }
 body.skin-eudora:not(.classic) #folders:focus-visible { border-radius: 10px; }
 body.skin-eudora:not(.classic) .label { border-radius: 999px; padding: 0 8px; }
-body.skin-eudora:not(.classic) .row.on .label { background: #ffffff99; }
 
 /* the message: a generous heading, the tabs underlined in blue */
 body.skin-eudora:not(.classic) #message-head { background: var(--reader); padding: 18px 22px 0; }
@@ -162,5 +160,4 @@ html.roomy body.skin-eudora:not(.classic) { --row: 40px; --folder-row: 34px; }
     --danger: #ff8a80;
     --card-edge: 0 0 0 1px #ffffff0f, 0 1px 3px #00000066;
   }
-  body.skin-eudora:not(.classic) .row.on .label { background: #ffffff22; }
 }

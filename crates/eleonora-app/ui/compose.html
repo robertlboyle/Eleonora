@@ -14,7 +14,9 @@
   <link rel="stylesheet" href="gmail.css">
   <link rel="stylesheet" href="yahoo.css">
   <link rel="stylesheet" href="mac-mail.css">
+  <link rel="stylesheet" href="pandora.css">
   <link rel="stylesheet" href="compose.css">
+  <script src="frame-bridge.js"></script>
   <script src="icons/set.js"></script>
   <script src="l10n.js"></script>
 </head>
@@ -52,6 +54,10 @@
       <option value="4">Low</option>
       <option value="5">Lowest</option>
     </select>
+    <label id="c-separately-row" class="c-check" title="Send Separately: one message to each person on To, Cc, and Bcc, each seeing only their own address"><input type="checkbox" id="c-separately"> Send separately</label>
+    <label id="c-sign-row" class="c-check" title="Sign: your certificate vouches that it's from you and wasn't changed (Settings ▸ Privacy and security ▸ Certificates)"><input type="checkbox" id="c-sign"> Sign</label>
+    <label id="c-encrypt-row" class="c-check" title="Encrypt: only the people it goes to (and you) can read it; each needs a certificate, which Eleonora keeps once they send you a signed message"><input type="checkbox" id="c-encrypt"> Encrypt</label>
+    <select id="c-stationery" aria-label="Stationery" title="Stationery: start from a message kept for it (Tools ▸ Stationery)" hidden><option value="">Stationery…</option></select>
     <select id="c-signature" aria-label="Signature" title="Signature (Tools ▸ Signatures)"><option value="">No signature</option></select>
     <button id="c-spell" title="Check Spelling (Ctrl+6)">Spelling</button>
     <button id="c-ai" hidden title="Draft with AI: the model you chose in Settings ▸ AI models and agents writes a start of the reply where the cursor is, from the message and your earlier messages to this person; you change it as you like before sending">✨ Draft with AI</button>
@@ -62,13 +68,14 @@
   </header>
   <section id="c-head">
     <label class="c-row"><span>From</span><select id="c-from"></select></label>
-    <label class="c-row"><span>To</span><input id="c-to" type="text" autocomplete="off" spellcheck="false"></label>
-    <label class="c-row"><span>Cc</span><input id="c-cc" type="text" autocomplete="off" spellcheck="false"></label>
-    <label class="c-row" id="c-bcc-row"><span>Bcc</span><input id="c-bcc" type="text" autocomplete="off" spellcheck="false"></label>
+    <label class="c-row"><span>To</span><input id="c-to" data-addresses type="text" autocomplete="off" spellcheck="false"></label>
+    <label class="c-row"><span>Cc</span><input id="c-cc" data-addresses type="text" autocomplete="off" spellcheck="false"></label>
+    <label class="c-row" id="c-bcc-row"><span>Bcc</span><input id="c-bcc" data-addresses type="text" autocomplete="off" spellcheck="false"></label>
     <label class="c-row"><span>Subject</span><input id="c-subject" type="text"></label>
     <div id="c-files"></div>
   </section>
   <div id="c-find" class="find-bar" hidden><input id="c-find-text" aria-label="Find in this message" type="search" placeholder="Find in this message" spellcheck="false"><span id="c-find-count"></span><button id="c-find-prev" title="Previous (Shift+Enter)">↑</button><button id="c-find-next" title="Next (Enter, F3)">↓</button><button id="c-find-close" title="Close (Esc)">✕</button></div>
+  <div id="c-newer" class="c-newer" role="alert" hidden></div>
   <div id="c-body" contenteditable="true" spellcheck="true" role="textbox" aria-multiline="true" aria-label="Message text"></div>
   <dialog id="c-spell-box">
     <h2>Check Spelling</h2>
@@ -90,10 +97,14 @@
   <input id="c-file" aria-label="Attach files" type="file" multiple hidden>
   <script src="zoom.js"></script>
   <script src="ask.js"></script>
+  <script src="emoji.js"></script>
   <script src="find.js"></script>
   <div id="c-menu" class="popup-menu" role="menu" aria-label="Text" hidden></div>
   <div id="c-attach-menu" class="popup-menu attach-menu" role="menu" aria-label="Attach a file" hidden></div>
   <script src="fonts.js"></script>
+  <script src="menukeys.js"></script>
+  <script src="address-paste.js"></script>
   <script src="compose.js"></script>
+  <script src="compose-pictures.js"></script>
 </body>
 </html>

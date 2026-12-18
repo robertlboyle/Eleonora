@@ -1,5 +1,5 @@
-"""Makes Eudora's own new-mail sounds (crates/eleonora-app/ui/sounds/*.wav), synthesized here from
-plain tones, so they are Eudora's and no one else's. Classic Eudora's own sounds
+"""Makes Eleonora's own new-mail sounds (crates/eleonora-app/ui/sounds/*.wav), synthesized here from
+plain tones, so they are Eleonora's and no one else's. Classic Eudora's own sounds
 (eudora.wav, eudora-older.wav) are copied from its released source, not made here.
 
     py -3 scripts/make_sounds.py
@@ -59,7 +59,7 @@ def main():
     render([note(880.0, 0.00, 0.5, 0.8, 9, SOFT), note(1318.5, 0.09, 0.6, 1.0, 7, SOFT)], 0.7, OUT / "chime.wav")
     # Yahoo-style: a playful three-note run on wooden bars
     render([note(784.0, 0.00, 0.3, 0.9, 14, WOOD), note(1046.5, 0.08, 0.3, 0.9, 14, WOOD), note(1568.0, 0.16, 0.45, 1.0, 10, WOOD)], 0.62, OUT / "marimba.wav")
-    # a plain, single bell (for a look whose program uses the system's sound, on a system Eudora
+    # a plain, single bell (for a look whose program uses the system's sound, on a system Eleonora
     # can't ask for its own)
     render([note(1174.7, 0.00, 0.9, 1.0, 5, BELL)], 0.9, OUT / "ding.wav")
 

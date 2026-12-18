@@ -52,6 +52,7 @@ body.skin-mac-mail #toolbar .tool { background: transparent; border-color: trans
 body.skin-mac-mail #toolbar .tool:hover { background: #0000000f; }
 body.skin-mac-mail #toolbar .tool .label { display: none; }
 body.skin-mac-mail .search { margin-left: auto; order: 9; max-width: 260px; border-color: transparent; background: #00000010; border-radius: 7px; }
+body.skin-mac-mail #toolbar > .tools { margin-left: 8px; }
 body.skin-mac-mail .search:focus-within { background: #ffffff; box-shadow: 0 0 0 3px var(--accent-soft); border-color: var(--accent); }
 body.skin-mac-mail .brand { display: none; }
 body.skin-mac-mail #status { background: var(--window); border-top: 1px solid var(--line); }

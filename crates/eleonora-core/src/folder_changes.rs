@@ -342,6 +342,95 @@ impl Library {
         Ok((joined, renamed))
     }
 
+    /// Joins mailboxes of one account whose names differ only in capitals ("Lists/Eudora-Dev" and
+    /// "Lists/eudora-dev": the spam filter named one from the list's name, Auto-Sort the other from
+    /// its address; the server holds them as one folder, so each message showed in both). The one
+    /// known on the server (else with more mail, else the older) is kept; the other's mail moves
+    /// into it (a message in both kept once), its mailboxes inside go with it (joined again when
+    /// they have twins there), and waiting moves point at the one kept. Returns how many joined.
+    pub fn join_case_twins(&self) -> Result<usize> {
+        let mut joined = 0;
+        // (a twin's children become twins once it's joined: a few rounds)
+        for _ in 0..8 {
+            let pairs: Vec<(i64, i64)> = {
+                let mut stmt = self.conn.prepare(
+                    "SELECT a.id, b.id FROM folders a JOIN folders b ON b.account = a.account AND lower(b.path) = lower(a.path) AND b.id <> a.id
+                     WHERE (a.server_id IS NOT NULL) > (b.server_id IS NOT NULL)
+                        OR ((a.server_id IS NOT NULL) = (b.server_id IS NOT NULL)
+                            AND ((SELECT COUNT(*) FROM locations WHERE folder = a.id) > (SELECT COUNT(*) FROM locations WHERE folder = b.id)
+                                 OR ((SELECT COUNT(*) FROM locations WHERE folder = a.id) = (SELECT COUNT(*) FROM locations WHERE folder = b.id) AND a.id < b.id)))
+                     ORDER BY length(a.path), a.id",
+                )?;
+                stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?.collect::<rusqlite::Result<_>>()?
+            };
+            if pairs.is_empty() {
+                break;
+            }
+            let mut gone = std::collections::HashSet::new();
+            for (keep, drop) in pairs {
+                if gone.contains(&keep) || gone.contains(&drop) {
+                    continue;
+                }
+                self.in_transaction(|| self.fold_folder_into(drop, keep))?;
+                gone.insert(drop);
+                joined += 1;
+            }
+        }
+        Ok(joined)
+    }
+
+    /// Moves everything of folder `from` into `into` (same account) and deletes `from`: its mail
+    /// (a message in both kept once), copies, server items, waiting moves, and the mailboxes inside
+    /// it, which take `into`'s path.
+    fn fold_folder_into(&self, from: i64, into: i64) -> Result<()> {
+        let into_path: String = self.conn.query_row("SELECT path FROM folders WHERE id = ?1", params![into], |r| r.get(0))?;
+        // (the triggers keep each folder's counts)
+        self.conn.execute("UPDATE OR IGNORE locations SET folder = ?2 WHERE folder = ?1", params![from, into])?;
+        self.conn.execute("DELETE FROM locations WHERE folder = ?1", params![from])?;
+        self.conn.execute("UPDATE copies SET folder = ?2 WHERE folder = ?1", params![from, into])?;
+        self.conn.execute("UPDATE OR IGNORE server_items SET folder = ?2 WHERE folder = ?1", params![from, into])?;
+        self.conn.execute("DELETE FROM server_items WHERE folder = ?1", params![from])?;
+        for field in ["from", "to"] {
+            self.conn.execute(
+                &format!("UPDATE pending_ops SET payload = json_set(payload, '$.{field}', ?2) WHERE kind = 'move' AND json_extract(payload, '$.{field}') = ?1"),
+                params![from, into],
+            )?;
+        }
+        // the mailboxes inside it: under the one kept, joined with one there of the same name
+        let children: Vec<(i64, String, String)> = {
+            let mut stmt = self.conn.prepare("SELECT id, name, path FROM folders WHERE parent = ?1")?;
+            stmt.query_map(params![from], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?.collect::<rusqlite::Result<_>>()?
+        };
+        let account: i64 = self.conn.query_row("SELECT account FROM folders WHERE id = ?1", params![into], |r| r.get(0))?;
+        for (child, name, old) in children {
+            let new = format!("{into_path}/{name}");
+            let twin: Option<i64> = self
+                .conn
+                .query_row("SELECT id FROM folders WHERE account = ?1 AND lower(path) = lower(?2) AND id <> ?3", params![account, new, child], |r| r.get(0))
+                .optional()?;
+            match twin {
+                Some(twin) => self.fold_folder_into(child, twin)?,
+                None => {
+                    // it and everything inside it: the new path's start
+                    let old_prefix = format!("{old}/");
+                    self.conn.execute(
+                        "UPDATE folders SET path = ?2 || substr(path, ?3) WHERE account = ?1 AND substr(path, 1, ?4) = ?5",
+                        params![account, format!("{new}/"), old_prefix.chars().count() as i64 + 1, old_prefix.chars().count() as i64, old_prefix],
+                    )?;
+                    self.conn.execute("UPDATE folders SET path = ?2, parent = ?3 WHERE id = ?1", params![child, new, into])?;
+                }
+            }
+        }
+        self.conn.execute("UPDATE folders SET parent = ?2 WHERE parent = ?1", params![from, into])?;
+        for table in ["folder_counts", "sync_state", "listed_folders"] {
+            // (tables an older library may not have yet)
+            let _ = self.conn.execute(&format!("DELETE FROM {table} WHERE folder = ?1"), params![from]);
+        }
+        self.conn.execute("DELETE FROM pending_ops WHERE kind = ?1 AND json_extract(payload, '$.folder') = ?2", params![KIND, from])?;
+        self.conn.execute("DELETE FROM folders WHERE id = ?1", params![from])?;
+        Ok(())
+    }
+
     /// The path steps of a folder, top first, each with its server id when known.
     fn folder_steps(&self, folder: i64) -> Result<Vec<FolderStep>> {
         let (account, path): (i64, String) = self.conn.query_row("SELECT account, path FROM folders WHERE id = ?1", params![folder], |r| Ok((r.get(0)?, r.get(1)?)))?;
@@ -656,6 +745,53 @@ mod tests {
         assert!(l.rename_folder(inbox, "In").is_err() && l.delete_folder(inbox).is_err());
         assert!(l.create_folder(7, "Online Archive/X").is_err());
         assert!(l.rename_folder(id, "a/b").is_err());
+    }
+
+    #[test]
+    fn mailboxes_named_alike_but_for_capitals_are_one() {
+        let (_dir, l) = library();
+        // looked up whatever the capitals: the spam filter's "Eudora-Dev" and Auto-Sort's "eudora-dev"
+        let a = db::ensure_folder(&l.conn, 7, "Lists/Eudora-Dev").unwrap();
+        assert_eq!(db::ensure_folder(&l.conn, 7, "lists/eudora-dev").unwrap(), a);
+        assert_eq!(db::ensure_folder(&l.conn, 7, "LISTS/Eudora-Dev/Old").unwrap(), db::ensure_folder(&l.conn, 7, "Lists/Eudora-Dev/Old").unwrap());
+        // twins made before this: joined, a message in both kept once, the one on the server kept
+        let put = |n: i64, folder: i64| {
+            let _ = l.conn.execute(
+                "INSERT INTO messages (id, content_hash, message_id, date, date_source, from_display, subject, snippet, size, attachment_count, parse_status, pack, pack_offset, pack_len, added)
+                 VALUES (?1, ?2, ?3, 1, 0, '', 's', '', 1, 0, 0, 0, 0, 0, 1)",
+                params![n, format!("h{n}").into_bytes(), format!("<{n}@x>")],
+            );
+            l.conn.execute("INSERT INTO locations (message, folder, date) VALUES (?1, ?2, 1)", params![n, folder]).unwrap();
+        };
+        let lists: i64 = l.conn.query_row("SELECT id FROM folders WHERE path = 'Lists'", [], |r| r.get(0)).unwrap();
+        l.conn.execute("INSERT INTO folders (account, path, name, parent) VALUES (7, 'Lists/eudora-dev', 'eudora-dev', ?1)", [lists]).unwrap();
+        let b = l.conn.last_insert_rowid();
+        l.conn.execute("INSERT INTO folders (account, path, name, parent) VALUES (7, 'Lists/eudora-dev/old', 'old', ?1)", [b]).unwrap();
+        let b_old = l.conn.last_insert_rowid();
+        l.conn.execute("INSERT INTO folders (account, path, name, parent) VALUES (7, 'Lists/eudora-dev/New', 'New', ?1)", [b]).unwrap();
+        let b_new = l.conn.last_insert_rowid();
+        l.conn.execute("UPDATE folders SET server_id = 'S1' WHERE id = ?1", [b]).unwrap();
+        put(1, a);
+        put(1, b);
+        put(2, b);
+        put(3, b_old);
+        assert_eq!(l.join_case_twins().unwrap(), 2);
+        let paths: Vec<String> = {
+            let mut stmt = l.conn.prepare("SELECT path FROM folders WHERE account = 7 ORDER BY path").unwrap();
+            stmt.query_map([], |r| r.get(0)).unwrap().collect::<rusqlite::Result<_>>().unwrap()
+        };
+        // (the one on the server kept, with its spelling)
+        assert_eq!(paths, vec!["Lists", "Lists/eudora-dev", "Lists/eudora-dev/New", "Lists/eudora-dev/old"]);
+        let in_b: Vec<i64> = {
+            let mut stmt = l.conn.prepare("SELECT message FROM locations WHERE folder = ?1 ORDER BY message").unwrap();
+            stmt.query_map([b], |r| r.get(0)).unwrap().collect::<rusqlite::Result<_>>().unwrap()
+        };
+        assert_eq!(in_b, vec![1, 2]);
+        let old_mail: i64 = l.conn.query_row("SELECT COUNT(*) FROM locations l JOIN folders f ON f.id = l.folder WHERE f.path = 'Lists/eudora-dev/old'", [], |r| r.get(0)).unwrap();
+        assert_eq!(old_mail, 1);
+        let new_parent: i64 = l.conn.query_row("SELECT parent FROM folders WHERE id = ?1", [b_new], |r| r.get(0)).unwrap();
+        assert_eq!(new_parent, b);
+        assert_eq!(l.join_case_twins().unwrap(), 0);
     }
 
     #[test]

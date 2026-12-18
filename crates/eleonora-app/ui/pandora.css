@@ -1,0 +1,106 @@
+/* Pandora-style: the feel of Pandora (pandoramail.com), another program carrying on from classic
+   Eudora. Built on Classic Eudora's look (the body also has skin-eudora and classic: its menus,
+   toolbar, icons and columns), in Windows' own system colors as Pandora draws itself: the gray
+   3D frame (#f0f0f0), white panes, black text in Segoe UI 9 point, Windows' blue for the chosen
+   mailbox, and the window tabs along the bottom. Only the look's own colors and lines are here;
+   the original's artwork isn't copied: its toolbar icons are redrawn larger and smoother in
+   pandora/*.svg (scripts/pandora_icons.py). */
+
+/* the toolbar's icons: 22 pixels, so the whole toolbar fits an ordinary screen */
+body.skin-pandora .classic-tool .classic-icon { width: 22px; height: 22px; }
+/* Pandora's toolbar: each button's name under its icon, centered, two lines at most; every button
+   the same width and height whatever its name, as Pandora's are (the icon at the top, the name
+   under it, room kept for a second line) */
+body.skin-pandora .classic-tool {
+  display: flex; flex-direction: column; align-items: center; justify-content: flex-start; gap: 2px;
+  box-sizing: border-box; width: 62px; min-width: 62px; max-width: 62px; height: 50px; padding: 3px 2px 1px; flex: 0 0 auto;
+}
+body.skin-pandora .classic-tool .classic-icon { flex: 0 0 auto; }
+body.skin-pandora .classic-label {
+  font-size: 10px; line-height: 12px; max-height: 24px; overflow: hidden; text-align: center; white-space: normal;
+  overflow-wrap: anywhere; color: #000;
+}
+body.skin-pandora .classic-tool:disabled .classic-label { color: #8a8a8a; }
+/* too narrow for every button with its name: icons only (the name stays in the tooltip) */
+body.skin-pandora.toolbar-tight .classic-label { display: none; }
+body.skin-pandora.toolbar-tight .classic-tool { width: 32px; min-width: 32px; max-width: 32px; height: 32px; padding: 4px 2px; justify-content: center; }
+body.skin-pandora .classic-gap { width: 1px; align-self: stretch; margin: 2px 5px; background: #c8c8c8; }
+
+body.skin-eudora.skin-pandora {
+  --font: "Segoe UI", Tahoma, system-ui, sans-serif;
+  --font-size: 12px;
+  --row: 19px;
+  --folder-row: 20px;
+  --toolbar-pad: 4px 6px;
+  --field-radius: 0;
+  --button-radius: 2px;
+
+  --text: #000000;
+  --muted: #555555;
+  --window: #f0f0f0;
+  --toolbar: #f0f0f0;
+  --sidebar: #ffffff;
+  --pane-title: #f0f0f0;
+  --list: #ffffff;
+  --head: linear-gradient(#ffffff, #f0f0f0);
+  --reader: #ffffff;
+  --reader-head: #ffffff;
+  --field: #ffffff;
+  --button: #e1e1e1;
+  --hover: #e5f3ff;
+  --line: #d9d9d9;
+  --line-strong: #a0a0a0;
+  --row-line: #ffffff;
+  --accent: #0078d7;
+  --accent-soft: #0078d733;
+  --selected: #0078d7;
+  --selected-text: #ffffff;
+  --selected-blur: #cce8ff;
+  --quote1: #000080;
+  --quote2: #800080;
+  --quote3: #008000;
+}
+
+/* the panes framed as Windows draws them: a sunken white box inside the gray frame */
+body.skin-pandora :is(#folders-pane, #list-pane, #message-pane) { border: 1px solid #a0a0a0; }
+body.skin-pandora #folders-pane .pane-title,
+body.skin-pandora #list-title { font-weight: 400; color: #000; background: var(--pane-title); border-bottom: 1px solid var(--line); }
+/* the list's headings: Windows' flat header row */
+body.skin-pandora #list-head .cell { border-right: 1px solid #e5e5e5; font-weight: 400; }
+/* unread mail in bold, as Pandora shows it */
+body.skin-pandora .row.unread { font-weight: 700; }
+/* the chosen message: Windows' list selection, a pale blue with a thin border, until the list has
+   the keyboard */
+body.skin-pandora .row.on:not(:focus-within) { outline: 1px solid #99d1ff; outline-offset: -1px; }
+/* the window tabs along the bottom, as Pandora's tabbed taskbar */
+body.skin-pandora .win-tabs { background: #f0f0f0; border-top: 1px solid #a0a0a0; }
+
+@media (prefers-color-scheme: dark) {
+  body.skin-eudora.skin-pandora {
+    --text: #ffffff;
+    --muted: #b0b0b0;
+    --window: #202020;
+    --toolbar: #2b2b2b;
+    --sidebar: #191919;
+    --pane-title: #2b2b2b;
+    --list: #191919;
+    --head: linear-gradient(#2f2f2f, #2b2b2b);
+    --reader: #191919;
+    --reader-head: #202020;
+    --field: #191919;
+    --button: #333333;
+    --hover: #26394d;
+    --line: #3c3c3c;
+    --line-strong: #6e6e6e;
+    --row-line: #191919;
+    --accent: #4cc2ff;
+    --accent-soft: #4cc2ff44;
+    --selected: #0063b1;
+    --selected-blur: #1f3b55;
+    --quote1: #8ab4f8;
+    --quote2: #d7aefb;
+    --quote3: #81c995;
+  }
+  body.skin-pandora :is(#folders-pane, #list-pane, #message-pane) { border-color: #3c3c3c; }
+  body.skin-pandora #folders-pane .pane-title, body.skin-pandora #list-title { color: #fff; }
+}

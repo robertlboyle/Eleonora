@@ -78,7 +78,8 @@ impl Library {
             return Ok(None);
         }
         let old = draft.server_copy.clone().map(|c| self.draft_removal(c)).transpose()?;
-        let outgoing = match self.prepare_send(draft) {
+        // (a draft on the server isn't signed or encrypted, as Outlook keeps one: only the message sent is)
+        let outgoing = match self.prepare_send(Draft { sign: false, encrypt: false, ..draft }) {
             Ok(o) => o,
             // (who it's from isn't one of the accounts: nothing to keep on a server)
             Err(_) => return Ok(None),
@@ -176,12 +177,13 @@ impl DraftCopyJob {
                 ServerCopy { kind: "imap".into(), account: config.address.clone(), folder: Some(folder), id: uid.map(|u| u.to_string()).unwrap_or_default(), ..Default::default() }
             }
             ("Gmail", _) => {
-                let (draft_id, id) = crate::google::GoogleClient::resume(&o.identity.address)?.create_draft(&mime)?;
-                ServerCopy { kind: "gmail".into(), account: o.identity.address.clone(), id, draft_id: Some(draft_id), ..Default::default() }
+                // (an alias: its account's own Drafts)
+                let (draft_id, id) = crate::google::GoogleClient::resume(o.identity.account())?.create_draft(&mime)?;
+                ServerCopy { kind: "gmail".into(), account: o.identity.account().to_string(), id, draft_id: Some(draft_id), ..Default::default() }
             }
             (_, None) => {
-                let mut client = graph_client(&o.identity.address)?;
-                if client.account.eq_ignore_ascii_case(&o.identity.address) {
+                let mut client = graph_client(o.identity.account())?;
+                if client.account.eq_ignore_ascii_case(o.identity.account()) {
                     let id = client.create_draft_mime(&mime)?;
                     ServerCopy { kind: "graph".into(), account: client.account.clone(), id, ..Default::default() }
                 } else {

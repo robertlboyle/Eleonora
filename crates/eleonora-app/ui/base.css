@@ -58,6 +58,18 @@ button, select, input { font: inherit; color: inherit; }
   overflow: hidden;
 }
 #toolbar > * { flex-shrink: 0; }
+/* on a narrow screen the toolbar never pushes the look, light / dark, and Settings buttons off the
+   window: the search box gives up room first (down to 160 pixels), then the command buttons lose
+   their names (fitToolbar), then they scroll sideways (a thin scroll bar, the mouse wheel too) */
+#toolbar > .search { flex-shrink: 1; min-width: 160px; }
+#toolbar > .actions {
+  flex: 0 1 auto; min-width: 0; overflow-x: auto; overflow-y: hidden;
+  scrollbar-width: thin;
+}
+/* the look, language, light / dark, and Settings icons stay together at the right in every look
+   (a look that moves its search, Mac Mail-style, mustn't carry them to the middle) */
+#toolbar > .tools { flex-shrink: 0; order: 99; }
+.pick-menu { min-width: 200px; }
 
 /* the search box's label (the icon was here once: the window's title bar shows it) */
 .brand { display: flex; align-items: center; font-weight: 600; white-space: nowrap; color: inherit; cursor: text; }
@@ -185,6 +197,13 @@ body.composing-pane #message, body.composing-pane #message-empty { display: none
 .f-test input:not([type=checkbox]) { flex: 1; min-width: 0; }
 .f-test select, .f-action select, .f-test input, .f-row input, .f-row select { padding: 4px 6px; border: 1px solid var(--line-strong); border-radius: 4px; background: var(--field); color: var(--text); font: inherit; }
 .f-unless { white-space: nowrap; color: var(--muted); font-size: 0.9em; }
+.f-group { margin: 6px 0; padding: 4px 8px 6px; border: 1px solid var(--line-strong); border-left: 3px solid var(--accent, #1a5fd6); border-radius: 6px; }
+.f-group-not { border-left-color: #c62828; }
+.f-group-head { display: flex; gap: 6px; align-items: center; padding: 0 4px; font-size: 0.9em; }
+.f-group-head select { padding: 2px 4px; border: 1px solid var(--line-strong); border-radius: 4px; background: var(--field); color: var(--text); font: inherit; }
+.f-group-buttons { display: flex; gap: 6px; margin-top: 4px; }
+.f-logic-box { margin: 8px 0; }
+.f-logic-box textarea { width: 100%; box-sizing: border-box; font-family: Consolas, Menlo, monospace; font-size: 0.95em; padding: 4px 6px; border: 1px solid var(--line-strong); border-radius: 4px; background: var(--field); color: var(--text); }
 .f-folder { flex: 1; text-align: left; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 #f-report { min-height: 1.4em; margin-top: 8px; }
 
@@ -408,7 +427,6 @@ body.reading-right .splitter.horizontal {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.row.on .label { background: #ffffff33; color: inherit; }
 @media (prefers-color-scheme: dark) { .label { background: #3c4043; color: #e8eaed; } }
 
 /* the message in place of the list (Gmail-style, Yahoo-style), with a way back */
@@ -455,6 +473,9 @@ body.reading-replace #m-back { display: inline-flex; }
 .todo-row { border-left: 4px solid var(--list, transparent); }
 /* About: what's new in this version */
 .about-new { max-height: 14em; overflow: auto; }
+.about-places { border-collapse: collapse; margin: 4px 0 8px; font-size: 0.92em; }
+.about-places th { text-align: left; font-weight: 600; padding: 2px 12px 2px 0; white-space: nowrap; vertical-align: top; }
+.about-path { user-select: text; word-break: break-all; font-family: Consolas, Menlo, monospace; padding: 2px 0; }
 .about-new ul { margin: 4px 0; padding-left: 20px; }
 .about-new li { margin: 3px 0; }
 /* Settings: a search across the top,
@@ -548,6 +569,11 @@ dialog[open] { overflow: auto; }
 .local-choice { margin: 12px 0; }
 .local-choice label { font-weight: 600; display: flex; gap: 8px; align-items: center; min-height: 24px; }
 .local-choice .p-note { margin-left: 28px; }
+#aliases-box { max-width: 620px; }
+.aliases-list { display: flex; flex-direction: column; gap: 6px; margin: 10px 0; }
+.aliases-row { display: flex; gap: 6px; align-items: center; }
+.aliases-row .aliases-address { flex: 3 1 0; min-width: 0; }
+.aliases-row .aliases-name { flex: 2 1 0; min-width: 0; }
 .p-account { display: grid; grid-template-columns: 1fr 220px; gap: 12px; align-items: center; padding: 8px 0; border-top: 1px solid var(--line); }
 .p-address { font-weight: 600; }
 .p-kind { color: var(--muted); font-size: 0.9em; overflow-wrap: anywhere; }
@@ -583,9 +609,6 @@ dialog[open] { overflow: auto; }
 .p-buttons button { padding: 6px 16px; border-radius: 4px; border: 1px solid var(--line-strong); background: var(--button); cursor: pointer; }
 .p-buttons .primary { background: var(--accent); border-color: var(--accent); color: #fff; }
 
-.skin-pick { cursor: default; }
-/* its own text color: a colored toolbar's white text (Lookout, Yahoo-style) would vanish on the box */
-.skin-pick select { border: 1px solid var(--line-strong); border-radius: var(--button-radius); background: var(--button); color: var(--text); padding: 3px 6px; cursor: pointer; }
 /* the toolbar's labels fold away when its buttons don't fit (app.js: fitToolbar) */
 body.toolbar-tight #toolbar .tool .label { display: none; }
 /* the Eleonora look (Modern): the buttons are their icons only, each named by its tooltip;
@@ -593,7 +616,6 @@ body.toolbar-tight #toolbar .tool .label { display: none; }
    their names" shows the words again (.big-buttons, below) */
 body.skin-eudora:not(.classic) #toolbar .tool .label { display: none; }
 body.skin-eudora:not(.classic) #toolbar .actions .tool { padding: 5px 9px; }
-.skin-pick select option { color: #1b1b1b; background: #fff; }
 
 /* ---------------------------------------------------------------- message */
 
@@ -698,6 +720,10 @@ body.edit-subjects #m-subject:hover { text-decoration: underline dotted; }
 .bk-progress { margin: 8px 0; }
 .bk-progress progress { width: 100%; }
 .bk-failed { color: #c0392b; }
+.im-survey { margin: 8px 0; line-height: 1.5; }
+.im-survey-new { font-weight: 600; }
+.im-done { margin: 10px 0; padding: 10px 14px; border: 1px solid var(--line); border-radius: 6px; }
+.im-done h3 { margin: 0 0 4px; font-size: 1.6em; font-weight: 800; color: #2e7d32; outline: none; }
 .ph-offer { display: flex; gap: 18px; align-items: flex-start; margin: 8px 0; }
 .ph-qr { flex: 0 0 auto; width: 220px; height: 220px; background: #fff; border-radius: 8px; padding: 6px; box-sizing: border-box; }
 .ph-qr svg { width: 100%; height: 100%; display: block; }
@@ -712,6 +738,7 @@ body.edit-subjects #m-subject:hover { text-decoration: underline dotted; }
 .out-row { display: flex; gap: 10px; align-items: center; padding: 6px 0; border-bottom: 1px solid var(--line, rgba(0,0,0,0.08)); }
 .out-what { flex: 1; min-width: 0; }
 .c-later { display: inline-flex; gap: 4px; align-items: center; }
+.c-check { display: inline-flex; gap: 4px; align-items: center; white-space: nowrap; }
 
 #stats-box { width: min(680px, 94vw); }
 .stats h3 { margin: 14px 0 6px; }
@@ -731,6 +758,17 @@ body.edit-subjects #m-subject:hover { text-decoration: underline dotted; }
 .c-status, .c-priority { text-align: center; }
 .label.cat { background: color-mix(in srgb, var(--cat) 22%, transparent); border-color: var(--cat); color: inherit; }
 .label.cat::before { content: ""; display: inline-block; width: 7px; height: 7px; border-radius: 50%; background: var(--cat); margin-right: 4px; vertical-align: 1px; }
+/* In a selected row a label keeps its own color on a solid ground, ringed in the accent (white in
+   dark mode), so the selection's color never hides it. */
+.row.on .label { background: #ffffff; color: #3c4043; box-shadow: 0 0 0 1px var(--accent, #1a5fd6); }
+.row.on .label.cat { background: color-mix(in srgb, var(--cat) 28%, #ffffff); color: #202124; }
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) .row.on .label { background: #2b2f36; color: #e8eaed; box-shadow: 0 0 0 1px #ffffff; }
+  :root:not([data-theme="light"]) .row.on .label.cat { background: color-mix(in srgb, var(--cat) 38%, #1e2128); color: #ffffff; }
+}
+:root[data-theme="dark"] .row.on .label { background: #2b2f36; color: #e8eaed; box-shadow: 0 0 0 1px #ffffff; }
+:root[data-theme="dark"] .row.on .label.cat { background: color-mix(in srgb, var(--cat) 38%, #1e2128); color: #ffffff; }
+.label-also { font-size: 11px; opacity: .7; margin-right: 3px; font-style: italic; }
 #label-list { display: flex; flex-direction: column; gap: 4px; margin: 8px 0; max-height: 50vh; overflow: auto; }
 .label-pick { display: flex; align-items: center; gap: 8px; }
 .label-dot { display: inline-block; width: 12px; height: 12px; border-radius: 50%; }
@@ -858,6 +896,12 @@ dialog.ask .ask-field input { padding: 5px 7px; border: 1px solid var(--line-str
 
 /* Manage subscriptions (in Notifications / Marketing / Lists), Why in these Views? */
 #list-title .list-subs { margin-left: auto; font-size: 12px; padding: 1px 8px; }
+#list-title .list-filter { margin-left: auto; font-size: 12px; padding: 1px 8px; }
+#list-title .list-subs:not([hidden]) + .list-filter { margin-left: 6px; }
+.quick-filter { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; padding: 4px 6px; font-size: 12px; }
+.quick-filter[hidden] { display: none; }
+.quick-filter #qf-words { flex: 1; min-width: 140px; }
+.quick-filter .qf-quick { display: inline-flex; gap: 2px; }
 #vwhy-box { width: min(640px, 92vw); }
 .vwhy-view { padding: 6px 0; border-bottom: 1px solid var(--line); }
 .vwhy-view .vwhy-name { color: var(--muted); }
@@ -1190,6 +1234,8 @@ body.todo-mode #right { display: none !important; }
 .todo-edit-line input, .todo-edit-line textarea { width: 100%; box-sizing: border-box; }
 .row.flagged .c-subject { color: #c62828; }
 /* Invites: what an invitation clashes with, and the bar on an invitation email */
+.cal-dnotes { max-height: 360px; }
+.cal-invite-link { color: var(--accent, #1a5fd6); text-decoration: underline; cursor: pointer; overflow-wrap: anywhere; }
 .cal-invite-conflicts { margin-top: 6px; font-size: 0.92em; color: var(--muted); }
 .cal-invite-conflicts.has { color: #b3261e; }
 .cal-trip-item.clash { border-left: 3px solid #d93025; }
@@ -1417,6 +1463,9 @@ body[data-search="contacts"] #search-all, body[data-search="contacts"] #adv-sear
 .mini-btn:hover, .mini-btn:focus-visible { background: var(--hover); color: var(--text); border-color: var(--line); }
 .mini-btn.with-text { padding: 2px 8px; }
 .m-from-tools { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 2px; }
+/* a high priority sender (always kept in the Inbox) */
+.m-vip { color: #c98a00; font-size: 1.05em; margin: 0 4px 0 2px; cursor: default; }
+#m-from[data-address], .m-person { cursor: context-menu; }
 .ab-value { display: inline-flex; flex-wrap: wrap; align-items: flex-start; gap: 2px; min-width: 0; }
 .ab-value > .ab-notes, .ab-value > a, .ab-value > span:first-child { margin-right: 4px; }
 
@@ -1471,6 +1520,15 @@ textarea, [contenteditable="true"], [contenteditable=""] { cursor: var(--ibeam);
 .row.labeled.reverse:not(.on) { background: var(--row-label-bg, #fff); color: var(--row-label); }
 .row.labeled.reverse:not(.on) .cell, .row.labeled.reverse:not(.on) :is(.s-from, .s-subject, .s-preview, .s-date, .l-from, .l-subject, .l-preview, .l-date) { color: var(--row-label); }
 .row.labeled.on { box-shadow: inset 4px 0 0 var(--row-label); }
+/* the classic looks color a labeled row as classic Eudora 7.1 does (tocview.cpp): the row's text
+   in the label's color on the usual background; chosen, the row in the label's color with its
+   text in the window's (not focused: classic's gray with the text in the label's color) */
+body.classic .row.labeled:not(.reverse):not(.on) { background: none; }
+body.classic .row.labeled:not(.reverse):not(.on) :is(.cell, .cell *, .s-from, .s-subject, .s-preview, .s-date, .l-from, .l-subject, .l-preview, .l-date) { color: var(--row-label); }
+body.classic .row.labeled:not(.reverse).on { box-shadow: none; background: var(--row-label); color: var(--row-label-text); }
+body.classic .row.labeled:not(.reverse).on :is(.cell, .cell *) { color: var(--row-label-text); }
+body.classic #list:not(:focus) .row.labeled:not(.reverse).on { background: #c0c0c0; color: var(--row-label); }
+body.classic #list:not(:focus) .row.labeled:not(.reverse).on :is(.cell, .cell *) { color: var(--row-label); }
 #prefs .p-label-reverse { display: inline-flex; align-items: center; gap: 4px; margin: 0; font-size: 0.92em; white-space: nowrap; }
 .p-label-preview { padding: 2px 10px; border-radius: 6px; background: color-mix(in srgb, var(--row-label) 24%, transparent); font-size: 0.92em; min-width: 6em; }
 .p-label-preview.reverse { background: var(--row-label-bg, #fff); color: var(--row-label); font-weight: 600; outline: 1px solid var(--line); }
@@ -1539,6 +1597,16 @@ textarea, [contenteditable="true"], [contenteditable=""] { cursor: var(--ibeam);
 /* under the windows, so the tabs hang down from them: joined at the top, rounded at the bottom */
 .win-tabs { display: flex; align-items: flex-start; gap: 2px; padding: 0 4px 3px; overflow-x: auto; background: var(--pane-title); border-top: 1px solid var(--line-strong); }
 .win-tabs[hidden] { display: none; }
+/* the tabs start where the mailbox and message windows do, as classic Eudora's, not under the
+   Mailboxes pane */
+body:not(.no-mailboxes) .win-tabs { padding-left: calc(var(--folders-width) + 5px + 4px); }
+/* the × at the upper right of a mailbox (the classic looks): closes it */
+.list-close { display: none; margin-left: 6px; width: 22px; height: 22px; padding: 0; border: 0; border-radius: 3px; background: transparent; color: var(--muted, #666); font-size: 16px; line-height: 1; cursor: pointer; }
+body.classic .list-close { display: inline-block; }
+.list-close:hover { background: var(--hover); color: var(--text); }
+.list-close:focus-visible { outline: 2px solid var(--accent, #1f5fae); outline-offset: -2px; }
+/* a closed mailbox: its list and the message pane leave the window */
+body.mailbox-closed #list-pane, body.mailbox-closed #message-pane, body.mailbox-closed .splitter[data-split="list"] { visibility: hidden; }
 .wt-tab { display: inline-flex; align-items: center; gap: 4px; max-width: 220px; margin-top: -1px; padding: 3px 4px 3px 10px; border: 1px solid var(--line); border-top: 0; border-radius: 0 0 4px 4px; background: var(--window); color: var(--text); cursor: pointer; user-select: none; white-space: nowrap; }
 .wt-tab.active { background: var(--reader); font-weight: 600; box-shadow: inset 0 -2px 0 var(--accent, #1f5fae); }
 .wt-tab:focus-visible { outline: 2px solid var(--accent, #1f5fae); outline-offset: -2px; }
@@ -1607,3 +1675,81 @@ body.reader-window #toolbar-arrange, body.reader-window #toolbar-reset { display
 .spell-words textarea { width: 100%; box-sizing: border-box; resize: vertical; min-height: 9em; font: inherit; font-family: ui-monospace, Consolas, "SF Mono", Menlo, monospace; font-size: 0.92em; line-height: 1.4; padding: 6px 8px; }
 .spell-words .p-note { margin: 0; }
 .spell-words .sw-classic { grid-column: 1 / -1; justify-self: start; }
+
+/* dragging messages onto a mailbox in the sidebar (dragMessagesInside) */
+.drag-ghost { position: fixed; z-index: 10000; pointer-events: none; padding: 3px 9px; border-radius: 6px; background: var(--selected); color: var(--selected-text); font-size: 0.9em; box-shadow: 0 2px 8px #0004; white-space: nowrap; }
+body.dragging-messages, body.dragging-messages * { cursor: grabbing !important; }
+.folder.drop-target { outline: 2px solid var(--accent, #1a5fd6); outline-offset: -2px; background: var(--hover); }
+.drag-ghost.copy::before { content: "+"; display: inline-block; width: 1.1em; margin-right: 5px; border-radius: 50%; background: #2e9d48; color: #fff; font-weight: 700; text-align: center; }
+body.dragging-messages.copying, body.dragging-messages.copying * { cursor: copy !important; }
+
+/* Find Attachments */
+dialog.find-att { width: min(860px, 92vw); }
+.find-att-row { display: flex; gap: 6px; }
+.find-att-row input { flex: 1; }
+.find-att-list { max-height: 60vh; overflow: auto; display: flex; flex-direction: column; gap: 2px; }
+.find-att-item { display: flex; gap: 6px; align-items: center; padding: 4px 2px; border-bottom: 1px solid color-mix(in srgb, currentColor 12%, transparent); }
+.find-att-what { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+/* Print Preview */
+dialog.print-preview { width: min(1100px, 94vw); height: 88vh; display: flex; gap: 12px; padding: 12px; }
+dialog.print-preview:not([open]) { display: none; }
+dialog.print-preview iframe { flex: 1; border: 1px solid #999; background: #fff; box-shadow: 0 2px 8px rgba(0,0,0,.25); }
+.pp-side { width: 260px; display: flex; flex-direction: column; gap: 8px; }
+.pp-row { display: flex; flex-direction: column; gap: 2px; }
+.pp-row.pp-check { flex-direction: row; align-items: flex-start; gap: 6px; }
+.pp-side .p-buttons { margin-top: auto; }
+
+/* word completion and emoji while writing */
+.c-helper { position: fixed; z-index: 50; background: Canvas; color: CanvasText; border: 1px solid color-mix(in srgb, currentColor 30%, transparent); border-radius: 6px; box-shadow: 0 4px 14px rgba(0,0,0,.2); padding: 2px; font-size: 13px; max-width: 320px; }
+.c-helper-item { padding: 3px 8px; border-radius: 4px; cursor: pointer; white-space: nowrap; }
+.c-helper-item.on { background: Highlight; color: HighlightText; }
+
+/* reminders */
+.remind-box { display: flex; flex-direction: column; gap: 6px; margin: 8px 0; }
+.remind-quick { display: flex; flex-wrap: wrap; gap: 4px; }
+.reminders-list { max-height: 60vh; overflow: auto; min-width: min(640px, 80vw); }
+
+/* Stationery */
+dialog.stationery-box { width: min(900px, 94vw); }
+.st-main { display: flex; gap: 12px; min-height: 340px; }
+.st-left { width: 220px; display: flex; flex-direction: column; gap: 6px; }
+.st-names { flex: 1; overflow: auto; border: 1px solid color-mix(in srgb, currentColor 20%, transparent); border-radius: 4px; }
+.st-name { padding: 4px 8px; cursor: pointer; }
+.st-name.on { background: Highlight; color: HighlightText; }
+.st-editor { flex: 1; display: flex; flex-direction: column; gap: 6px; }
+.st-body { flex: 1; min-height: 220px; overflow: auto; border: 1px solid color-mix(in srgb, currentColor 25%, transparent); border-radius: 4px; padding: 6px; background: Canvas; color: CanvasText; }
+
+/* contact photos */
+.ab-photo { width: 64px; height: 64px; border-radius: 50%; object-fit: cover; float: right; margin: 0 0 8px 8px; }
+.ce-photo { display: flex; align-items: center; gap: 8px; margin: 6px 0; }
+.ce-photo .ab-photo { float: none; margin: 0; }
+.m-photo { width: 28px; height: 28px; border-radius: 50%; object-fit: cover; vertical-align: middle; margin-right: 6px; }
+
+/* editing a received message */
+dialog.edit-message { width: min(1100px, 94vw); height: 86vh; display: flex; gap: 12px; padding: 12px; }
+dialog.edit-message:not([open]) { display: none; }
+dialog.edit-message iframe { flex: 1; border: 1px solid #999; background: #fff; }
+.edit-files { display: flex; flex-direction: column; gap: 2px; max-height: 30vh; overflow: auto; }
+.m-edited { font-size: 12px; padding: 2px 6px; border-radius: 4px; background: color-mix(in srgb, Highlight 15%, transparent); margin: 2px 0; }
+.m-edited[hidden] { display: none; }
+/* S/MIME: encrypted and / or signed (green when the signature is good, amber when it isn't) */
+.m-smime { font-size: 12px; padding: 3px 6px; border-radius: 4px; margin: 2px 0; background: color-mix(in srgb, #2e7d32 14%, transparent); }
+.m-smime.warn { background: color-mix(in srgb, #e6a100 22%, transparent); }
+.m-smime[hidden] { display: none; }
+#p-smime-own .p-row, #p-smime-others .p-row { display: flex; align-items: center; gap: 8px; padding: 2px 0; }
+#p-smime-own .p-row > span:first-child, #p-smime-others .p-row > span:first-child { flex: 1; }
+.m-smime button { margin-left: 6px; font-size: 12px; }
+
+/* Group By */
+#list-title .list-group { font-size: 12px; margin-left: 6px; }
+.list-groups { flex: 1; overflow: auto; min-height: 0; }
+.list-groups[hidden] { display: none; }
+.lg-head { display: flex; gap: 6px; align-items: center; padding: 4px 6px; font-weight: 600; cursor: pointer; border-bottom: 1px solid color-mix(in srgb, currentColor 12%, transparent); }
+.lg-head:focus-visible, .lg-row:focus-visible { outline: 2px solid Highlight; outline-offset: -2px; }
+.lg-arrow { width: 1em; font-size: 10px; }
+.lg-count { margin-left: auto; font-weight: normal; opacity: .7; }
+.lg-row { display: grid; grid-template-columns: 7em 14em 1fr; gap: 8px; padding: 2px 6px 2px 24px; cursor: pointer; white-space: nowrap; }
+.lg-row > span { overflow: hidden; text-overflow: ellipsis; }
+.lg-row.unread { font-weight: 600; }
+.lg-row.on { background: Highlight; color: HighlightText; }

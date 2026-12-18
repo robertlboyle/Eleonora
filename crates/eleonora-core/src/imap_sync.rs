@@ -55,6 +55,10 @@ pub struct ImapConfig {
     /// POP3: leave messages bigger than this many MB on the server, not downloaded (None = any
     /// size). They're listed in the download's report.
     pub pop_skip_over_mb: Option<u32>,
+    /// POP3: messages (their UIDLs) over that size the user asked for anyway, in Mail on Server
+    /// (`pop3_server`): downloaded at the next check.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub pop_fetch_anyway: Vec<String>,
     /// IMAP: Eleonora's changes (moves, read, labels, deletes, new folders) are made on the
     /// server too. Off: they stay in this library, as before. Since 2026-11-13 this is the
     /// local-only choice's mail switch (`local_only`): saving an account moves it there, and
@@ -159,7 +163,7 @@ pub fn open_session(config: &ImapConfig) -> Result<Session> {
     connect_imap(config, &password(&config.address)?).map(|(s, _)| s)
 }
 
-fn connect_imap(config: &ImapConfig, password: &str) -> Result<(Session, String)> {
+pub(crate) fn connect_imap(config: &ImapConfig, password: &str) -> Result<(Session, String)> {
     use crate::mailnet::{Conn, TlsLevel, with_level};
     let host = config.server.trim();
     let level = TlsLevel::from_name(&config.tls_level);
@@ -246,15 +250,27 @@ impl Connection {
 
     /// Every folder that can hold mail, with its message count (POP3: just the Inbox).
     pub fn folders(&mut self) -> Result<Vec<Folder>> {
+        self.folders_counting(&|_| true)
+    }
+
+    /// `folders`, asking the server for the count of only the folders `count` names (paths); the
+    /// others say 0. A folder count is one request each: the Inbox alone, new mail announced,
+    /// shouldn't wait for every folder's.
+    pub fn folders_counting(&mut self, count: &dyn Fn(&str) -> bool) -> Result<Vec<Folder>> {
         match self {
-            Connection::Imap(session, _) => folders(session),
+            Connection::Imap(session, _) => folders_counting(session, count),
             Connection::Pop(pop) => Ok(vec![Folder { server_name: "INBOX".into(), path: "Inbox".into(), messages: pop.count()?, role: Some("inbox") }]),
         }
     }
 
     /// The folders the download reads: every folder, or those the account chose (`folders`).
     pub fn chosen_folders(&mut self, config: &ImapConfig) -> Result<Vec<Folder>> {
-        Ok(self.folders()?.into_iter().filter(|f| config.downloads(f)).collect())
+        self.chosen_folders_counting(config, &|_| true)
+    }
+
+    /// `chosen_folders`, counting only the folders `count` names (`folders_counting`).
+    pub fn chosen_folders_counting(&mut self, config: &ImapConfig, count: &dyn Fn(&str) -> bool) -> Result<Vec<Folder>> {
+        Ok(self.folders_counting(count)?.into_iter().filter(|f| config.downloads(f)).collect())
     }
 
     /// The folder's messages, oldest first.
@@ -272,7 +288,7 @@ impl Connection {
             }
             Connection::Pop(pop) => {
                 // an empty mailbox ends here, as classic Eudora's check did: no UIDL or LIST
-                // (a beta tester's empty Yahoo mailbox)
+                // (an empty Yahoo mailbox)
                 if pop.count()? == 0 {
                     return Ok(Vec::new());
                 }
@@ -383,6 +399,11 @@ fn folder_role(marks: &[String], path: &str) -> Option<&'static str> {
 
 /// Every folder that can hold mail, with its message count.
 pub fn folders(session: &mut Session) -> Result<Vec<Folder>> {
+    folders_counting(session, &|_| true)
+}
+
+/// `folders`, with the count of only the folders `count` names (the others 0).
+pub fn folders_counting(session: &mut Session, count: &dyn Fn(&str) -> bool) -> Result<Vec<Folder>> {
     let names = session.list(Some(""), Some("*")).map_err(|e| imap_error("listing the folders", e))?;
     let mut out = Vec::new();
     for n in names.iter() {
@@ -396,7 +417,7 @@ pub fn folders(session: &mut Session) -> Result<Vec<Folder>> {
         let server_name = n.name().to_string();
         let delimiter = n.delimiter().unwrap_or("/");
         let path = decode_utf7(&server_name).split(delimiter).map(|p| p.replace('/', "-")).collect::<Vec<_>>().join("/");
-        let messages = session.status(&server_name, "(MESSAGES)").ok().map(|m| m.exists).unwrap_or(0);
+        let messages = if count(&path) { session.status(&server_name, "(MESSAGES)").ok().map(|m| m.exists).unwrap_or(0) } else { 0 };
         let marks: Vec<String> = n.attributes().iter().map(|a| format!("{a:?}")).collect();
         let role = folder_role(&marks, &path);
         out.push(Folder { server_name, path, messages, role });

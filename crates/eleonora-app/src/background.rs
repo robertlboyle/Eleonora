@@ -87,7 +87,7 @@ fn running_copy(original: &Path, library: &Path) -> std::io::Result<PathBuf> {
     let copy = dir.join(original.file_name().unwrap_or_default());
     let meta = |p: &Path| std::fs::metadata(p).ok().map(|m| (m.len(), m.modified().ok()));
     if meta(original) != meta(&copy) {
-        let fresh = dir.join("eudora-new.part");
+        let fresh = dir.join("eleonora-new.part");
         std::fs::copy(original, &fresh)?;
         let _ = std::fs::File::options().write(true).open(&fresh).and_then(|f| f.set_modified(std::fs::metadata(original)?.modified()?));
         std::fs::rename(&fresh, &copy)?;

@@ -81,14 +81,28 @@ function nameOf(from) {
   return (from || "").trim() || "(no sender)";
 }
 
-/** A colored circle with someone's initial (the same person, the same color). */
-function avatar(name) {
-  const a = el("div", "avatar");
-  const clean = (name || "?").replace(/[^\p{L}\p{N}]/gu, " ").trim();
-  a.textContent = (clean[0] || "?").toUpperCase();
+/** The colors people's circles take (the same person, the same color), as mail apps on phones do. */
+const AVATAR_COLORS = ["#c43e1c", "#8764b8", "#0078d4", "#038387", "#498205", "#ca5010", "#4f6bed", "#b4009e", "#986f0b", "#00727c", "#5c2e91", "#e3008c", "#69797e", "#a4262c"];
+
+/** Someone's initials: the first letters of the first and last words ("Ann Smith" → AS; an
+ *  address alone → its first letter). */
+function initials(name) {
+  const clean = (name || "").replace(/@.*$/, "").replace(/[^\p{L}\p{N}]+/gu, " ").trim();
+  const words = clean.split(" ").filter(Boolean);
+  if (!words.length) return "?";
+  const first = [...words[0]][0] || "";
+  const last = words.length > 1 ? [...words[words.length - 1]][0] || "" : "";
+  return (first + last).toUpperCase();
+}
+
+/** A colored circle with someone's initials. */
+function avatar(name, cls = "") {
+  const a = el("div", `avatar${cls ? ` ${cls}` : ""}`);
+  a.textContent = initials(name);
+  a.setAttribute("aria-hidden", "true");
   let h = 0;
-  for (const c of name || "") h = (h * 31 + c.charCodeAt(0)) >>> 0;
-  a.style.background = `hsl(${h % 360}, 45%, 48%)`;
+  for (const c of (name || "").toLowerCase()) h = (h * 31 + c.charCodeAt(0)) >>> 0;
+  a.style.background = AVATAR_COLORS[h % AVATAR_COLORS.length];
   return a;
 }
 
@@ -211,7 +225,10 @@ function askText(title, placeholder, value = "", ok = "OK", opts = {}) {
 
 /** Every section a tab can show; More is always last and holds the rest. */
 const SECTIONS = {
-  mail: { title: "Mail", icon: "envelope", root: () => listScreen(INBOX, { root: true }) },
+  mail: { title: "Mail", icon: "envelope", root: () => {
+    const last = store.get("mailbox", null); // (the mailbox open last time)
+    return listScreen(last?.list || INBOX, { root: true, title: last?.title });
+  } },
   calendar: { title: "Calendar", icon: "calendar-days", root: () => calendarScreen() },
   todo: { title: "To Do", icon: "list-check", root: () => todoScreen() },
   contacts: { title: "Contacts", icon: "address-book", root: () => contactsScreen() },
@@ -334,7 +351,8 @@ function screen({ title, big, back = true, left, right, search, grouped, full })
   if (left) l.append(left);
   else if (back) {
     const b = el("button", "bar-btn back");
-    b.append(icon("chevron-left"), el("span", "", typeof back === "string" ? back : "Back"));
+    b.append(icon("arrow-left"));
+    b.setAttribute("aria-label", typeof back === "string" ? `Back to ${back}` : "Back");
     b.addEventListener("click", pop);
     l.append(b);
   }
@@ -377,7 +395,7 @@ function barButton(iconName, label, run) {
   if (iconName) b.append(icon(iconName));
   if (label) b.append(el("span", "", label));
   b.setAttribute("aria-label", label || iconName);
-  b.addEventListener("click", run);
+  if (run) b.addEventListener("click", run);
   return b;
 }
 
@@ -481,6 +499,21 @@ function folderIcon(path) {
 /** What a list shows: `folders` (ids), or `filtered` (the Inbox across every account), `all`
  *  (All Mail without what the user sent), a Synthetic View (`view`), or a search (`query`). */
 const INBOX = { title: "Inbox", filtered: true, folders: [] };
+/** Other: what was sorted away lately (lists, notifications, marketing; never spam), as the
+ *  desktop's Other Recent Mail: the last 48 hours, 72 on a Monday (setting `recent-mail`). */
+const OTHER = { title: "Inbox", recent: true, folders: [] };
+
+let recentPrefs = { hours: 48, monday: 72 };
+invoke("setting", { key: "recent-mail" }).then((v) => {
+  const p = JSON.parse(v || "null");
+  if (p) recentPrefs = { hours: Number(p.hours) || 48, monday: Number(p.monday) || 72 };
+}).catch(() => {});
+
+/** Where Other begins (seconds), to the 10 minutes, so its pages stay one list while it's open. */
+function recentSince() {
+  const hours = new Date().getDay() === 1 ? recentPrefs.monday : recentPrefs.hours;
+  return Math.floor((Math.floor(Date.now() / 1000) - hours * 3600) / 600) * 600;
+}
 
 function listArgs(list) {
   return {
@@ -488,6 +521,7 @@ function listArgs(list) {
     hideSent: !!list.all,
     filtered: !!list.filtered,
     view: list.view || null,
+    recent: list.recent ? recentSince() : null,
     accounts: null,
   };
 }
@@ -500,22 +534,78 @@ const PAGE = 50;
  * new mail. No swipe actions on the rows (the user's choice).
  */
 function listScreen(list, opts = {}) {
-  const compose = barButton("pen-to-square", "", () => openCompose("new"));
-  compose.setAttribute("aria-label", "New Message");
+  // the Mail tab's first screen looks like a phone mail app's: your circle (the mailboxes
+  // drawer), the mailbox's name, Search, Focused / Other and Filter, and a New mail button
+  const mailRoot = opts.root && !opts.searching;
   let left;
-  if (opts.root && !opts.searching) {
-    left = el("button", "bar-btn back");
-    left.append(icon("chevron-left"), el("span", "", "Mailboxes"));
-    left.addEventListener("click", () => push(mailboxesScreen()));
+  if (mailRoot) {
+    left = el("button", "me-btn");
+    left.setAttribute("aria-label", "Mailboxes and accounts");
+    left.append(meAvatar());
+    left.addEventListener("click", openDrawer);
   }
-  const s = screen({ title: opts.title || list.title, big: true, back: !opts.root, left, right: compose, search: "Search all mail" });
+  const s = screen({ title: opts.title || list.title, back: !opts.root, left, search: mailRoot ? "Search" : "Search all mail" });
+  if (mailRoot) s.el.classList.add("mail-root");
   s.list = list;
   s.rows = [];
   s.page = 0;
   s.done = false;
   s.selected = new Set();
-  s.status = el("div", "small");
-  s.status.style.cssText = "padding: 0 16px 6px";
+  s.filter = null; // (Filter: unread, flagged, with attachments; null = everything)
+  s.bigTitle = s.titleEl;
+  if (mailRoot) {
+    const bar = el("div", "list-tools");
+    if (list.filtered || list.recent) {
+      const seg = el("div", "segmented");
+      seg.setAttribute("role", "tablist");
+      for (const [label, other] of [["Focused", false], ["Other", true]]) {
+        const b = el("button", !!list.recent === other ? "on" : "", label);
+        b.setAttribute("role", "tab");
+        b.setAttribute("aria-selected", String(!!list.recent === other));
+        if (other) b.title = "Mail sorted away lately (lists, notifications, marketing), not spam";
+        b.addEventListener("click", () => {
+          if (!!list.recent === other) return;
+          openMailbox(other ? OTHER : INBOX, other ? "Inbox" : "Inbox");
+        });
+        seg.append(b);
+      }
+      bar.append(seg);
+    } else {
+      bar.append(el("div", "spacer"));
+    }
+    const filter = el("button", "filter-btn");
+    filter.append(icon("sliders", true), el("span", "", "Filter"));
+    filter.addEventListener("click", async () => {
+      const f = await choose("Filter", [
+        { label: "All", icon: "envelope", value: "all", primary: !s.filter },
+        { label: "Unread", icon: "envelope", value: "unread" },
+        { label: "Flagged", icon: "flag", value: "flagged" },
+        { label: "Has attachments", icon: "paperclip", value: "files" },
+      ]);
+      if (!f) return;
+      s.filter = f === "all" ? null : f;
+      filter.classList.toggle("on", !!s.filter);
+      filter.lastChild.textContent = { unread: "Unread", flagged: "Flagged", files: "Attachments" }[s.filter] || "Filter";
+      load(true);
+    });
+    bar.append(filter);
+    s.top.append(bar);
+    const fab = el("button", "fab");
+    fab.setAttribute("aria-label", "New mail");
+    fab.append(icon("pen-to-square"), el("span", "", "New mail"));
+    fab.addEventListener("click", () => openCompose("new"));
+    s.el.append(fab);
+    s.body.addEventListener("scroll", () => {
+      const y = s.body.scrollTop;
+      fab.classList.toggle("short", y > (s.lastY || 0) && y > 80);
+      s.lastY = y;
+    }, { passive: true });
+  } else if (!opts.searching) {
+    const compose = barButton("pen-to-square", "", () => openCompose("new"));
+    compose.setAttribute("aria-label", "New mail");
+    s.top.querySelector(".side.right").append(compose);
+  }
+  s.status = el("div", "small list-status");
   s.top.append(s.status);
 
   const pull = el("div", "pull");
@@ -543,9 +633,14 @@ function listScreen(list, opts = {}) {
         const notes = [...(found.notes || []), ...(found.suggestions || []).map((x) => `Try: ${x.query}`)];
         s.status.textContent = `${number.format(found.total)} found${found.total > rows.length ? ` · the newest ${rows.length} shown` : ""}${notes.length ? ` · ${notes.join(" · ")}` : ""}`;
       } else {
-        rows = await invoke("page", { ...listArgs(list), page: s.page, size: PAGE });
-        if (rows.length < PAGE) s.done = true;
-        s.page++;
+        // with a Filter, pages are read until a screenful matches (or 20 pages were looked at)
+        rows = [];
+        for (let tries = 0; tries < (s.filter ? 20 : 1) && !s.done && rows.length < 20; tries++) {
+          const page = await invoke("page", { ...listArgs(list), page: s.page, size: PAGE });
+          if (page.length < PAGE) s.done = true;
+          s.page++;
+          rows.push(...page.filter(passes));
+        }
       }
       if (reset) {
         s.rows = rows;
@@ -569,6 +664,15 @@ function listScreen(list, opts = {}) {
     }
   }
   s.load = load;
+  s.passes = (r) => passes(r);
+
+  /** Whether a row passes the Filter chosen. */
+  function passes(r) {
+    if (s.filter === "unread") return !!(r.flags & UNREAD);
+    if (s.filter === "flagged") return !!(r.flags & FLAGGED);
+    if (s.filter === "files") return r.attachments > 0;
+    return true;
+  }
 
   async function countMessages() {
     try {
@@ -582,25 +686,30 @@ function listScreen(list, opts = {}) {
     } catch { /* the number can wait */ }
   }
 
-  // ---- a row
+  // ---- a row: the person's circle, then who / when, the subject, the first words
   function rowEl(r) {
     const li = el("li", `row${r.flags & UNREAD ? " unread" : ""}`);
     li.dataset.id = r.id;
-    if (r.flags & UNREAD) li.append(el("span", "dot"));
+    const sentList = /^(sent|out|drafts)/i.test(list.title || "");
+    const who = sentList ? nameOf((r.to || "").split(",")[0]) : nameOf(r.from);
+    const pic = el("div", "pic");
+    pic.append(avatar(who));
     const check = el("div", "check");
     check.append(icon("check", true));
+    pic.append(check);
     const main = el("div", "main");
     const line1 = el("div", "line1");
-    const sentList = /^(sent|out|drafts)/i.test(list.title || "");
-    line1.append(el("span", "who", sentList ? `To: ${nameOf(r.to.split(",")[0])}` : nameOf(r.from)));
-    const whenEl = el("span", "when");
+    line1.append(el("span", "who", sentList ? `To: ${who}` : who));
+    line1.append(el("span", "when", when(r.date)));
+    const line2 = el("div", "line2");
+    line2.append(el("span", "subject", r.subject || "(no subject)"));
     const marks = el("span", "marks");
-    if (r.flags & FLAGGED) { const f = icon("flag", true); f.classList.add("flag"); marks.append(f); }
     if (r.attachments) marks.append(icon("paperclip", true));
-    whenEl.append(marks, document.createTextNode(when(r.date)));
-    line1.append(whenEl);
-    main.append(line1, el("div", "subject", r.subject || "(no subject)"), el("div", "preview", r.snippet || ""));
-    li.append(check, main);
+    if (r.flags & FLAGGED) { const f = icon("flag", true); f.classList.add("flag"); marks.append(f); }
+    if (marks.childNodes.length) line2.append(marks);
+    main.append(line1, line2, el("div", "preview", r.snippet || ""));
+    li.append(pic, main);
+    li.setAttribute("aria-label", `${r.flags & UNREAD ? "Unread. " : ""}${who}. ${r.subject || "No subject"}. ${when(r.date)}${r.flags & FLAGGED ? ". Flagged" : ""}${r.attachments ? ". Has attachments" : ""}`);
     return li;
   }
 
@@ -796,7 +905,8 @@ async function refreshQuietly(s) {
       const old = s.rows.find((x) => x.id === r.id);
       if (old && old.flags !== r.flags) { old.flags = r.flags; s.redraw(r.id); }
     }
-    const fresh = rows.filter((r) => !known.has(r.id));
+    const newest = s.rows[0]?.date ?? -Infinity;
+    const fresh = rows.filter((r) => !known.has(r.id) && r.date >= newest && (s.passes ? s.passes(r) : true));
     if (!fresh.length) return;
     s.ul.querySelector(".note")?.remove();
     const first = s.ul.firstChild;
@@ -983,19 +1093,23 @@ async function moveTo(s, rows) {
  * scripts and nothing loaded from the network, as on the desktop.
  */
 function readerScreen(list, index) {
-  const up = barButton("chevron-up", "", () => step(-1));
-  const down = barButton("chevron-down", "", () => step(1));
-  up.setAttribute("aria-label", "Previous message");
-  down.setAttribute("aria-label", "Next message");
-  const s = screen({ title: "", back: list.list?.title || "Back", right: [up, down] });
+  // the top: Delete, Move, ⋯ (flag, read, spam, previous / next…); the bottom: Reply, as phone
+  // mail apps have it. Swiping sideways still goes to the next or previous message.
+  const del = barButton("trash-can", "", async () => { if (await remove(list, [row])) afterGone(); });
+  del.setAttribute("aria-label", "Delete");
+  const mv = barButton("folder-open", "", async () => { if (await moveTo(list, [row])) afterGone(); });
+  mv.setAttribute("aria-label", "Move");
+  const more = barButton("ellipsis", "", () => moreChoices());
+  more.setAttribute("aria-label", "More actions");
+  const s = screen({ title: "", back: list.list?.title || "Back", right: [del, mv, more] });
   const hintL = el("div", "swipe-hint left");
   hintL.append(icon("chevron-left"));
   const hintR = el("div", "swipe-hint right");
   hintR.append(icon("chevron-right"));
   s.el.append(hintL, hintR);
-  const actions = el("nav", "actions");
+  const actions = el("nav", "reply-bar");
   s.el.append(actions);
-  s.full = true; // (the actions take the tab bar's place)
+  s.full = true; // (the Reply bar takes the tab bar's place)
   let row = list.rows[index];
   let message = null;
 
@@ -1066,8 +1180,6 @@ function readerScreen(list, index) {
     s.body.scrollTop = 0;
     const box = el("div", "reader");
     s.body.replaceChildren(box);
-    up.disabled = index <= 0;
-    down.disabled = index >= list.rows.length - 1;
     drawActions();
     try {
       message = await invoke("message", { id: row.id });
@@ -1157,19 +1269,20 @@ function readerScreen(list, index) {
   }
 
   function drawActions() {
-    const b = (name, label, run, cls) => {
-      const x = el("button", cls || "");
-      x.append(icon(name), el("span", "", label));
+    const reply = el("button", "reply-pill");
+    reply.append(icon("reply"), el("span", "", "Reply"));
+    reply.addEventListener("click", () => openCompose("reply", row.id));
+    const round = (name, label, run) => {
+      const x = el("button", "round");
+      x.append(icon(name));
+      x.setAttribute("aria-label", label);
       x.addEventListener("click", run);
       return x;
     };
-    const flagged = row.flags & FLAGGED;
     actions.replaceChildren(
-      b("trash-can", "Delete", async () => { if (await remove(list, [row])) afterGone(); }, "danger"),
-      b("folder-open", "Move", async () => { if (await moveTo(list, [row])) afterGone(); }),
-      b("flag", flagged ? "Unflag" : "To Do", async () => { await flag(list, [row], !flagged); drawActions(); }),
-      b("reply", "Reply", replyChoices),
-      b("ellipsis", "More", moreChoices),
+      reply,
+      round("reply-all", "Reply All", () => openCompose("replyAll", row.id)),
+      round("share", "Forward", () => openCompose("forward", row.id)),
     );
   }
 
@@ -1181,23 +1294,21 @@ function readerScreen(list, index) {
     show();
   }
 
-  async function replyChoices() {
-    const mode = await choose(null, [
-      { label: "Reply", icon: "reply", value: "reply" },
-      { label: "Reply All", icon: "reply-all", value: "replyAll" },
-      { label: "Forward", icon: "share", value: "forward" },
-    ]);
-    if (mode) openCompose(mode, row.id);
-  }
-
   async function moreChoices() {
     const unread = row.flags & UNREAD;
     const inSpam = (message?.folders || []).some((f) => /^(spam|junk)/i.test(shownPath(f)));
+    const flagged = row.flags & FLAGGED;
     const what = await choose(null, [
+      { label: flagged ? "Unflag" : "Flag (To Do)", icon: "flag", value: "flag" },
       { label: unread ? "Mark as Read" : "Mark as Unread", icon: unread ? "envelope-open" : "envelope", value: "read" },
       inSpam ? { label: "Not Spam", icon: "circle-check", value: "notspam" } : { label: "Spam", icon: "ban", value: "spam" },
       { label: "Show the original text", icon: "file-lines", value: "text" },
-    ]);
+      index > 0 ? { label: "Previous message", icon: "chevron-up", value: "prev" } : null,
+      index < list.rows.length - 1 ? { label: "Next message", icon: "chevron-down", value: "next" } : null,
+    ].filter(Boolean));
+    if (what === "flag") { await flag(list, [row], !flagged); toast(flagged ? "Unflagged" : "Flagged: it's on your To Do list"); }
+    if (what === "prev") step(-1);
+    if (what === "next") step(1);
     if (what === "read") { await markRead(list, [row], !!unread); drawActions(); }
     if (what === "spam" || what === "notspam") { if (await spam(list, [row], what === "spam")) afterGone(); }
     if (what === "text") {
@@ -1237,8 +1348,11 @@ async function openCompose(mode, id = null, preset = {}) {
     return failed("Starting the message", err);
   }
   const seed = start.seed;
-  const send = el("button", "send-btn", "Send");
-  const cancel = barButton(null, "Cancel", () => close());
+  const send = barButton("paper-plane", "", null);
+  send.classList.add("send-icon");
+  send.setAttribute("aria-label", "Send");
+  const cancel = barButton("xmark", "", () => close());
+  cancel.setAttribute("aria-label", "Cancel");
   const titles = { new: "New Message", reply: "Reply", replyAll: "Reply All", forward: "Forward" };
   const s = screen({ title: titles[mode] || "Message", left: cancel, right: send });
   s.full = true;
@@ -1255,7 +1369,7 @@ async function openCompose(mode, id = null, preset = {}) {
   const text = (value, kind) => {
     const i = el("input");
     i.type = "text";
-    if (kind === "email") i.inputMode = "email";
+    if (kind === "email") { i.inputMode = "email"; i.dataset.addresses = ""; }
     i.value = value || "";
     i.autocomplete = "off";
     i.setAttribute("autocapitalize", "off");
@@ -1493,6 +1607,130 @@ function mailboxesScreen({ root } = {}) {
   return s;
 }
 
+// ------------------------------------------------------------------ the mailboxes drawer
+
+/** Your own circle at the top left of Mail: the account the drawer last showed, else everyone. */
+function meAvatar() {
+  const a = state.accounts.find((x) => x.id === store.get("drawerAccount", null));
+  if (!a) {
+    const all = el("div", "avatar all");
+    all.append(icon("inbox", true));
+    return all;
+  }
+  return avatar(a.name || a.label || a.address);
+}
+
+/** A mailbox shown in the Mail tab's first screen in place of the one there (as phone mail
+ *  apps switch folders: no screen slides in). */
+function openMailbox(list, title) {
+  closeDrawer();
+  if (state.tab !== "mail") showTab("mail");
+  const stack = state.stacks.get("mail");
+  if (!stack) return;
+  while (stack.screens.length > 1) pop();
+  const old = stack.screens[0];
+  const fresh = listScreen(list, { root: true, title });
+  old.closed?.();
+  old.el.replaceWith(fresh.el);
+  stack.screens[0] = fresh;
+  fresh.shown?.();
+  store.set("mailbox", { list, title });
+}
+
+/** The drawer from the left: each account's circle down its edge (everyone's mail first), and
+ *  the chosen one's mailboxes beside them, with their unread counts. */
+async function openDrawer() {
+  const d = $("drawer");
+  const scrim = $("drawer-scrim");
+  d.hidden = scrim.hidden = false;
+  requestAnimationFrame(() => d.classList.add("open"));
+  scrim.onclick = closeDrawer;
+  await drawDrawer();
+}
+
+function closeDrawer() {
+  const d = $("drawer");
+  if (d.hidden) return;
+  d.classList.remove("open");
+  $("drawer-scrim").hidden = true;
+  setTimeout(() => { if (!d.classList.contains("open")) d.hidden = true; }, 250);
+}
+
+async function drawDrawer() {
+  const d = $("drawer");
+  let chosen = store.get("drawerAccount", null);
+  if (chosen != null && !state.accounts.some((a) => a.id === chosen)) chosen = null;
+  let unread = new Map();
+  try { unread = new Map(await invoke("unread_counts")); } catch { /* counts can wait */ }
+  const own = state.accounts.filter((a) => folderTree(a.id).length);
+
+  const rail = el("nav", "rail");
+  rail.setAttribute("aria-label", "Accounts");
+  const pick = (id, pic, label) => {
+    const b = el("button", `rail-btn${chosen === id ? " on" : ""}`);
+    b.setAttribute("aria-label", label);
+    b.setAttribute("aria-pressed", String(chosen === id));
+    b.append(pic);
+    b.addEventListener("click", () => { store.set("drawerAccount", id); drawDrawer(); });
+    return b;
+  };
+  const all = el("div", "avatar all");
+  all.append(icon("inbox", true));
+  rail.append(pick(null, all, "All accounts"));
+  for (const a of own) rail.append(pick(a.id, avatar(a.name || a.label || a.address), a.label || a.address || a.name));
+  const gear = el("button", "rail-btn gear");
+  gear.setAttribute("aria-label", "Settings");
+  gear.append(icon("gear"));
+  gear.addEventListener("click", () => { closeDrawer(); push(settingsScreen()); });
+  rail.append(el("div", "spacer"), gear);
+
+  const panel = el("div", "panel");
+  const item = (label, iconName, n, run, cls = "") => {
+    const b = el("button", `drawer-item${cls ? ` ${cls}` : ""}`);
+    b.append(icon(iconName), el("span", "label", label));
+    if (n) b.append(el("span", "n", number.format(n)));
+    b.addEventListener("click", run);
+    return b;
+  };
+  const account = own.find((a) => a.id === chosen);
+  const head = el("div", "panel-head");
+  head.append(el("div", "name", account ? account.label || account.name || account.address : "All accounts"));
+  if (account?.address) head.append(el("div", "addr", account.address));
+  panel.append(head);
+  if (!account) {
+    const inboxUnread = state.folders.filter((f) => /^inbox$/i.test(shownPath(f.path))).reduce((sum, f) => sum + (unread.get(f.id) || 0), 0);
+    panel.append(
+      item("Inbox", "inbox", inboxUnread, () => openMailbox(INBOX, "Inbox")),
+      item("All Mail", "layer-group", 0, () => openMailbox({ title: "All Mail", all: true, folders: [] }, "All Mail")),
+    );
+    let views = [];
+    try { views = await invoke("views_list", { accounts: null }); } catch { /* none */ }
+    views = views.filter((v) => v.messages > 0);
+    if (views.length) {
+      panel.append(el("h3", "", "Views"));
+      for (const v of views) {
+        panel.append(item(v.name, v.key === "red-alert" ? "circle-exclamation" : "tag", 0, () => openMailbox({ title: v.name, view: v.key, folders: [] }, v.name), v.key === "red-alert" ? "red" : ""));
+      }
+    }
+    panel.append(el("h3", "", "Accounts"));
+    for (const a of own) panel.append(item(a.label || a.address || a.name, "envelope", 0, () => { store.set("drawerAccount", a.id); drawDrawer(); }));
+  } else {
+    const tree = folderTree(account.id);
+    const top = tree.filter((f) => !f.path.includes("/"));
+    for (const f of top) {
+      const n = f.ids.reduce((sum, id) => sum + (unread.get(id) || 0), 0);
+      panel.append(item(f.path, folderIcon(f.path), n, () => openMailbox({ title: f.path, folders: f.ids }, f.path)));
+    }
+    if (tree.length > top.length) {
+      panel.append(item("All folders", "folder-open", 0, () => { closeDrawer(); push(accountScreen(account)); }, "quiet"));
+    }
+  }
+  if (!state.accounts.length) panel.append(el("div", "note", "No accounts yet: add one in More ▸ Accounts."));
+  d.replaceChildren(rail, panel);
+  // the circle at the top of Mail follows the account chosen here
+  for (const b of document.querySelectorAll(".me-btn")) b.replaceChildren(meAvatar());
+}
+
 /** Every folder of one account, as a tree. */
 function accountScreen(account) {
   const s = screen({ title: account.label || account.address || account.name, grouped: true, search: "Find a folder" });
@@ -1710,7 +1948,8 @@ function moreScreen() {
 function withBack(sc) {
   const row = sc.top.querySelector(".top-row");
   const b = el("button", "bar-btn back");
-  b.append(icon("chevron-left"), el("span", "", "More"));
+  b.append(icon("arrow-left"));
+  b.setAttribute("aria-label", "Back to More");
   b.addEventListener("click", pop);
   row.firstChild.replaceChildren(b);
   return sc;
@@ -1862,7 +2101,7 @@ async function periodChosen() {
 // ------------------------------------------------------------------ back up and restore
 
 /** Where the phone's backups are, in words the person sees. */
-const BACKUP_PLACE = /iPhone|iPad/.test(navigator.userAgent) ? "the Files app ▸ On My iPhone ▸ Eleonora" : "Eleonora’s own folder (with the phone plugged into a computer: Internal storage ▸ Android ▸ data ▸ net.planet.eudora ▸ files ▸ Documents)";
+const BACKUP_PLACE = /iPhone|iPad/.test(navigator.userAgent) ? "the Files app ▸ On My iPhone ▸ Eleonora" : "Eleonora’s own folder (with the phone plugged into a computer: Internal storage ▸ Android ▸ data ▸ net.planet.eleonora ▸ files ▸ Documents)";
 
 /** Android: backups are picked with Android's file picker, and copies saved out of Eleonora's folder. */
 const ANDROID = /Android/.test(navigator.userAgent);
@@ -2422,7 +2661,7 @@ function openMessageLink(href) {
 }
 
 // WebKit (iOS) runs no click listener inside the message's sandboxed frame: the frame goes to
-// the link instead, and the app stops that and hands the link back here (links_go_to_eudora)
+// the link instead, and the app stops that and hands the link back here (links_go_to_eleonora)
 window.__TAURI__?.webviewWindow?.getCurrentWebviewWindow().listen("link-clicked", (e) => openMessageLink(String(e.payload || "")));
 
 // a script error shows (a phone has no console to look in)

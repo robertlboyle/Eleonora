@@ -100,7 +100,7 @@ function tell(title, text, ok = "OK") {
 }
 
 /** Asks for a line of text (null when canceled). */
-function askText(title, label, value = "", ok = "OK") {
+function askText(title, label, value = "", ok = "OK", type = "text") {
   return new Promise((resolve) => {
     const dialog = document.createElement("dialog");
     dialog.className = "ask";
@@ -110,7 +110,7 @@ function askText(title, label, value = "", ok = "OK") {
     l.className = "ask-field";
     l.textContent = label;
     const input = document.createElement("input");
-    input.type = "text";
+    input.type = type;
     input.value = value;
     input.spellcheck = false;
     l.append(input);

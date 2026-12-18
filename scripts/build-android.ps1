@@ -44,7 +44,8 @@ $env:CARGO_PROFILE_RELEASE_DEBUG = 'false'
 $env:CARGO_PROFILE_RELEASE_STRIP = 'symbols'
 
 # Tauri links each build's library into jniLibs and never removes old ones: a library left from
-# an earlier name (Eudora's libeudora_app_lib.so, a 770 MB debug build) went into the APK too
+# the name before Eleonora's (Eudora 1.x's libeudora_app_lib.so, a 770 MB debug build) went into
+# the APK too
 $jni = Join-Path $root 'crates\eleonora-app\gen\android\app\src\main\jniLibs'
 Get-ChildItem $jni -Recurse -Filter '*.so' -ErrorAction SilentlyContinue |
     Where-Object { $_.Name -ne 'libeleonora_app_lib.so' } | ForEach-Object { Remove-Item -LiteralPath $_.FullName }
